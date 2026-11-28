@@ -30,6 +30,17 @@ HealthLog Sync is a small Android app that does one thing: it reads what you all
 
 On Android, Health Connect is where Samsung Health, Withings, Oura, Garmin, Fitbit, blood pressure and glucose apps put their data. Reading Health Connect gets you roughly what HealthKit gives the [iOS app](https://github.com/MBombeck/healthlog-ios).
 
+## Screens
+
+<p>
+<img src="docs/screenshots/en/01-pair-scan-light.png" width="200" alt="Pairing">
+<img src="docs/screenshots/en/06-status-first-import-light.png" width="200" alt="First import">
+<img src="docs/screenshots/en/08-status-battery-dark.png" width="200" alt="Status with battery hint, dark">
+<img src="docs/screenshots/en/11-error-token-revoked-dark.png" width="200" alt="Connection revoked, dark">
+</p>
+
+Every screen in every state, light and dark, is on the [contact sheet](docs/screenshots/contact-sheet-en.png) ([German](docs/screenshots/contact-sheet-de.png)); the single images are in [`docs/screenshots`](docs/screenshots). CI renders them on each run with [Roborazzi](https://github.com/takahirom/roborazzi) and Robolectric from the samples in `ui/Samples.kt`, which also back the Compose previews, and keeps them as the `screenshots` artifact. The look follows HealthLog on the web and on iOS: monochrome, the ink is the accent, colour only where a state means something.
+
 ## Status
 
 This is an early preview. The server side ships with **HealthLog 1.50.0** (planned for 5 December 2026); until then it is in the nightly image of the 1.50 branch. The app checks `GET /api/version` for the feature `health-connect.sync` before it pairs, and says so plainly when a server doesn't offer it yet. The wire shapes follow the server's OpenAPI document under `/api/health-connect/*`; the design notes are in [`docs/KONZEPT.md`](docs/KONZEPT.md) (German).

@@ -40,13 +40,9 @@ The newest build is always at the same address:
 
 **[releases/latest/download/healthlog-sync.apk](https://github.com/MBombeck/healthlog-android-sync/releases/latest/download/healthlog-sync.apk)**, with its checksum next to it ([`healthlog-sync.apk.sha256`](https://github.com/MBombeck/healthlog-android-sync/releases/latest/download/healthlog-sync.apk.sha256)). Check it with `sha256sum -c healthlog-sync.apk.sha256`. [Obtainium](https://github.com/ImranR98/Obtainium) can follow the repository and install updates.
 
-To be honest about where this stands: the release signing key isn't set up yet. Until it is, each release carries a **debug build**, marked "preview" in its title. That build:
+Releases from v0.1.1 on carry a **signed release build**, so a newer release installs over an older one and keeps your pairing. The v0.1.0 preview was a debug build with a throwaway key; if you installed that one, uninstall it once and pair again.
 
-- is signed with a throwaway key that changes with every build, so a newer preview can't be installed over an older one. Uninstall first, then pair again;
-- installs as `dev.healthlog.sync.debug` and accepts plain HTTP besides HTTPS, which is meant for testing against a local server;
-- will not update into the signed release later. That one is a separate install.
-
-Once the key exists, releases carry a signed release build under the same file name, and a Google Play version follows. Play re-signs apps with Google's key, so the GitHub APK and the Play version can't update each other either; pick one.
+A Google Play version follows later. Play re-signs apps with Google's key, so the GitHub APK and the Play version can't update each other; pick one.
 
 ## Requirements
 

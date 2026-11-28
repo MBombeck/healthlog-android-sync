@@ -1,0 +1,73 @@
+package dev.healthlog.sync.sync
+
+import dev.healthlog.sync.api.Limits
+import dev.healthlog.sync.api.WireAggregate
+import dev.healthlog.sync.api.WireJson
+import dev.healthlog.sync.api.WireRecord
+import dev.healthlog.sync.health.SourceRecord
+
+/** What one flush hands to the server. */
+data class Batch(
+    val records: List<WireRecord>,
+    val aggregates: List<WireAggregate>,
+    val deletes: List<String>,
+)
+
+/**
+ * Collects items and sends them in batches that stay inside the server's
+ * limits: item count, heart-rate samples and body size. One batch is in flight
+ * at a time; [send] throws on failure, and nothing collected after that is
+ * sent.
+ */
+class Batcher(
+    private val limits: Limits,
+    private val send: suspend (Batch) -> Unit,
+) {
+    private val records = mutableListOf<WireRecord>()
+    private val aggregates = mutableListOf<WireAggregate>()
+    private val deletes = mutableListOf<String>()
+    private var samples = 0
+    private var bytes = 0
+
+    // Leave room for the envelope and the keys around the items.
+    private val byteBudget get() = (limits.maxBytes * 0.9).toInt()
+    private val count get() = records.size + aggregates.size + deletes.size
+
+    suspend fun add(record: SourceRecord) {
+        val size = WireJson.encodeToString(WireRecord.serializer(), record.wire).length + 1
+        makeRoom(size, record.samples)
+        records += record.wire
+        samples += record.samples
+        bytes += size
+    }
+
+    suspend fun add(aggregate: WireAggregate) {
+        val size = WireJson.encodeToString(WireAggregate.serializer(), aggregate).length + 1
+        makeRoom(size, 0)
+        aggregates += aggregate
+        bytes += size
+    }
+
+    suspend fun delete(id: String) {
+        val size = id.length + 3
+        makeRoom(size, 0)
+        deletes += id
+        bytes += size
+    }
+
+    suspend fun flush() {
+        if (count == 0) return
+        val batch = Batch(records.toList(), aggregates.toList(), deletes.toList())
+        send(batch)
+        records.clear(); aggregates.clear(); deletes.clear()
+        samples = 0; bytes = 0
+    }
+
+    private suspend fun makeRoom(size: Int, newSamples: Int) {
+        val full = count + 1 > limits.maxItems ||
+            samples + newSamples > limits.maxHeartRateSamples ||
+            bytes + size > byteBudget
+        // An item bigger than a whole batch still goes out, on its own.
+        if (full && count > 0) flush()
+    }
+}

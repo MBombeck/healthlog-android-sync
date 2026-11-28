@@ -1,0 +1,118 @@
+package dev.healthlog.sync.api
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+
+/** Why a call to the server did not succeed, in the terms the worker acts on. */
+sealed class ApiException(message: String) : Exception(message) {
+    /** 401: token revoked or expired. The user has to pair again. */
+    class Unauthorized : ApiException("unauthorized")
+
+    /** 429, 503 or another 5xx: try again later, after [retryAfterSeconds] if given. */
+    class RetryLater(val code: Int, val retryAfterSeconds: Long?) : ApiException("retry later ($code)")
+
+    /** Network failure before any response. */
+    class Offline(cause: IOException) : ApiException(cause.message ?: "offline")
+
+    /** Any other non-2xx. Not retried automatically. */
+    class Failed(val code: Int, val serverMessage: String?) : ApiException(serverMessage ?: "HTTP $code")
+}
+
+class HealthLogApi(
+    private val http: OkHttpClient = defaultClient(),
+) {
+    suspend fun pair(server: HttpUrl, request: PairRequest): PairResponse {
+        val body = WireJson.encodeToString(PairRequest.serializer(), request)
+        val call = Request.Builder()
+            .url(server.resolve(PAIR)!!)
+            .post(body.toRequestBody(JSON))
+            .build()
+        return execute(call) { WireJson.decodeFromString(PairResponse.serializer(), it) }
+    }
+
+    suspend fun state(server: HttpUrl, token: String): StateResponse {
+        val call = Request.Builder()
+            .url(server.resolve(STATE)!!)
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        return execute(call) { WireJson.decodeFromString(StateResponse.serializer(), it) }
+    }
+
+    suspend fun batch(server: HttpUrl, token: String, request: BatchRequest): BatchResponse {
+        val body = encodeBatch(request)
+        val call = Request.Builder()
+            .url(server.resolve(BATCH)!!)
+            .header("Authorization", "Bearer $token")
+            .header("Idempotency-Key", idempotencyKey(body))
+            .post(body.toRequestBody(JSON))
+            .build()
+        return execute(call) { if (it.isBlank()) BatchResponse() else WireJson.decodeFromString(BatchResponse.serializer(), it) }
+    }
+
+    private suspend fun <T> execute(request: Request, parse: (String) -> T): T = withContext(Dispatchers.IO) {
+        val response: Response = try {
+            http.newCall(request).execute()
+        } catch (e: IOException) {
+            throw ApiException.Offline(e)
+        }
+        response.use {
+            val text = it.body?.string().orEmpty()
+            when {
+                it.isSuccessful -> parse(text)
+                it.code == 401 -> throw ApiException.Unauthorized()
+                it.code == 429 || it.code >= 500 ->
+                    throw ApiException.RetryLater(it.code, it.header("Retry-After")?.trim()?.toLongOrNull())
+                else -> throw ApiException.Failed(it.code, errorMessage(text))
+            }
+        }
+    }
+
+    companion object {
+        const val PAIR = "api/health-connect/pair"
+        const val STATE = "api/health-connect/state"
+        const val BATCH = "api/health-connect/batch"
+        private val JSON = "application/json; charset=utf-8".toMediaType()
+
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .build()
+
+        fun encodeBatch(request: BatchRequest): String =
+            WireJson.encodeToString(BatchRequest.serializer(), request)
+
+        /**
+         * Derived from the body, so a batch that is sent again after a crash
+         * carries the same key. The server dedupes by record id either way.
+         */
+        fun idempotencyKey(body: String): String =
+            MessageDigest.getInstance("SHA-256").digest(body.toByteArray())
+                .joinToString("") { "%02x".format(it) }
+
+        /**
+         * Normalises what the user typed or the QR code carried into a base
+         * URL ending in "/". HTTPS only; plain HTTP is accepted in debug builds
+         * for an emulator talking to a local server.
+         */
+        fun parseServer(input: String, allowHttp: Boolean): HttpUrl? {
+            val trimmed = input.trim().trimEnd('/')
+            if (trimmed.isEmpty()) return null
+            val withScheme = if ("://" in trimmed) trimmed else "https://$trimmed"
+            val url = "$withScheme/".toHttpUrlOrNull() ?: return null
+            if (url.scheme != "https" && !(allowHttp && url.scheme == "http")) return null
+            return url
+        }
+    }
+}

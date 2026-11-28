@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">HealthLog Sync</string>
+
+    <string name="pair_intro">Connect this phone to your HealthLog server. In HealthLog on the web, open Settings, Integrations, and choose to connect an Android device. Scan the code with your camera, or type the address and the code here.</string>
+    <string name="pair_server">Server address</string>
+    <string name="pair_code">One-time code</string>
+    <string name="pair_button">Connect</string>
+    <string name="pair_invalid_server">That address doesn\'t look right. It has to start with https://.</string>
+    <string name="pair_failed">Connecting didn\'t work</string>
+
+    <string name="connected_to">Connected to %1$s</string>
+    <string name="last_sync">Last sync: %1$s</string>
+    <string name="never_synced">Not synced yet</string>
+    <string name="backfill_running">Your earlier data is still being transferred. This can take a while and continues in the background.</string>
+    <string name="sync_now">Sync now</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="disconnect_confirm">This phone stops sending data and forgets the connection. Your data on the server stays where it is.</string>
+
+    <string name="permissions_title">Access to Health Connect</string>
+    <string name="permissions_types">%1$d of %2$d data types allowed</string>
+    <string name="permission_background_on">Reading in the background is allowed</string>
+    <string name="permission_background_off">Reading in the background is off, so the app only syncs while it\'s open</string>
+    <string name="permission_history_on">Earlier data is included</string>
+    <string name="permission_history_off">Only the last 30 days are included</string>
+    <string name="permissions_open">Choose data in Health Connect</string>
+    <string name="battery_hint">Some phones stop apps in the background. If syncing stalls, let HealthLog Sync run without battery limits.</string>
+    <string name="battery_open">Battery settings</string>
+
+    <string name="error_unauthorized">The server no longer accepts this connection. Please connect again.</string>
+    <string name="error_offline">The server can\'t be reached right now. The app tries again later.</string>
+    <string name="error_server">The server couldn\'t take the data right now. The app tries again later.</string>
+    <string name="error_no_permission">No data types are allowed yet.</string>
+    <string name="error_no_background">Reading in the background is off. The app syncs when you open it.</string>
+    <string name="error_health_connect_unavailable">Health Connect isn\'t available or needs an update.</string>
+    <string name="error_app_too_old">This version of the app is too old for your server. Please update it.</string>
+
+    <string name="privacy">Privacy</string>
+    <string name="privacy_text">HealthLog Sync reads the health data you allow in Health Connect and sends it to the HealthLog server you connected it to. That is the only place it goes.\n\nThe app has no analytics, no ads and no Google services. The developer receives nothing. Data travels over an encrypted connection (HTTPS). The access token is stored encrypted with a key from the Android Keystore.\n\nThe app only reads. It never writes to Health Connect.\n\nYou can change the allowed data types in Health Connect at any time. Disconnecting removes the token and the sync progress from this phone. Data already on your server stays there; you manage or delete it in HealthLog.\n\nThe source code is public: github.com/MBombeck/healthlog-android-sync</string>
+</resources>

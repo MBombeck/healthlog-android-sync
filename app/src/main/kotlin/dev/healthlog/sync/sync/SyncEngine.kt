@@ -1,0 +1,234 @@
+package dev.healthlog.sync.sync
+
+import dev.healthlog.sync.api.StateResponse
+import dev.healthlog.sync.api.WireRecord
+import dev.healthlog.sync.health.HealthSource
+import dev.healthlog.sync.health.RecordKind
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
+
+data class RunResult(
+    val records: Int,
+    val aggregates: Int,
+    val deletes: Int,
+    /** Some backfill is left because the run hit its deadline. */
+    val backfillPending: Boolean,
+)
+
+/**
+ * One sync run over the given types:
+ *
+ * 1. A type without a change token gets one first, before anything is read,
+ *    so nothing written during the backfill is missed.
+ * 2. The change log is drained page by page. The new token is stored only
+ *    after the server accepted the batch. An expired token (unused for 30
+ *    days) leads to a full read since the last good sync, then a fresh token.
+ * 3. The history is read newest first in weekly windows down to the oldest
+ *    record (or the server's history limit). Progress is stored after every
+ *    page, so a run that stops resumes where it was.
+ *
+ * Summed types go out as day totals. Heart rate older than the server's raw
+ * window goes out as hourly means.
+ */
+class SyncEngine(
+    private val source: HealthSource,
+    private val store: SyncStore,
+    private val send: suspend (Batch) -> Unit,
+    private val clock: () -> Instant = Instant::now,
+    private val zone: ZoneId = ZoneId.systemDefault(),
+) {
+    private var sentRecords = 0
+    private var sentAggregates = 0
+    private var sentDeletes = 0
+
+    suspend fun run(kinds: List<RecordKind>, server: StateResponse, deadline: Instant): RunResult {
+        sentRecords = 0; sentAggregates = 0; sentDeletes = 0
+        val skip = server.skipPackages.toSet()
+        val batcher = Batcher(server.limits) { batch ->
+            send(batch)
+            sentRecords += batch.records.size
+            sentAggregates += batch.aggregates.size
+            sentDeletes += batch.deletes.size
+        }
+        val ctx = Ctx(batcher, skip, server, deadline)
+        var pending = false
+        // Change logs first for every type, so recent data is never stuck
+        // behind a long backfill.
+        for (kind in kinds) {
+            ensureToken(kind)
+            drainChanges(kind, ctx)
+        }
+        for (kind in kinds) {
+            if (!backfill(kind, ctx)) pending = true
+        }
+        return RunResult(sentRecords, sentAggregates, sentDeletes, pending)
+    }
+
+    private class Ctx(
+        val batcher: Batcher,
+        val skip: Set<String>,
+        val server: StateResponse,
+        val deadline: Instant,
+    )
+
+    private suspend fun ensureToken(kind: RecordKind) {
+        val st = store.load(kind.name)
+        if (st.changesToken != null) return
+        val token = source.changesToken(kind)
+        val now = clock()
+        store.save(
+            kind.name,
+            st.copy(
+                changesToken = token,
+                lastSyncedAt = now.toEpochMilli(),
+                backfillCursor = st.backfillCursor ?: startOfDay(now.plus(Duration.ofDays(1))).toEpochMilli(),
+            ),
+        )
+    }
+
+    private suspend fun drainChanges(kind: RecordKind, ctx: Ctx) {
+        var st = store.load(kind.name)
+        var token = st.changesToken ?: return
+        while (true) {
+            val page = source.changes(kind, token)
+            val now = clock()
+            if (page.expired) {
+                val fresh = source.changesToken(kind)
+                val since = Instant.ofEpochMilli(st.lastSyncedAt ?: now.toEpochMilli()).minus(Duration.ofHours(1))
+                readRange(kind, ctx, since, now)
+                ctx.batcher.flush()
+                store.save(kind.name, st.copy(changesToken = fresh, lastSyncedAt = now.toEpochMilli()))
+                return
+            }
+            if (kind.summed) {
+                val days = page.upserts.flatMap { localDays(it.wire) }.toMutableSet()
+                // A deletion carries only the id, so the day it touched is
+                // unknown; recount the last week, which covers nearly all edits.
+                if (page.deletions.isNotEmpty()) {
+                    val today = LocalDate.ofInstant(now, zone)
+                    (0L..6L).forEach { days += today.minusDays(it) }
+                }
+                for (run in contiguousRuns(days)) {
+                    source.dailyTotals(kind, run.first, run.last).forEach { ctx.batcher.add(it) }
+                }
+            } else {
+                page.upserts.filter { it.wire.dataOrigin !in ctx.skip }.forEach { ctx.batcher.add(it) }
+                page.deletions.forEach { ctx.batcher.delete(it) }
+            }
+            ctx.batcher.flush()
+            st = st.copy(
+                changesToken = page.nextToken,
+                lastSyncedAt = if (page.hasMore) st.lastSyncedAt else now.toEpochMilli(),
+            )
+            store.save(kind.name, st)
+            token = page.nextToken
+            if (!page.hasMore) return
+        }
+    }
+
+    /** @return true when the backfill of this type is complete. */
+    private suspend fun backfill(kind: RecordKind, ctx: Ctx): Boolean {
+        var st = store.load(kind.name)
+        if (st.backfillDone) return true
+        val now = clock()
+
+        if (st.backfillFloor == null) {
+            val earliest = source.earliest(kind)
+            if (earliest == null) {
+                store.save(kind.name, st.copy(backfillDone = true, backfillPageToken = null))
+                return true
+            }
+            val limit = ctx.server.backfill.historyDays?.let { now.minus(Duration.ofDays(it.toLong())) }
+            val floor = startOfDay(listOfNotNull(earliest, limit).max())
+            st = st.copy(backfillFloor = floor.toEpochMilli())
+            store.save(kind.name, st)
+        }
+
+        val floor = Instant.ofEpochMilli(st.backfillFloor!!)
+        val rawHeartRateFrom = startOfDay(now.minus(Duration.ofDays(ctx.server.backfill.heartRateDays.toLong())))
+        var cursor = Instant.ofEpochMilli(st.backfillCursor ?: startOfDay(now.plus(Duration.ofDays(1))).toEpochMilli())
+
+        while (cursor > floor) {
+            if (clock() >= ctx.deadline) return false
+            var start = maxOf(cursor.atZone(zone).minusDays(7).toInstant(), floor)
+            if (kind.isHeartRate && cursor > rawHeartRateFrom && start < rawHeartRateFrom) start = rawHeartRateFrom
+            // A half-read window resumes with the bounds its page token belongs to.
+            if (st.backfillPageToken != null) st.backfillWindowStart?.let { start = Instant.ofEpochMilli(it) }
+
+            when {
+                kind.summed -> sendDays(kind, ctx, start, cursor)
+                kind.isHeartRate && cursor <= rawHeartRateFrom ->
+                    source.hourlyHeartRate(start, cursor).forEach { ctx.batcher.add(it) }
+                else -> {
+                    var pageToken = st.backfillPageToken
+                    do {
+                        val page = source.read(kind, start, cursor, pageToken)
+                        page.records.filter { it.wire.dataOrigin !in ctx.skip }.forEach { ctx.batcher.add(it) }
+                        ctx.batcher.flush()
+                        pageToken = page.nextPageToken
+                        st = st.copy(backfillPageToken = pageToken, backfillWindowStart = start.toEpochMilli())
+                        store.save(kind.name, st)
+                        if (pageToken != null && clock() >= ctx.deadline) return false
+                    } while (pageToken != null)
+                }
+            }
+            ctx.batcher.flush()
+            cursor = start
+            st = st.copy(backfillCursor = cursor.toEpochMilli(), backfillPageToken = null, backfillWindowStart = null)
+            store.save(kind.name, st)
+        }
+        store.save(kind.name, st.copy(backfillDone = true, backfillPageToken = null))
+        return true
+    }
+
+    /** Everything of one type in [start, end), used after a token expired. */
+    private suspend fun readRange(kind: RecordKind, ctx: Ctx, start: Instant, end: Instant) {
+        if (kind.summed) {
+            sendDays(kind, ctx, start, end)
+            return
+        }
+        var pageToken: String? = null
+        do {
+            val page = source.read(kind, start, end, pageToken)
+            page.records.filter { it.wire.dataOrigin !in ctx.skip }.forEach { ctx.batcher.add(it) }
+            pageToken = page.nextPageToken
+        } while (pageToken != null)
+    }
+
+    private suspend fun sendDays(kind: RecordKind, ctx: Ctx, start: Instant, end: Instant) {
+        val from = LocalDate.ofInstant(start, zone)
+        val to = LocalDate.ofInstant(end.minusMillis(1), zone)
+        if (to < from) return
+        source.dailyTotals(kind, from, to).forEach { ctx.batcher.add(it) }
+    }
+
+    private fun startOfDay(instant: Instant): Instant =
+        LocalDate.ofInstant(instant, zone).atStartOfDay(zone).toInstant()
+
+    /** Local days a record touches, in the record's own offset when it has one. */
+    private fun localDays(r: WireRecord): List<LocalDate> {
+        fun day(iso: String?, offset: Int?): LocalDate? {
+            val t = iso?.let(Instant::parse) ?: return null
+            val z: ZoneId = offset?.let { ZoneOffset.ofTotalSeconds(it) } ?: zone
+            return LocalDate.ofInstant(t, z)
+        }
+        val start = day(r.startTime ?: r.time, r.startZoneOffsetSeconds ?: r.zoneOffsetSeconds) ?: return emptyList()
+        val end = day(r.endTime, r.endZoneOffsetSeconds) ?: start
+        return generateSequence(start) { it.plusDays(1) }.takeWhile { it <= end }.take(400).toList()
+    }
+
+    companion object {
+        /** Sorted runs of consecutive days, so each run is one aggregate call. */
+        fun contiguousRuns(days: Set<LocalDate>): List<List<LocalDate>> {
+            val runs = mutableListOf<MutableList<LocalDate>>()
+            for (d in days.sorted()) {
+                val last = runs.lastOrNull()
+                if (last != null && last.last().plusDays(1) == d) last += d else runs += mutableListOf(d)
+            }
+            return runs
+        }
+    }
+}

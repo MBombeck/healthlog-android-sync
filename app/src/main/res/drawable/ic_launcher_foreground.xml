@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A heart with a small arrow: health data on its way. 108dp canvas, 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,76 L37,59.5 C32.5,55 32.5,47.5 37,43 C41.5,38.5 48.5,38.5 53,43 L54,44 L55,43 C59.5,38.5 66.5,38.5 71,43 C75.5,47.5 75.5,55 71,59.5 Z" />
+    <path
+        android:fillColor="#FF0F766E"
+        android:pathData="M48,53 L58,53 L58,49 L65,55 L58,61 L58,57 L48,57 Z" />
+</vector>

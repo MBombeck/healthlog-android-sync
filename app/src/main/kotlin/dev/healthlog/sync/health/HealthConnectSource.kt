@@ -42,7 +42,7 @@ class HealthConnectSource(
         val deletions = mutableListOf<String>()
         for (change in response.changes) {
             when (change) {
-                is UpsertionChange -> upserts += encode(kind, change.record)
+                is UpsertionChange -> encode(kind, change.record)?.let { upserts += it }
                 is DeletionChange -> deletions += change.recordId
             }
         }
@@ -60,7 +60,7 @@ class HealthConnectSource(
             ),
         )
         // Older Health Connect versions return "" instead of null on the last page.
-        return RecordsPage(response.records.map { encode(kind, it) }, response.pageToken?.takeUnless { it.isEmpty() })
+        return RecordsPage(response.records.mapNotNull { encode(kind, it) }, response.pageToken?.takeUnless { it.isEmpty() })
     }
 
     override suspend fun earliest(kind: RecordKind): Instant? {
@@ -73,15 +73,14 @@ class HealthConnectSource(
             ),
         )
         val record = response.records.firstOrNull() ?: return null
-        val wire = RecordEncoder.encode(kind, record)
-        return Instant.parse(wire.time ?: wire.startTime ?: return null)
+        return RecordEncoder.startOf(record)
     }
 
     override suspend fun dailyTotals(kind: RecordKind, from: LocalDate, to: LocalDate): List<WireAggregate> {
         val (metricName, anyMetric) = dailyMetric(kind) ?: return emptyList()
         @Suppress("UNCHECKED_CAST")
         val metric = anyMetric as AggregateMetric<Any>
-        val z = zone()
+        val computedAt = Instant.now().iso()
         val groups = client.aggregateGroupByPeriod(
             AggregateGroupByPeriodRequest(
                 metrics = setOf(metric),
@@ -93,56 +92,45 @@ class HealthConnectSource(
         // server holds is never overwritten with zero by a gap.
         return groups.mapNotNull { g ->
             val value = g.result[metric] ?: return@mapNotNull null
-            WireAggregate(
-                metric = metricName,
-                date = g.startTime.toLocalDate().toString(),
-                value = toNumber(value),
-                zoneOffsetSeconds = z.rules.getOffset(g.startTime).totalSeconds,
-            )
+            WireAggregate.dayTotal(metricName, g.startTime.toLocalDate(), toNumber(value), computedAt)
         }
     }
 
     override suspend fun hourlyHeartRate(start: Instant, end: Instant): List<WireAggregate> {
         val groups = client.aggregateGroupByDuration(
             AggregateGroupByDurationRequest(
-                metrics = setOf(HeartRateRecord.BPM_AVG, HeartRateRecord.BPM_MIN, HeartRateRecord.BPM_MAX, HeartRateRecord.MEASUREMENTS_COUNT),
+                metrics = setOf(HeartRateRecord.BPM_AVG, HeartRateRecord.BPM_MIN, HeartRateRecord.BPM_MAX),
                 timeRangeFilter = TimeRangeFilter.between(start, end),
                 timeRangeSlicer = Duration.ofHours(1),
             ),
         )
         return groups.mapNotNull { g ->
-            val avg = g.result[HeartRateRecord.BPM_AVG] ?: return@mapNotNull null
-            val local = g.startTime.atOffset(g.zoneOffset)
-            WireAggregate(
-                metric = "heart_rate_mean",
-                date = local.toLocalDate().toString(),
-                hour = local.hour,
-                value = avg.toDouble(),
-                min = g.result[HeartRateRecord.BPM_MIN]?.toDouble(),
-                max = g.result[HeartRateRecord.BPM_MAX]?.toDouble(),
-                count = g.result[HeartRateRecord.MEASUREMENTS_COUNT],
+            val avg = g.result[HeartRateRecord.BPM_AVG]?.toDouble() ?: return@mapNotNull null
+            WireAggregate.hourlyHeartRate(
+                local = g.startTime.atOffset(g.zoneOffset).toLocalDateTime(),
                 zoneOffsetSeconds = g.zoneOffset.totalSeconds,
+                avg = avg,
+                min = g.result[HeartRateRecord.BPM_MIN]?.toDouble() ?: avg,
+                max = g.result[HeartRateRecord.BPM_MAX]?.toDouble() ?: avg,
             )
         }
     }
 
     private fun encode(kind: RecordKind, record: androidx.health.connect.client.records.Record) =
-        SourceRecord(RecordEncoder.encode(kind, record), RecordEncoder.sampleCount(record))
+        RecordEncoder.encode(kind, record)?.let { SourceRecord(it, RecordEncoder.sampleCount(record)) }
 
     companion object {
         const val PAGE_SIZE = 500
 
-        /** ASSUMPTION: metric names, chosen after the export's columns. */
+        /** The server's day-total metrics. Total energy and floors have none yet. */
         fun dailyMetric(kind: RecordKind): Pair<String, AggregateMetric<*>>? = when (kind.type) {
-            StepsRecord::class -> "steps" to StepsRecord.COUNT_TOTAL
-            ActiveCaloriesBurnedRecord::class -> "active_calories" to ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL
-            TotalCaloriesBurnedRecord::class -> "total_calories" to TotalCaloriesBurnedRecord.ENERGY_TOTAL
-            DistanceRecord::class -> "distance" to DistanceRecord.DISTANCE_TOTAL
-            FloorsClimbedRecord::class -> "floors" to FloorsClimbedRecord.FLOORS_CLIMBED_TOTAL
+            StepsRecord::class -> WireAggregate.STEPS to StepsRecord.COUNT_TOTAL
+            ActiveCaloriesBurnedRecord::class -> WireAggregate.ACTIVE_CALORIES to ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL
+            DistanceRecord::class -> WireAggregate.DISTANCE to DistanceRecord.DISTANCE_TOTAL
             else -> null
         }
 
-        /** Same units as the record fields: count, small calories, metres, floors. */
+        /** The server's units: steps as a count, energy in small calories, distance in metres. */
         fun toNumber(value: Any): Double = when (value) {
             is Energy -> value.inCalories
             is Length -> value.inMeters

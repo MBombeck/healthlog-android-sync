@@ -5,7 +5,7 @@ import dev.healthlog.sync.api.ApiException
 /**
  * Keeps one malformed record from blocking the sync for good.
  *
- * When the server refuses a batch as a whole (400, 413 or 422), the same batch
+ * When the server refuses a batch as a whole (413, or 422 for a batch too large or malformed), the same batch
  * would come back on every run and the change token would never move. Instead
  * the batch is halved and each half sent again, down to single items. A single
  * item the server still refuses is dropped and counted, so it costs one record,
@@ -42,7 +42,7 @@ class RefusalBrake(
     }
 
     companion object {
-        val SPLITTABLE = setOf(400, 413, 422)
+        val SPLITTABLE = setOf(413, 422)
     }
 }
 
@@ -56,6 +56,7 @@ fun Batch.halves(): Pair<Batch, Batch> {
         records = list.filterIsInstance<dev.healthlog.sync.api.WireRecord>(),
         aggregates = list.filterIsInstance<dev.healthlog.sync.api.WireAggregate>(),
         deletes = list.filterIsInstance<String>(),
+        phase = phase,
     )
     return part(items.subList(0, cut)) to part(items.subList(cut, items.size))
 }

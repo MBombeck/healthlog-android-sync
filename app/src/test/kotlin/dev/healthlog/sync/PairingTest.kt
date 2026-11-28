@@ -1,9 +1,12 @@
 package dev.healthlog.sync
 
 import dev.healthlog.sync.api.ApiException
+import dev.healthlog.sync.api.BatchRequest
 import dev.healthlog.sync.api.HealthLogApi
 import dev.healthlog.sync.api.PairRequest
 import dev.healthlog.sync.api.PairingLink
+import dev.healthlog.sync.api.Phase
+import dev.healthlog.sync.api.VersionInfo
 import dev.healthlog.sync.api.WireJson
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonObject
@@ -18,60 +21,87 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 
+/** Against answers in the server's own shapes (OpenAPI, HealthLog 1.50.0). */
 class PairingTest {
     private lateinit var server: MockWebServer
     private val api = HealthLogApi()
-    private val request = PairRequest(code = "ABCD-1234", installId = "install-1", deviceModel = "Google Pixel 9", appVersion = "0.1.0")
+    private val code = "hcp_0123456789abcdef0123456789abcdef"
+    private val request = PairRequest(
+        code = code,
+        installId = "6f1c2d3e-4a5b-4c6d-8e9f-0a1b2c3d4e5f",
+        deviceModel = "Google Pixel 9",
+        appVersion = "0.1.2",
+    )
 
     @Before fun start() { server = MockWebServer().apply { start() } }
     @After fun stop() { server.shutdown() }
 
     @Test
-    fun `pair posts the code and parses the token`() = runTest {
+    fun `pair posts exactly the documented fields and reads the envelope`() = runTest {
         server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """{"token":"hl_test_token","tokenExpiresAt":"2027-12-05T00:00:00Z",
-                   "server":{"version":"1.50.0","features":["health-connect.sync"]},"somethingNew":1}""",
+            MockResponse().setBody(
+                """{"data":{"token":"hlk_test","tokenExpiresAt":"2027-12-05T00:00:00.000Z",
+                   "deviceId":"dev_1","server":{"version":"1.50.0"}},"error":null,"meta":{"requestId":"r1"}}""",
             ),
         )
         val response = api.pair(server.url("/"), request)
 
-        assertEquals("hl_test_token", response.token)
-        assertEquals("2027-12-05T00:00:00Z", response.tokenExpiresAt)
+        assertEquals("hlk_test", response.token)
+        assertEquals("2027-12-05T00:00:00.000Z", response.tokenExpiresAt)
+        assertEquals("dev_1", response.deviceId)
         assertEquals("1.50.0", response.server?.version)
-        assertEquals(listOf("health-connect.sync"), response.server?.features)
 
         val sent = server.takeRequest()
         assertEquals("POST", sent.method)
         assertEquals("/api/health-connect/pair", sent.path)
         val body = WireJson.parseToJsonElement(sent.body.readUtf8()).jsonObject
-        assertEquals("ABCD-1234", body["code"]!!.jsonPrimitive.content)
-        assertEquals("install-1", body["installId"]!!.jsonPrimitive.content)
+        assertEquals(setOf("code", "installId", "deviceModel", "appVersion"), body.keys)
+        assertEquals(code, body["code"]!!.jsonPrimitive.content)
+        assertTrue(Regex("^[A-Za-z0-9_-]{16,128}$").matches(body["installId"]!!.jsonPrimitive.content))
         assertNull(sent.getHeader("Authorization"))
     }
 
     @Test
     fun `pair works under a path prefix`() = runTest {
-        server.enqueue(MockResponse().setBody("""{"token":"t"}"""))
+        server.enqueue(MockResponse().setBody("""{"data":{"token":"t","tokenExpiresAt":"x","deviceId":"d","server":{"version":"1.50.0"}},"error":null}"""))
         api.pair(server.url("/healthlog/"), request)
         assertEquals("/healthlog/api/health-connect/pair", server.takeRequest().path)
     }
 
     @Test
-    fun `an expired code is a plain failure with the server message`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(410).setBody("""{"error":{"code":"code_expired","message":"Code expired"}}"""))
+    fun `the error envelope gives message and code`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(409).setBody(
+                """{"data":null,"error":"This install is paired with another account","meta":{"errorCode":"health-connect.pair.install_taken","requestId":"r"}}""",
+            ),
+        )
         try {
             api.pair(server.url("/"), request)
             fail("expected failure")
         } catch (e: ApiException.Failed) {
-            assertEquals(410, e.code)
-            assertEquals("Code expired", e.serverMessage)
+            assertEquals(409, e.code)
+            assertEquals("health-connect.pair.install_taken", e.errorCode)
+            assertEquals("This install is paired with another account", e.serverMessage)
         }
     }
 
     @Test
-    fun `401 means pair again`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(401))
+    fun `an unknown, expired or used code is 401`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(401)
+                .setBody("""{"data":null,"error":"Invalid code","meta":{"errorCode":"health-connect.pair.code_invalid"}}"""),
+        )
+        try {
+            api.pair(server.url("/"), request)
+            fail("expected failure")
+        } catch (e: ApiException.Unauthorized) {
+            // SyncApp turns this into "make a new code".
+        }
+    }
+
+    @Test
+    fun `401 on state means pair again`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"data":null,"error":"This device is no longer paired"}"""))
         try {
             api.state(server.url("/"), "revoked")
             fail("expected failure")
@@ -82,33 +112,72 @@ class PairingTest {
     }
 
     @Test
-    fun `429 carries Retry-After`() = runTest {
+    fun `429 carries Retry-After and the batch a valid Idempotency-Key`() = runTest {
         server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "120"))
         try {
-            api.batch(server.url("/"), "t", dev.healthlog.sync.api.BatchRequest(installId = "i", trigger = "manual"))
+            api.batch(server.url("/"), "t", BatchRequest(phase = Phase.LIVE))
             fail("expected failure")
         } catch (e: ApiException.RetryLater) {
             assertEquals(120L, e.retryAfterSeconds)
         }
-        assertTrue(server.takeRequest().getHeader("Idempotency-Key")!!.length == 64)
+        val sent = server.takeRequest()
+        assertTrue(Regex("^[A-Za-z0-9_\\-:.]{8,128}$").matches(sent.getHeader("Idempotency-Key")!!))
+        val body = WireJson.parseToJsonElement(sent.body.readUtf8()).jsonObject
+        assertEquals(setOf("phase", "records", "aggregates", "deletes"), body.keys)
     }
 
     @Test
-    fun `state parses leniently with defaults`() = runTest {
-        server.enqueue(MockResponse().setBody("""{"skipPackages":["com.withings.wiscale2"],"backfill":{"heartRateDays":90}}"""))
+    fun `state reads the server's answer`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"data":{"serverNow":"2026-11-28T09:00:00.000Z","tokenExpiresAt":"2027-11-28T09:00:00.000Z",
+                   "wantedTypes":["WeightRecord","HeartRateRecord"],
+                   "wantedAggregates":["STEPS_COUNT_TOTAL","ACTIVE_CALORIES_TOTAL","DISTANCE_TOTAL","HEART_RATE_BPM"],
+                   "skipPackages":["com.withings.wiscale2"],"rawHeartRateDays":90,
+                   "rawHeartRateFrom":"2026-08-30T09:00:00.000Z","historyFrom":null,
+                   "types":{"WeightRecord":{"newestAt":null}},
+                   "limits":{"maxItems":500,"maxSamples":5000,"maxBytes":4194304,"batchesPerMinute":60,
+                             "backfillWindowDays":7,"maxInFlight":1}},"error":null}""",
+            ),
+        )
         val state = api.state(server.url("/"), "t")
-        assertNull(state.wantedTypes)
+
+        assertEquals(listOf("WeightRecord", "HeartRateRecord"), state.wantedTypes)
+        assertTrue("HEART_RATE_BPM" in state.wantedAggregates)
         assertEquals(listOf("com.withings.wiscale2"), state.skipPackages)
-        assertNull(state.backfill.historyDays)
-        assertEquals(500, state.limits.maxItems)
+        assertEquals("2026-08-30T09:00:00.000Z", state.rawHeartRateFrom)
+        assertNull(state.historyFrom)
+        assertEquals(5000, state.limits.maxSamples)
+        assertEquals(60, state.limits.batchesPerMinute)
+    }
+
+    @Test
+    fun `version lists the sync feature`() = runTest {
+        server.enqueue(
+            MockResponse().setBody("""{"data":{"version":"1.50.0","buildSha":null,"features":["health-connect.sync","x"]},"error":null}"""),
+        )
+        val v = api.version(server.url("/"))
+        assertTrue(VersionInfo.SYNC_FEATURE in v.features)
+        assertEquals("/api/version", server.takeRequest().path)
+    }
+
+    @Test
+    fun `an older server without the feature is told apart`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"data":{"version":"1.49.2","features":["other"]},"error":null}"""))
+        assertTrue(VersionInfo.SYNC_FEATURE !in api.version(server.url("/")).features)
     }
 
     @Test
     fun `pairing link from the QR code`() {
-        val link = PairingLink.parse("healthlog-sync://pair?server=https%3A%2F%2Fhealth.example.org&code=ABCD-1234")
-        assertEquals(PairingLink("https://health.example.org", "ABCD-1234"), link)
+        val scheme = PairingLink.SCHEME
+        val link = PairingLink.parse("$scheme://pair?server=https%3A%2F%2Fhealth.example.org&code=$code")
+        assertEquals(PairingLink("https://health.example.org", code), link)
+        assertEquals(
+            PairingLink("https://health.example.org", code),
+            PairingLink.parse("$scheme://pair?server=https://health.example.org&code=$code"),
+        )
         assertNull(PairingLink.parse("https://health.example.org/pair?code=x"))
-        assertNull(PairingLink.parse("healthlog-sync://pair?server=https://x.org"))
+        assertNull(PairingLink.parse("$scheme://pair?server=https://x.org"))
     }
 
     @Test

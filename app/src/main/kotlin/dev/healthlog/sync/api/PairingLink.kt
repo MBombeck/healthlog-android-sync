@@ -5,7 +5,7 @@ import java.net.URLDecoder
 
 /**
  * The pairing link the web app shows as a QR code:
- * `healthlog-sync://pair?server=<base url>&code=<one-time code>` (#206).
+ * `healthlog-sync://pair?server=<base url>&code=<one-time code>`, as the server builds it.
  * The system camera opens it, so the app needs no camera code of its own.
  */
 data class PairingLink(val server: String, val code: String) {

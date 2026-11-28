@@ -151,8 +151,8 @@ class BackgroundHardeningTest {
     @Test
     fun `a 2xx with a status the app does not know holds the token`() {
         assertTrue(BatchResponse().settled())
-        assertTrue(BatchResponse(listOf(ItemResult("a", "inserted"), ItemResult("b", "skipped", "skip_package"))).settled())
-        assertFalse(BatchResponse(listOf(ItemResult("a", "inserted"), ItemResult("b", "retry"))).settled())
+        assertTrue(BatchResponse(2, listOf(ItemResult("record", 0, "inserted"), ItemResult("record", 1, "skipped", "skipped_package"))).settled())
+        assertFalse(BatchResponse(1, listOf(ItemResult("record", 0, "inserted"), ItemResult("record", 1, "retry"))).settled())
     }
 
     @Test

@@ -97,6 +97,13 @@ class AppState(private val context: Context) {
         return id
     }
 
+    /** A fresh install id, for a server that has the old one paired with another account. */
+    suspend fun renewInstallId(): String {
+        val id = UUID.randomUUID().toString()
+        context.appDataStore.edit { it[Keys.installId] = id }
+        return id
+    }
+
     suspend fun pairing(): Pairing? {
         val p = context.appDataStore.data.first()
         val server = p[Keys.server] ?: return null

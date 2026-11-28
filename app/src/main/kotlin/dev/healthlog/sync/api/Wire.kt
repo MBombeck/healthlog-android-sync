@@ -1,20 +1,22 @@
 package dev.healthlog.sync.api
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /*
- * Wire shapes for /api/health-connect/{pair,state,batch}.
+ * Wire shapes for /api/health-connect/{pair,state,batch} and /api/version,
+ * as the HealthLog server defines them from 1.50.0 on (its OpenAPI document
+ * under these paths, and docs/integrations/health-connect.md).
  *
- * The server owns this contract (MBombeck/healthlog-ios-dev#206, server branch
- * feat/150-health-connect-sync, docs/integrations/health-connect.md). Until the
- * exact JSON is posted there, every shape below follows the contract summary in
- * #206 and the draft in docs/KONZEPT.md. Anything not stated in #206 is marked
- * ASSUMPTION and is the first thing to change once the server schema lands.
- *
- * Responses are parsed leniently (unknown keys ignored, missing keys default),
- * so a server that adds fields never breaks an installed app.
+ * Every answer comes in the server's envelope `{ data, error, meta }`.
+ * Requests are strict on the server (no unknown keys), so the request types
+ * carry exactly the documented fields and leave out what is null. Answers are
+ * read leniently, so a server that adds fields never breaks an installed app.
  */
 
 val WireJson: Json = Json {
@@ -24,175 +26,218 @@ val WireJson: Json = Json {
     coerceInputValues = true
 }
 
+/** The server's answer envelope. */
+@Serializable
+data class Envelope<T>(val data: T? = null)
+
+// ---------------------------------------------------------------- version
+
+/** GET /api/version. The app checks `features` for [SYNC_FEATURE] before pairing. */
+@Serializable
+data class VersionInfo(
+    val version: String? = null,
+    val features: List<String> = emptyList(),
+) {
+    companion object {
+        const val SYNC_FEATURE = "health-connect.sync"
+    }
+}
+
 // ---------------------------------------------------------------- pair
 
-/** POST /api/health-connect/pair. Field names as listed in #206. */
+/** POST /api/health-connect/pair. The one-time code is the credential. */
 @Serializable
 data class PairRequest(
+    /** `hcp_` and 32 hex digits. */
     val code: String,
+    /** Random per install, `[A-Za-z0-9_-]{16,128}`. */
     val installId: String,
     val deviceModel: String,
     val appVersion: String,
 )
 
 /**
- * ASSUMPTION: names `token` and `tokenExpiresAt` come from the draft in
- * KONZEPT.md; #206 only says "a narrow token valid for 365 days".
+ * The token has the single scope `health-connect:write` and lasts 365 days.
+ * The server moves its expiry out by a year on any accepted batch once fewer
+ * than 30 days are left; the token itself stays the same, so the app never
+ * has to store a new one.
  */
 @Serializable
 data class PairResponse(
     val token: String,
     val tokenExpiresAt: String? = null,
+    val deviceId: String? = null,
     val server: ServerInfo? = null,
 )
 
 @Serializable
-data class ServerInfo(
-    val version: String? = null,
-    val features: List<String> = emptyList(),
-)
+data class ServerInfo(val version: String? = null)
 
 // ---------------------------------------------------------------- state
 
-/**
- * GET /api/health-connect/state. #206: wanted types, packages to skip, days of
- * raw heart rate (90), the history limit and the batch limits.
- * ASSUMPTION: every field name below.
- */
+/** GET /api/health-connect/state. The change tokens stay on the phone; this is no cursor. */
 @Serializable
 data class StateResponse(
-    /** Health Connect record class names, e.g. "WeightRecord". Null = all. */
-    val wantedTypes: List<String>? = null,
+    /** Record types the server takes, e.g. "WeightRecord". Anything else is answered `type_not_wanted`. */
+    val wantedTypes: List<String> = emptyList(),
+    /** Day-total and hourly metrics the server takes, e.g. "STEPS_COUNT_TOTAL". */
+    val wantedAggregates: List<String> = emptyList(),
+    /** Apps that reach HealthLog through a direct integration; their records need not be sent. */
     val skipPackages: List<String> = emptyList(),
-    val backfill: Backfill = Backfill(),
+    /** Heart rate before this instant goes out as hourly aggregates, from it on as samples. */
+    val rawHeartRateFrom: String? = null,
+    val rawHeartRateDays: Int = 90,
+    /** How far back to read; null is the whole history. */
+    val historyFrom: String? = null,
+    val tokenExpiresAt: String? = null,
     val limits: Limits = Limits(),
-    val minAppVersion: String? = null,
 )
 
-@Serializable
-data class Backfill(
-    /** How far back the first sync reads. Null = no server limit. */
-    val historyDays: Int? = null,
-    /** Raw heart-rate samples only this far back, hourly means before. */
-    val heartRateDays: Int = 90,
-)
-
-/** Defaults are the limits stated in #206. */
+/** Defaults are the server's own limits. */
 @Serializable
 data class Limits(
     val maxItems: Int = 500,
-    val maxHeartRateSamples: Int = 5_000,
-    val maxBytes: Int = 4_000_000,
+    val maxSamples: Int = 5_000,
+    val maxBytes: Int = 4_194_304,
+    val batchesPerMinute: Int = 60,
+    val backfillWindowDays: Int = 7,
+    val maxInFlight: Int = 1,
 )
 
 // ---------------------------------------------------------------- batch
 
-/**
- * POST /api/health-connect/batch with a required Idempotency-Key header.
- * #206 names `records`, `aggregates` and `deletes` (ids only).
- * ASSUMPTION: `installId` and `trigger` (from KONZEPT.md).
- */
+object Phase {
+    /** Change-token reads. Only these move the server's stall stamps. */
+    const val LIVE = "live"
+
+    /** The first import. */
+    const val BACKFILL = "backfill"
+}
+
+/** POST /api/health-connect/batch with a required `Idempotency-Key`. At most 500 items, 5,000 samples, 4 MiB. */
 @Serializable
 data class BatchRequest(
-    val installId: String,
-    val trigger: String,
+    val phase: String,
     val records: List<WireRecord> = emptyList(),
     val aggregates: List<WireAggregate> = emptyList(),
     val deletes: List<String> = emptyList(),
 )
 
 /**
- * One Health Connect record, passed through as raw as possible. #206: Health
- * Connect id, type, package, device type, times, and `fields` in the export's
- * column names and units.
- *
- * ASSUMPTION: the envelope key names, ISO-8601 instants for times, and the
- * Health Connect class name ("WeightRecord") as `type`. Instant records set
- * `time`/`zoneOffsetSeconds`, interval records `startTime`/`endTime` and their
- * offsets.
+ * One record. Spot readings set `time`, `zoneOffsetSeconds` and `fields`
+ * (the export's column names and units); heart rate sets `samples`, sleep
+ * `stages`, exercise `exerciseType`, all three with `start`/`end` and their
+ * offsets. Fields a type doesn't have stay null and are left out.
  */
 @Serializable
 data class WireRecord(
-    val type: String,
+    /** Health Connect `metadata.id`, a UUID. */
     val id: String,
-    val dataOrigin: String,
-    val lastModifiedTime: String? = null,
-    val clientRecordId: String? = null,
-    val recordingMethod: Int? = null,
+    val type: String,
+    @SerialName("package") val dataOrigin: String? = null,
     val deviceType: Int? = null,
-    val deviceManufacturer: String? = null,
-    val deviceModel: String? = null,
+    val lastModified: String? = null,
     val time: String? = null,
     val zoneOffsetSeconds: Int? = null,
-    val startTime: String? = null,
-    val endTime: String? = null,
+    @SerialName("start") val startTime: String? = null,
+    @SerialName("end") val endTime: String? = null,
     val startZoneOffsetSeconds: Int? = null,
     val endZoneOffsetSeconds: Int? = null,
-    val fields: JsonObject = JsonObject(emptyMap()),
+    val fields: JsonObject? = null,
+    val samples: List<WireSample>? = null,
+    val stages: List<WireStage>? = null,
+    val exerciseType: Int? = null,
 )
 
+@Serializable
+data class WireSample(val time: String, val bpm: Double)
+
+@Serializable
+data class WireStage(val start: String, val end: String, val stage: Int)
+
 /**
- * Day totals (steps, energy, distance, floors) from Health Connect's
- * priority-aware aggregation, and hourly heart-rate means for history older
- * than `heartRateDays`.
- *
- * ASSUMPTION: the whole shape. `date` is the local calendar day, `hour` the
- * local hour (0-23) for hourly means; `metric` names follow the export columns.
+ * A day total (`STEPS_COUNT_TOTAL`, `ACTIVE_CALORIES_TOTAL`, `DISTANCE_TOTAL`:
+ * `day`, `value`, `computedAt`) or an hourly heart rate (`HEART_RATE_BPM`:
+ * `hour`, `zoneOffsetSeconds`, `avg`, `min`, `max`).
  */
 @Serializable
 data class WireAggregate(
     val metric: String,
-    val date: String,
-    val hour: Int? = null,
-    val value: Double,
+    /** The local calendar day, `YYYY-MM-DD`. */
+    val day: String? = null,
+    val value: Double? = null,
+    /** A total computed earlier than the stored one is answered `stale`. */
+    val computedAt: String? = null,
+    /** The local hour, `YYYY-MM-DDTHH`. */
+    val hour: String? = null,
+    val zoneOffsetSeconds: Int? = null,
+    val avg: Double? = null,
     val min: Double? = null,
     val max: Double? = null,
-    val count: Long? = null,
-    val zoneOffsetSeconds: Int? = null,
-)
+) {
+    companion object {
+        const val STEPS = "STEPS_COUNT_TOTAL"
+        const val ACTIVE_CALORIES = "ACTIVE_CALORIES_TOTAL"
+        const val DISTANCE = "DISTANCE_TOTAL"
+        const val HEART_RATE = "HEART_RATE_BPM"
+
+        fun dayTotal(metric: String, day: java.time.LocalDate, value: Double, computedAt: String?) =
+            WireAggregate(metric = metric, day = day.toString(), value = value, computedAt = computedAt)
+
+        fun hourlyHeartRate(local: java.time.LocalDateTime, zoneOffsetSeconds: Int, avg: Double, min: Double, max: Double) =
+            WireAggregate(
+                metric = HEART_RATE,
+                hour = String.format(java.util.Locale.ROOT, "%sT%02d", local.toLocalDate(), local.hour),
+                zoneOffsetSeconds = zoneOffsetSeconds,
+                avg = avg,
+                min = min,
+                max = max,
+            )
+    }
+}
 
 /**
- * #206: one result per item, `inserted | updated | unchanged | skipped(reason)
- * | rejected | deleted | not_found`. Only a non-2xx holds the change token
- * back, so the app reads the results for its status line, nothing more.
- * ASSUMPTION: the `results` array with `id`/`status`/`reason`.
+ * One result per item, index-aligned per kind. Neither `rejected` nor a skip
+ * holds a change token back; only a non-2xx answer does.
  */
 @Serializable
 data class BatchResponse(
+    val accepted: Int = 0,
     val results: List<ItemResult> = emptyList(),
 ) {
     /**
      * True when every result is final. A 2xx that carries a status the app does
-     * not know (a server asking to try again, a newer contract) does not move
-     * the change token; the iOS app learned that a bare 200 is not proof.
+     * not know (a newer contract) does not move the change token; the iOS app
+     * learned that a bare 200 is not proof.
      */
     fun settled(): Boolean = results.all { it.status in FINAL }
 
     companion object {
-        val FINAL = setOf("inserted", "updated", "unchanged", "duplicate", "skipped", "rejected", "deleted", "not_found")
+        val FINAL = setOf("inserted", "updated", "unchanged", "skipped", "rejected", "deleted", "not_found")
     }
 }
 
 @Serializable
 data class ItemResult(
-    val id: String? = null,
+    val kind: String = "",
+    val index: Int = 0,
     val status: String = "",
     val reason: String? = null,
 )
 
-/**
- * ASSUMPTION: the error envelope. Both `{"error":"..."}` and
- * `{"error":{"code":"...","message":"..."}}` are read; anything else falls
- * back to the HTTP status.
- */
-internal fun errorMessage(body: String?): String? {
+// ---------------------------------------------------------------- errors
+
+/** The error envelope `{ data: null, error: "<message>", meta: { errorCode, requestId } }`. */
+data class ServerError(val message: String?, val code: String?)
+
+fun serverError(body: String?): ServerError? {
     if (body.isNullOrBlank()) return null
     return runCatching {
         val root = WireJson.parseToJsonElement(body) as? JsonObject ?: return null
-        when (val e = root["error"]) {
-            is JsonObject -> (e["message"] ?: e["code"])?.let { it.toString().trim('"') }
-            null -> (root["message"])?.toString()?.trim('"')
-            else -> e.toString().trim('"')
-        }
+        val message = root["error"].text()
+        val code = (root["meta"] as? JsonObject)?.get("errorCode").text()
+        if (message == null && code == null) null else ServerError(message, code)
     }.getOrNull()
 }
+
+private fun JsonElement?.text(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull

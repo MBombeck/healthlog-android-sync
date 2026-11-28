@@ -26,6 +26,7 @@ import dev.healthlog.sync.health.HealthConnectFailure
 import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.RecordKinds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -63,10 +64,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 return fail(state, SyncError.NO_BACKGROUND, Result.success())
             }
             val serverState = app.api.state(server, pairing.token)
-            val wanted = serverState.wantedTypes?.toSet()
             val kinds = RecordKinds.all.filter { kind ->
                 kind.readPermission in granted &&
-                    (wanted == null || kind.name in wanted) &&
+                    RecordKinds.wanted(kind, serverState) &&
                     (kind.feature == null || client.features.getFeatureStatus(kind.feature) ==
                         HealthConnectFeatures.FEATURE_STATUS_AVAILABLE)
             }
@@ -80,16 +80,22 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 RUN_BUDGET
             }
 
-            val installId = state.installId()
+            // The server takes `batchesPerMinute`; spacing the batches keeps a
+            // long backfill from running into its 429.
+            val spacing = 60_000L / serverState.limits.batchesPerMinute.coerceAtLeast(1)
+            var lastSent = 0L
             val engine = SyncEngine(
                 source = HealthConnectSource(client),
                 store = ScopedSyncStore(app.syncStore, pairing.id),
                 send = { batch ->
                     // Data read for one pairing never goes out under another.
                     if (state.pairingId() != pairing.id) throw PairingChanged()
+                    val wait = lastSent + spacing - System.currentTimeMillis()
+                    if (wait > 0) delay(wait)
+                    lastSent = System.currentTimeMillis()
                     val response = app.api.batch(
                         server, pairing.token,
-                        BatchRequest(installId, trigger, batch.records, batch.aggregates, batch.deletes),
+                        BatchRequest(batch.phase, batch.records, batch.aggregates, batch.deletes),
                     )
                     if (!response.settled()) throw ApiException.RetryLater(200, null)
                 },
@@ -123,8 +129,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             state.recordError(SyncError.OFFLINE)
             Result.retry()
         } catch (e: ApiException.Failed) {
-            if (e.code == 426) fail(state, SyncError.APP_TOO_OLD, Result.failure())
-            else { state.recordError(SyncError.SERVER); Result.failure() }
+            when (e.code) {
+                // The same batch is still being processed under its key.
+                409 -> Result.retry()
+                426 -> fail(state, SyncError.APP_TOO_OLD, Result.failure())
+                else -> { state.recordError(SyncError.SERVER); Result.failure() }
+            }
         } catch (e: SecurityException) {
             // A permission was revoked while running. Progress up to the last
             // accepted batch is stored; the next run reads what is still allowed.

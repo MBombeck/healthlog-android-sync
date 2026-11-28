@@ -2,7 +2,9 @@ package dev.healthlog.sync
 
 import android.app.Application
 import android.os.Build
+import dev.healthlog.sync.api.ApiException
 import dev.healthlog.sync.api.HealthLogApi
+import dev.healthlog.sync.api.VersionInfo
 import dev.healthlog.sync.api.PairRequest
 import dev.healthlog.sync.sync.DataStoreSyncStore
 import dev.healthlog.sync.sync.SyncStore
@@ -18,6 +20,12 @@ class SyncApp : Application() {
     sealed interface PairResult {
         data object Ok : PairResult
         data object InvalidServer : PairResult
+
+        /** The server answers but doesn't offer the sync (older than 1.50, or switched off). */
+        data object NotSupported : PairResult
+
+        /** The code is unknown, expired or used. */
+        data object CodeInvalid : PairResult
         data class Failed(val reason: String) : PairResult
     }
 
@@ -26,15 +34,21 @@ class SyncApp : Application() {
         val server = HealthLogApi.parseServer(serverInput, allowHttp = BuildConfig.DEBUG)
             ?: return PairResult.InvalidServer
         return try {
-            val response = api.pair(
-                server,
-                PairRequest(
-                    code = code.trim(),
-                    installId = appState.installId(),
-                    deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
-                    appVersion = BuildConfig.VERSION_NAME,
-                ),
+            if (VersionInfo.SYNC_FEATURE !in api.version(server).features) return PairResult.NotSupported
+            fun request(installId: String) = PairRequest(
+                code = code.trim(),
+                installId = installId,
+                deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".take(128),
+                appVersion = BuildConfig.VERSION_NAME.take(32),
             )
+            val response = try {
+                api.pair(server, request(appState.installId()))
+            } catch (e: ApiException.Failed) {
+                // This install id is paired with another account on that server:
+                // a new one, and the same code again.
+                if (e.code != 409) throw e
+                api.pair(server, request(appState.renewInstallId()))
+            }
             // A run of the previous pairing must not carry on under the new one.
             SyncWorker.cancelAll(this)
             syncStore.clear()
@@ -44,6 +58,10 @@ class SyncApp : Application() {
             PairResult.Ok
         } catch (e: CancellationException) {
             throw e
+        } catch (e: ApiException.Unauthorized) {
+            PairResult.CodeInvalid
+        } catch (e: ApiException.Failed) {
+            if (e.code == 403 || e.code == 404) PairResult.NotSupported else PairResult.Failed(e.message ?: "HTTP ${e.code}")
         } catch (e: Exception) {
             PairResult.Failed(e.message ?: e.javaClass.simpleName)
         }

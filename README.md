@@ -32,7 +32,7 @@ On Android, Health Connect is where Samsung Health, Withings, Oura, Garmin, Fitb
 
 ## Status
 
-This is an early preview. It needs a HealthLog server that speaks the Health Connect sync contract (HealthLog 1.50.0 or later with the `health-connect.sync` preview enabled). The contract is still settling; what the app assumes is marked `ASSUMPTION` in [`api/Wire.kt`](app/src/main/kotlin/dev/healthlog/sync/api/Wire.kt), and the design notes are in [`docs/KONZEPT.md`](docs/KONZEPT.md) (German).
+This is an early preview. The server side ships with **HealthLog 1.50.0** (planned for 5 December 2026); until then it is in the nightly image of the 1.50 branch. The app checks `GET /api/version` for the feature `health-connect.sync` before it pairs, and says so plainly when a server doesn't offer it yet. The wire shapes follow the server's OpenAPI document under `/api/health-connect/*`; the design notes are in [`docs/KONZEPT.md`](docs/KONZEPT.md) (German).
 
 ## Getting the app
 
@@ -47,21 +47,21 @@ A Google Play version follows later. Play re-signs apps with Google's key, so th
 ## Requirements
 
 - Android 14 or newer. Health Connect is part of the system there.
-- A [HealthLog server](https://github.com/MBombeck/HealthLog) the phone can reach over HTTPS. The public demo is read-only and can't take data.
+- A [HealthLog server](https://github.com/MBombeck/HealthLog) from 1.50.0 on (until its release, the nightly image), reachable over HTTPS. The public demo is read-only and can't take data.
 
 ## Connecting
 
-In HealthLog on the web, open Settings, Integrations, and choose to connect an Android device. The server shows a QR code; scan it with the phone's camera and the app opens with the address and a one-time code filled in. You can also type both. No password ever touches the app.
+In HealthLog on the web, open Settings, Integrations, and choose to connect an Android device. The server shows a QR code, valid for ten minutes; scan it with the phone's camera and the app opens with the address and the one-time code filled in. You can also type both. No password ever touches the app. The token the app gets can read the sync state and send batches, nothing else. It lasts a year, and every sync near its end moves that out, so a phone in use never expires. Disconnecting the phone in HealthLog's settings stops it at once.
 
 Then the app opens Health Connect, where you choose the data types. It also asks for two extra permissions, and says why: reading in the background (so it syncs without being opened) and reading your history (so the first run brings over more than the last 30 days).
 
 ## What it syncs
 
-Every data type Health Connect offers for reading: weight and body composition, blood pressure, heart rate and HRV, resting heart rate, sleep with stages, exercise sessions, steps, energy, distance and floors, blood glucose, oxygen saturation, body and skin temperature, respiratory rate, VO2 max, nutrition and hydration, cycle tracking, mindfulness and more. Types that depend on a newer Health Connect version are checked on the phone first.
+What the server takes, and it says so in its sync state, so the app needs no update when that list grows on the server side: weight, body fat and lean mass, blood pressure, resting heart rate, HRV (RMSSD), oxygen saturation, respiratory rate, blood glucose, body temperature and VO2 max as readings; heart rate as a series; sleep with its stages; exercise sessions; steps, active energy and distance as day totals. Hydration, nutrition and cycle data are not taken by the server yet.
 
 - The first run reads your full history, newest first, in small steps that survive restarts. If you start it from the app, it runs as a foreground service with a notification, so it keeps going when you close the app.
 - After that, the app only picks up what changed, using Health Connect's change log, including deletions.
-- Steps, energy, distance and floors go out as daily totals computed by Health Connect, so a phone and a watch are never counted twice.
+- Steps, active energy and distance go out as daily totals computed by Health Connect, so a phone and a watch are never counted twice. Heart rate older than 90 days goes out as hourly means.
 - The server decides how records map into HealthLog. When that mapping changes, the app doesn't need an update.
 - The app reads. It never writes to Health Connect. Exercise routes (GPS tracks) are not read.
 

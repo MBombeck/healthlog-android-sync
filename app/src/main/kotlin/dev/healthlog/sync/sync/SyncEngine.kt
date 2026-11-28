@@ -112,7 +112,7 @@ class SyncEngine(
                     (0L..6L).forEach { days += today.minusDays(it) }
                 }
                 for (run in contiguousRuns(days)) {
-                    source.dailyTotals(kind, run.first, run.last).forEach { ctx.batcher.add(it) }
+                    source.dailyTotals(kind, run.first(), run.last()).forEach { ctx.batcher.add(it) }
                 }
             } else {
                 page.upserts.filter { it.wire.dataOrigin !in ctx.skip }.forEach { ctx.batcher.add(it) }

@@ -19,9 +19,7 @@ import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
 import androidx.health.connect.client.records.HeightRecord
 import androidx.health.connect.client.records.HydrationRecord
-import androidx.health.connect.client.records.InstantaneousRecord
 import androidx.health.connect.client.records.IntermenstrualBleedingRecord
-import androidx.health.connect.client.records.IntervalRecord
 import androidx.health.connect.client.records.LeanBodyMassRecord
 import androidx.health.connect.client.records.MenstruationFlowRecord
 import androidx.health.connect.client.records.MenstruationPeriodRecord
@@ -52,6 +50,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import java.time.Instant
+import java.time.ZoneOffset
 
 /**
  * Health Connect record -> batch envelope. The app translates nothing into
@@ -80,19 +79,74 @@ object RecordEncoder {
             deviceModel = m.device?.model,
             fields = fields(record),
         )
-        return when (record) {
-            is InstantaneousRecord -> base.copy(
-                time = record.time.iso(),
-                zoneOffsetSeconds = record.zoneOffset?.totalSeconds,
-            )
-            is IntervalRecord -> base.copy(
-                startTime = record.startTime.iso(),
-                endTime = record.endTime.iso(),
-                startZoneOffsetSeconds = record.startZoneOffset?.totalSeconds,
-                endZoneOffsetSeconds = record.endZoneOffset?.totalSeconds,
-            )
-            else -> base
-        }
+        val t = times(record)
+        return base.copy(
+            time = t.time?.iso(),
+            zoneOffsetSeconds = t.zoneOffset?.totalSeconds,
+            startTime = t.start?.iso(),
+            endTime = t.end?.iso(),
+            startZoneOffsetSeconds = t.startOffset?.totalSeconds,
+            endZoneOffsetSeconds = t.endOffset?.totalSeconds,
+        )
+    }
+
+    private data class Times(
+        val time: Instant? = null,
+        val zoneOffset: ZoneOffset? = null,
+        val start: Instant? = null,
+        val startOffset: ZoneOffset? = null,
+        val end: Instant? = null,
+        val endOffset: ZoneOffset? = null,
+    )
+
+    private fun at(time: Instant, offset: ZoneOffset?) = Times(time = time, zoneOffset = offset)
+    private fun span(start: Instant, startOffset: ZoneOffset?, end: Instant, endOffset: ZoneOffset?) =
+        Times(start = start, startOffset = startOffset, end = end, endOffset = endOffset)
+
+    // The SDK keeps its InstantaneousRecord and IntervalRecord interfaces
+    // internal, so the times are read type by type.
+    private fun times(r: Record): Times = when (r) {
+        is WeightRecord -> at(r.time, r.zoneOffset)
+        is BodyFatRecord -> at(r.time, r.zoneOffset)
+        is LeanBodyMassRecord -> at(r.time, r.zoneOffset)
+        is BoneMassRecord -> at(r.time, r.zoneOffset)
+        is BodyWaterMassRecord -> at(r.time, r.zoneOffset)
+        is HeightRecord -> at(r.time, r.zoneOffset)
+        is BasalMetabolicRateRecord -> at(r.time, r.zoneOffset)
+        is BloodPressureRecord -> at(r.time, r.zoneOffset)
+        is RestingHeartRateRecord -> at(r.time, r.zoneOffset)
+        is HeartRateVariabilityRmssdRecord -> at(r.time, r.zoneOffset)
+        is OxygenSaturationRecord -> at(r.time, r.zoneOffset)
+        is RespiratoryRateRecord -> at(r.time, r.zoneOffset)
+        is BloodGlucoseRecord -> at(r.time, r.zoneOffset)
+        is BodyTemperatureRecord -> at(r.time, r.zoneOffset)
+        is BasalBodyTemperatureRecord -> at(r.time, r.zoneOffset)
+        is Vo2MaxRecord -> at(r.time, r.zoneOffset)
+        is MenstruationFlowRecord -> at(r.time, r.zoneOffset)
+        is IntermenstrualBleedingRecord -> at(r.time, r.zoneOffset)
+        is OvulationTestRecord -> at(r.time, r.zoneOffset)
+        is CervicalMucusRecord -> at(r.time, r.zoneOffset)
+        is SexualActivityRecord -> at(r.time, r.zoneOffset)
+        is HeartRateRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is StepsRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is ActiveCaloriesBurnedRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is TotalCaloriesBurnedRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is DistanceRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is FloorsClimbedRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is ElevationGainedRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is WheelchairPushesRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is SpeedRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is PowerRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is StepsCadenceRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is CyclingPedalingCadenceRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is ExerciseSessionRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is SleepSessionRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is MindfulnessSessionRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is HydrationRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is NutritionRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is MenstruationPeriodRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        is SkinTemperatureRecord -> span(r.startTime, r.startZoneOffset, r.endTime, r.endZoneOffset)
+        else -> Times()
     }
 
     /** Samples a record carries, for the per-batch sample limit. */

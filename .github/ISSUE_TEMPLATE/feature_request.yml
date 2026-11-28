@@ -1,0 +1,25 @@
+name: Feature request
+description: Suggest a change to the app.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The app is a feeder on purpose: it reads Health Connect and sends to your server, and the server does the rest. Charts, medications and anything you look at belong in HealthLog itself.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what stops you today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

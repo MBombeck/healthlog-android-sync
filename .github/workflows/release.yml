@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -54,31 +58,54 @@ jobs:
           ./gradlew --no-daemon testReleaseUnitTest assembleRelease \
             -PversionName="${{ steps.version.outputs.name }}" -PversionCode="${{ steps.version.outputs.code }}"
           rm -f "$SIGNING_STORE_FILE"
-          out="healthlog-sync-${{ steps.version.outputs.name }}.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$out"
-          sha256sum "$out" > "$out.sha256"
-          echo "APK=$out" >> "$GITHUB_ENV"
+          cp app/build/outputs/apk/release/app-release.apk healthlog-sync.apk
 
-      - name: Attach to GitHub release
-        if: steps.signing.outputs.present == 'true' && startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="${GITHUB_REF#refs/tags/}"
-          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "$tag" --generate-notes --prerelease
-          gh release upload "$tag" "$APK" "$APK.sha256" --clobber
-
-      # Without signing secrets: an installable debug APK as a workflow artifact.
+      # Until the signing secrets exist: a debug build, published as a clearly
+      # marked preview.
       - name: Build debug APK (no signing secrets)
         if: steps.signing.outputs.present != 'true'
         run: |
-          ./gradlew --no-daemon assembleDebug \
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug \
             -PversionName="${{ steps.version.outputs.name }}" -PversionCode="${{ steps.version.outputs.code }}"
+          cp app/build/outputs/apk/debug/app-debug.apk healthlog-sync.apk
 
-      - name: Upload debug APK
-        if: steps.signing.outputs.present != 'true'
+      - name: Checksum
+        run: sha256sum healthlog-sync.apk > healthlog-sync.apk.sha256 && cat healthlog-sync.apk.sha256
+
+      # The asset name never changes, so
+      # releases/latest/download/healthlog-sync.apk always points at the newest
+      # build. GitHub's "latest" skips releases flagged as pre-release, so a
+      # preview is marked in its title and notes instead of with that flag.
+      - name: Attach to GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ steps.signing.outputs.present }}
+        run: |
+          tag="${GITHUB_REF#refs/tags/}"
+          if [ "$SIGNED" = "true" ]; then
+            title="$tag"
+            echo "Signed release build. Check the download with \`sha256sum -c healthlog-sync.apk.sha256\`." > notes.md
+          else
+            title="$tag (preview, debug build)"
+            {
+              echo "> **Preview.** This is a debug build, signed with a throwaway key that changes with every build, not with the release key. A newer preview cannot be installed over this one: uninstall it first and pair again. It installs as \`dev.healthlog.sync.debug\` and also accepts plain HTTP for local testing."
+              echo
+              echo "Check the download with \`sha256sum -c healthlog-sync.apk.sha256\`."
+            } > notes.md
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --title "$title" --latest
+          else
+            gh release create "$tag" --title "$title" --notes-file notes.md --generate-notes --latest
+          fi
+          gh release upload "$tag" healthlog-sync.apk healthlog-sync.apk.sha256 --clobber
+
+      - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v7
         with:
-          name: healthlog-sync-${{ steps.version.outputs.name }}-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: healthlog-sync-${{ steps.version.outputs.name }}
+          path: |
+            healthlog-sync.apk
+            healthlog-sync.apk.sha256
           retention-days: 30

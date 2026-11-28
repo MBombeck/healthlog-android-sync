@@ -1,48 +1,103 @@
-# HealthLog Sync for Android
+<h1 align="center">HealthLog Sync for Android</h1>
 
-A small Android app that reads your data from Health Connect and sends it to your own [HealthLog](https://github.com/MBombeck/HealthLog) server, in the background.
+<p align="center">
+  Reads your data from Health Connect and sends it to your own <a href="https://github.com/MBombeck/HealthLog">HealthLog</a> server, in the background.<br />
+  <strong>Your Android health data on your server.</strong>
+</p>
 
-It does one thing. There are no charts, no medications, no coach. To look at your data you use HealthLog on the web, which works well on a phone too. Think of this app as a feeder, not a second HealthLog.
+<p align="center">
+  <a href="https://github.com/MBombeck/healthlog-android-sync/releases/latest"><img src="https://img.shields.io/github/v/release/MBombeck/healthlog-android-sync?sort=semver&color=success&cacheSeconds=60" alt="Latest release" /></a>
+  <a href="https://github.com/MBombeck/healthlog-android-sync/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/MBombeck/healthlog-android-sync/ci.yml?branch=main&label=CI" alt="CI status" /></a>
+  <img src="https://img.shields.io/badge/Android-14%2B-3DDC84?logo=android&logoColor=white" alt="Android 14 or later" />
+  <img src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin 2.2" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
+</p>
 
-> **Status:** early preview. It needs a HealthLog server with the `health-connect.sync` preview enabled (HealthLog 1.50.0 or later). The server contract is still settling, see [`docs/KONZEPT.md`](docs/KONZEPT.md) and the open questions in the code marked `ASSUMPTION`.
+<p align="center">
+  <a href="https://github.com/MBombeck/healthlog-android-sync/releases/latest/download/healthlog-sync.apk"><strong>Download the latest APK</strong></a>&ensp;|&ensp;
+  <a href="https://healthlog.dev/">healthlog.dev</a>&ensp;|&ensp;
+  <a href="https://github.com/MBombeck/HealthLog">Server project</a>&ensp;|&ensp;
+  <a href="https://github.com/MBombeck/healthlog-ios">iOS app</a>&ensp;|&ensp;
+  <a href="https://github.com/MBombeck/healthlog-android-sync/issues">Issues</a>
+</p>
 
-## What it does
+---
 
-- Pairs with your server through a QR code (or by typing the address and a one-time code). No password ever touches the app.
-- Reads every data type Health Connect offers: weight and body composition, blood pressure, heart rate and HRV, sleep with stages, exercise, steps and energy, blood glucose, oxygen saturation, temperature, nutrition, hydration, cycle tracking, mindfulness and more.
-- Reads your full history on the first run, newest first, in small steps that survive restarts.
-- After that it only picks up what changed, using Health Connect's change log.
-- Steps, energy, distance and floors go out as daily totals computed by Health Connect, so a phone and a watch are never counted twice.
-- The server decides how records map into HealthLog. When that mapping changes, the app doesn't need an update.
+<!-- Screenshots: pairing, status and Health Connect access, once the first build has run on real phones. -->
+<p align="center"><em>Screenshots will follow once the first build has run on real phones.</em></p>
 
-## Limits
+HealthLog Sync is a small Android app that does one thing: it reads what you allow in Health Connect and sends it to the HealthLog server you run yourself, in a homelab, on a NAS or on a small VPS. There are no charts, no medications and no coach in it. To look at your data you use HealthLog on the web, which works well on a phone too. Think of it as a feeder, not a second HealthLog.
+
+On Android, Health Connect is where Samsung Health, Withings, Oura, Garmin, Fitbit, blood pressure and glucose apps put their data. Reading Health Connect gets you roughly what HealthKit gives the [iOS app](https://github.com/MBombeck/healthlog-ios).
+
+## Status
+
+This is an early preview. It needs a HealthLog server that speaks the Health Connect sync contract (HealthLog 1.50.0 or later with the `health-connect.sync` preview enabled). The contract is still settling; what the app assumes is marked `ASSUMPTION` in [`api/Wire.kt`](app/src/main/kotlin/dev/healthlog/sync/api/Wire.kt), and the design notes are in [`docs/KONZEPT.md`](docs/KONZEPT.md) (German).
+
+## Getting the app
+
+The newest build is always at the same address:
+
+**[releases/latest/download/healthlog-sync.apk](https://github.com/MBombeck/healthlog-android-sync/releases/latest/download/healthlog-sync.apk)**, with its checksum next to it ([`healthlog-sync.apk.sha256`](https://github.com/MBombeck/healthlog-android-sync/releases/latest/download/healthlog-sync.apk.sha256)). Check it with `sha256sum -c healthlog-sync.apk.sha256`. [Obtainium](https://github.com/ImranR98/Obtainium) can follow the repository and install updates.
+
+To be honest about where this stands: the release signing key isn't set up yet. Until it is, each release carries a **debug build**, marked "preview" in its title. That build:
+
+- is signed with a throwaway key that changes with every build, so a newer preview can't be installed over an older one. Uninstall first, then pair again;
+- installs as `dev.healthlog.sync.debug` and accepts plain HTTP besides HTTPS, which is meant for testing against a local server;
+- will not update into the signed release later. That one is a separate install.
+
+Once the key exists, releases carry a signed release build under the same file name, and a Google Play version follows. Play re-signs apps with Google's key, so the GitHub APK and the Play version can't update each other either; pick one.
+
+## Requirements
 
 - Android 14 or newer. Health Connect is part of the system there.
-- Background sync is best effort. Android decides when background work runs, and a phone that never opens the app gets fewer runs. Expect at least one sync a day while charging, and more often during the day depending on how you use the phone. Opening the app always triggers a sync.
-- Some manufacturers stop background apps aggressively. If syncing stalls, exempt the app from battery optimisation (there's a button for that).
-- The app reads, it never writes to Health Connect.
-- Exercise routes (GPS tracks) are not read.
+- A [HealthLog server](https://github.com/MBombeck/HealthLog) the phone can reach over HTTPS. The public demo is read-only and can't take data.
+
+## Connecting
+
+In HealthLog on the web, open Settings, Integrations, and choose to connect an Android device. The server shows a QR code; scan it with the phone's camera and the app opens with the address and a one-time code filled in. You can also type both. No password ever touches the app.
+
+Then the app opens Health Connect, where you choose the data types. It also asks for two extra permissions, and says why: reading in the background (so it syncs without being opened) and reading your history (so the first run brings over more than the last 30 days).
+
+## What it syncs
+
+Every data type Health Connect offers for reading: weight and body composition, blood pressure, heart rate and HRV, resting heart rate, sleep with stages, exercise sessions, steps, energy, distance and floors, blood glucose, oxygen saturation, body and skin temperature, respiratory rate, VO2 max, nutrition and hydration, cycle tracking, mindfulness and more. Types that depend on a newer Health Connect version are checked on the phone first.
+
+- The first run reads your full history, newest first, in small steps that survive restarts. If you start it from the app, it runs as a foreground service with a notification, so it keeps going when you close the app.
+- After that, the app only picks up what changed, using Health Connect's change log, including deletions.
+- Steps, energy, distance and floors go out as daily totals computed by Health Connect, so a phone and a watch are never counted twice.
+- The server decides how records map into HealthLog. When that mapping changes, the app doesn't need an update.
+- The app reads. It never writes to Health Connect. Exercise routes (GPS tracks) are not read.
+
+## Background sync
+
+Android decides when background work runs. The app asks for a run about once an hour, whenever there is a network and the battery isn't low. A phone that charges overnight syncs at least once a day; during the day it depends on how often you use the app, because Android gives rarely opened apps fewer runs. Opening the app always syncs.
+
+Some makers stop background apps hard, Samsung and Xiaomi in particular. The app shows whether battery optimisation is off for it, opens the battery settings, and links to the page for your phone on [dontkillmyapp.com](https://dontkillmyapp.com), which lists the extra switches (on Samsung "Never sleeping apps", on Xiaomi "Autostart"). No app can flip those for you.
+
+When something only you can fix happens (the server revoked the token, a permission was taken away, background reading is off, Health Connect needs an update), you get one notification for it, not one per hour. Everything the app can retry on its own (no network, a busy server, Health Connect asking it to slow down) stays out of your notifications and shows in the app.
 
 ## Privacy
 
-Your data goes from Health Connect to the server you paired with, over HTTPS, and nowhere else. The app contains no analytics, no ads, no crash reporting, no Google Play services and no Firebase. The developer receives nothing.
+Your data goes from Health Connect to the server you paired with, over HTTPS, and nowhere else. The app has no analytics, no ads, no crash reporting, no Google Play services and no Firebase. The developer receives nothing.
 
-The access token is narrow: it can write Health Connect data and read the sync settings, nothing more. It is stored encrypted with a key that lives in the Android Keystore. Revoke it in HealthLog under Settings at any time. Disconnecting in the app deletes the token and the local sync progress; data already on your server stays there.
+The access token is narrow: it can send Health Connect data and read the sync settings, nothing more. It is stored encrypted with a key that lives in the Android Keystore and never leaves the phone. Revoke it in HealthLog under Settings at any time. Disconnecting in the app deletes the token, its key and the local sync progress; data already on your server stays there.
 
-App data is excluded from Android backups and device transfer.
+App data is excluded from Android backups and device transfer. If a phone is set up from a backup anyway and the pairing comes along without its key, the app notices, drops the pairing and asks you to connect again, instead of looking connected and sending nothing.
 
 ## Building from source
 
-Builds need a JDK 17 and the Android SDK (platform 36). Everything else, including the Gradle version, is pinned in the repository.
+Builds need JDK 17 and the Android SDK (platform 36). Everything else, including the Gradle version, is pinned in the repository.
 
 ```sh
 git clone https://github.com/MBombeck/healthlog-android-sync.git
 cd healthlog-android-sync
 ./gradlew testDebugUnitTest   # unit tests
+./gradlew lintDebug           # lint
 ./gradlew assembleDebug       # app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The debug build installs next to a release build (its package name ends in `.debug`) and also allows plain HTTP, so an emulator can talk to a local server at `http://10.0.2.2:3000`.
+The debug build installs next to a release build and allows plain HTTP, so an emulator can talk to a local server at `http://10.0.2.2:3000`.
 
 A release build is signed when these environment variables are set, and unsigned otherwise:
 
@@ -51,23 +106,36 @@ SIGNING_STORE_FILE=/path/to/release.jks SIGNING_STORE_PASSWORD=... \
 SIGNING_KEY_ALIAS=... SIGNING_KEY_PASSWORD=... ./gradlew assembleRelease
 ```
 
-The Gradle wrapper JAR is the official one for Gradle 8.14.3; CI checks it against Gradle's published checksums on every run.
+The Gradle wrapper JAR is the official one; CI checks it against Gradle's published checksums on every run.
 
 ## Releases
 
-Tagged versions (`v*`) get a signed APK on [GitHub Releases](https://github.com/MBombeck/healthlog-android-sync/releases), with a SHA-256 checksum. A Play Store version follows. The two are signed with different keys, so you can't update one with the other; pick one.
+A tag `vX.Y.Z` on `main` starts the [release workflow](.github/workflows/release.yml). It runs the unit tests, builds the APK, and attaches `healthlog-sync.apk` and `healthlog-sync.apk.sha256` to the GitHub release of that tag, which becomes the latest release. The file name stays the same from release to release, so the download link above never changes. With the signing secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) in place it builds the signed release APK; without them, the debug preview described above.
 
 ## How it works
 
 | Piece | Where |
 | --- | --- |
-| Wire shapes for pair, state and batch | `app/src/main/kotlin/dev/healthlog/sync/api/Wire.kt` |
-| Health Connect record to batch item | `health/RecordEncoder.kt` |
-| Change log, backfill, resume | `sync/SyncEngine.kt` |
-| Background run (WorkManager) | `sync/SyncWorker.kt` |
+| Wire shapes for pair, state and batch | [`api/Wire.kt`](app/src/main/kotlin/dev/healthlog/sync/api/Wire.kt) |
+| Health Connect record to batch item | [`health/RecordEncoder.kt`](app/src/main/kotlin/dev/healthlog/sync/health/RecordEncoder.kt) |
+| Change log, backfill, resume | [`sync/SyncEngine.kt`](app/src/main/kotlin/dev/healthlog/sync/sync/SyncEngine.kt) |
+| One bad record never blocks the rest | [`sync/RefusalBrake.kt`](app/src/main/kotlin/dev/healthlog/sync/sync/RefusalBrake.kt) |
+| Background run (WorkManager) | [`sync/SyncWorker.kt`](app/src/main/kotlin/dev/healthlog/sync/sync/SyncWorker.kt) |
 
-The background job runs about once an hour when there is a network and the battery isn't low. Each run first drains the change log of every allowed type, then continues the history backfill for a few minutes. A change token only moves forward after the server confirmed the batch, so an interrupted run simply repeats; the server dedupes by record id.
+Each run first drains the change log of every allowed type, then continues the history backfill for a few minutes. A change token only moves forward after the server confirmed the batch, so an interrupted run simply repeats, and the server dedupes by the Health Connect record id. Sync progress belongs to one pairing: a run that is still going when you disconnect or pair with another account can't send under the new one. If the server refuses a batch as malformed, the app splits it until the one bad record is alone and skips only that record; the status screen says how many were skipped.
+
+## Feedback and contributing
+
+- **Run it** against your own server and tell me where it breaks. Phones from Samsung, Xiaomi and other makers with strict battery rules are the most useful reports right now.
+- **Open an [issue](https://github.com/MBombeck/healthlog-android-sync/issues)** with the app version, the phone model and Android version, what you tried and what happened. Please leave out server addresses, tokens and health values.
+- **Pull requests** are welcome for small fixes and tests. For larger work please open an issue first. [CONTRIBUTING.md](CONTRIBUTING.md) has the build, the tests and the sign-off.
+
+## Security
+
+Please report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes, never in a public issue.
 
 ## License
 
-Apache License 2.0, see [LICENSE](LICENSE). The HealthLog server is licensed separately.
+Apache License 2.0, see [LICENSE](LICENSE). The HealthLog server and the iOS app are licensed separately, under the PolyForm Noncommercial License 1.0.0.
+
+Support the project: [♥ Sponsor on GitHub](https://github.com/sponsors/MBombeck) or [buy me a coffee](https://buymeacoffee.com/mbombeck)

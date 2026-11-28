@@ -1,0 +1,61 @@
+name: Bug report
+description: The app does not sync, crashes, or behaves differently from what the README says.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems do not belong here; see SECURITY.md.
+        Please leave out server addresses, tokens and health values. Replace them with placeholders.
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Android settings, Apps, HealthLog Sync, version at the bottom. Say whether it is the preview (debug) build.
+      placeholder: 0.1.0-debug
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone and Android version
+      placeholder: Samsung Galaxy S24, Android 15, One UI 7
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: HealthLog server version
+      placeholder: "1.50.0"
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - pairing
+        - Health Connect permissions
+        - first import (history)
+        - background sync
+        - notifications
+        - something else
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. The text the app shows under the status is useful.
+    validations:
+      required: true
+  - type: textarea
+    id: battery
+    attributes:
+      label: Battery settings
+      description: For background problems, whether battery optimisation is off for the app, and any maker-specific settings (sleeping apps, autostart).
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I removed server addresses, tokens and health values from this report.
+          required: true

@@ -5,6 +5,8 @@
     <string name="pair_code">Einmalcode</string>
     <string name="pair_button">Verbinden</string>
     <string name="pair_invalid_server">Die Adresse stimmt so nicht. Sie muss mit https:// beginnen.</string>
+    <string name="pair_not_supported">Dieser Server bietet den Abgleich noch nicht an (ab HealthLog 1.50).</string>
+    <string name="pair_code_invalid">Dieser Code ist unbekannt, abgelaufen oder schon benutzt. Erzeuge in HealthLog einen neuen.</string>
     <string name="pair_failed">Das Verbinden hat nicht geklappt</string>
 
     <string name="connected_to">Verbunden mit %1$s</string>

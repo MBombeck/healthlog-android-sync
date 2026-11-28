@@ -1,5 +1,6 @@
 package dev.healthlog.sync.sync
 
+import dev.healthlog.sync.api.Phase
 import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireRecord
 import dev.healthlog.sync.health.HealthSource
@@ -28,7 +29,8 @@ data class RunResult(
  * 2. The change log is drained page by page. The new token is stored only
  *    after the server accepted the batch. An expired token (unused for 30
  *    days) leads to a full read since the last good sync, then a fresh token.
- * 3. The history is read newest first in weekly windows down to the oldest
+ * 3. The history is read newest first in windows of the server's
+ *    `backfillWindowDays` (a week) down to the oldest
  *    record (or the server's history limit). Progress is stored after every
  *    page, so a run that stops resumes where it was.
  *
@@ -64,6 +66,8 @@ class SyncEngine(
             ensureToken(kind)
             drainChanges(kind, ctx)
         }
+        ctx.batcher.flush()
+        ctx.batcher.phase = Phase.BACKFILL
         for (kind in kinds) {
             if (!backfill(kind, ctx)) pending = true
         }
@@ -144,19 +148,21 @@ class SyncEngine(
                 store.save(kind.name, st.copy(backfillDone = true, backfillPageToken = null))
                 return true
             }
-            val limit = ctx.server.backfill.historyDays?.let { now.minus(Duration.ofDays(it.toLong())) }
+            val limit = ctx.server.historyFrom?.let(Instant::parse)
             val floor = startOfDay(listOfNotNull(earliest, limit).max())
             st = st.copy(backfillFloor = floor.toEpochMilli())
             store.save(kind.name, st)
         }
 
         val floor = Instant.ofEpochMilli(st.backfillFloor!!)
-        val rawHeartRateFrom = startOfDay(now.minus(Duration.ofDays(ctx.server.backfill.heartRateDays.toLong())))
+        val rawHeartRateFrom = ctx.server.rawHeartRateFrom?.let(Instant::parse)
+            ?: now.minus(Duration.ofDays(ctx.server.rawHeartRateDays.toLong()))
+        val windowDays = ctx.server.limits.backfillWindowDays.coerceIn(1, 31).toLong()
         var cursor = Instant.ofEpochMilli(st.backfillCursor ?: startOfDay(now.plus(Duration.ofDays(1))).toEpochMilli())
 
         while (cursor > floor) {
             if (clock() >= ctx.deadline) return false
-            var start = maxOf(cursor.atZone(zone).minusDays(7).toInstant(), floor)
+            var start = maxOf(cursor.atZone(zone).minusDays(windowDays).toInstant(), floor)
             if (kind.isHeartRate && cursor > rawHeartRateFrom && start < rawHeartRateFrom) start = rawHeartRateFrom
             // A half-read window resumes with the bounds its page token belongs to.
             if (st.backfillPageToken != null) st.backfillWindowStart?.let { start = Instant.ofEpochMilli(it) }

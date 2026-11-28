@@ -1,6 +1,7 @@
 package dev.healthlog.sync.sync
 
 import dev.healthlog.sync.api.Limits
+import dev.healthlog.sync.api.Phase
 import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.api.WireJson
 import dev.healthlog.sync.api.WireRecord
@@ -11,6 +12,8 @@ data class Batch(
     val records: List<WireRecord>,
     val aggregates: List<WireAggregate>,
     val deletes: List<String>,
+    /** [Phase.LIVE] for the change log, [Phase.BACKFILL] for the first import. */
+    val phase: String = Phase.LIVE,
 )
 
 /**
@@ -23,6 +26,9 @@ class Batcher(
     private val limits: Limits,
     private val send: suspend (Batch) -> Unit,
 ) {
+    /** Set by the engine between the change log and the backfill, with nothing pending. */
+    var phase: String = Phase.LIVE
+
     private val records = mutableListOf<WireRecord>()
     private val aggregates = mutableListOf<WireAggregate>()
     private val deletes = mutableListOf<String>()
@@ -57,7 +63,7 @@ class Batcher(
 
     suspend fun flush() {
         if (count == 0) return
-        val batch = Batch(records.toList(), aggregates.toList(), deletes.toList())
+        val batch = Batch(records.toList(), aggregates.toList(), deletes.toList(), phase)
         send(batch)
         records.clear(); aggregates.clear(); deletes.clear()
         samples = 0; bytes = 0
@@ -65,7 +71,7 @@ class Batcher(
 
     private suspend fun makeRoom(size: Int, newSamples: Int) {
         val full = count + 1 > limits.maxItems ||
-            samples + newSamples > limits.maxHeartRateSamples ||
+            samples + newSamples > limits.maxSamples ||
             bytes + size > byteBudget
         // An item bigger than a whole batch still goes out, on its own.
         if (full && count > 0) flush()

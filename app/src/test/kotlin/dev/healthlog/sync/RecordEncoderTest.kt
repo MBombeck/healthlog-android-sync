@@ -1,66 +1,80 @@
 package dev.healthlog.sync
 
+import androidx.health.connect.client.records.BloodGlucoseRecord
 import androidx.health.connect.client.records.BloodPressureRecord
+import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
-import androidx.health.connect.client.records.NutritionRecord
+import androidx.health.connect.client.records.HydrationRecord
+import androidx.health.connect.client.records.MealType
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
-import androidx.health.connect.client.units.Energy
+import androidx.health.connect.client.units.BloodGlucose
 import androidx.health.connect.client.units.Mass
 import androidx.health.connect.client.units.Pressure
+import androidx.health.connect.client.units.Volume
 import dev.healthlog.sync.api.BatchRequest
 import dev.healthlog.sync.api.HealthLogApi
+import dev.healthlog.sync.api.Phase
+import dev.healthlog.sync.api.StateResponse
+import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.api.WireJson
+import dev.healthlog.sync.api.WireRecord
 import dev.healthlog.sync.health.RecordEncoder
 import dev.healthlog.sync.health.RecordKinds
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneOffset
 
+/** Every shape here is checked against the server's strict schema (no unknown keys). */
 class RecordEncoderTest {
     private val t = Instant.parse("2026-11-28T06:40:00Z")
     private val plusOne = ZoneOffset.ofHours(1)
+    private val uuid = "0b7f3c2a-1d4e-4f5a-9b8c-7d6e5f4a3b2c"
     private fun kind(name: String) = RecordKinds.byName(name)!!
 
+    private val common = setOf("id", "type", "package", "deviceType", "lastModified")
+    private val spotKeys = common + setOf("time", "zoneOffsetSeconds", "fields")
+    private val spanKeys = common + setOf("start", "end", "startZoneOffsetSeconds", "endZoneOffsetSeconds")
+
+    private fun json(r: WireRecord): JsonObject =
+        WireJson.encodeToJsonElement(WireRecord.serializer(), r).jsonObject
+
     @Test
-    fun `weight goes out in grams with the record id and device`() {
+    fun `weight is a spot reading in grams with the documented keys only`() {
         val record = WeightRecord(
             time = t,
             zoneOffset = plusOne,
             weight = Mass.kilograms(82.35),
-            metadata = Metadata.autoRecordedWithId(
-                id = "0b7f3c2a-1d4e-4f5a-9b8c-7d6e5f4a3b2c",
-                device = Device(type = Device.TYPE_SCALE, manufacturer = "Withings", model = "Body+"),
-            ),
+            metadata = Metadata.autoRecordedWithId(uuid, Device(type = Device.TYPE_SCALE, manufacturer = "Withings", model = "Body+")),
         )
-        val wire = RecordEncoder.encode(kind("WeightRecord"), record)
+        val o = json(RecordEncoder.encode(kind("WeightRecord"), record)!!)
 
-        assertEquals("WeightRecord", wire.type)
-        assertEquals("0b7f3c2a-1d4e-4f5a-9b8c-7d6e5f4a3b2c", wire.id)
-        assertEquals("2026-11-28T06:40:00Z", wire.time)
-        assertEquals(3600, wire.zoneOffsetSeconds)
-        assertNull(wire.startTime)
-        assertEquals(Device.TYPE_SCALE, wire.deviceType)
-        assertEquals("Withings", wire.deviceManufacturer)
-        assertEquals(82_350.0, wire.fields["weight"]!!.jsonPrimitive.double, 0.001)
+        assertTrue(o.keys.toString(), o.keys.all { it in spotKeys })
+        assertEquals("WeightRecord", o["type"]!!.jsonPrimitive.content)
+        assertEquals(uuid, o["id"]!!.jsonPrimitive.content)
+        assertEquals("2026-11-28T06:40:00Z", o["time"]!!.jsonPrimitive.content)
+        assertEquals(3600, o["zoneOffsetSeconds"]!!.jsonPrimitive.int)
+        assertEquals(Device.TYPE_SCALE, o["deviceType"]!!.jsonPrimitive.int)
+        assertEquals(82_350.0, o["fields"]!!.jsonObject["weight"]!!.jsonPrimitive.double, 0.001)
     }
 
     @Test
-    fun `blood pressure keeps position and location codes`() {
+    fun `blood pressure carries systolic and diastolic in mmHg`() {
         val record = BloodPressureRecord(
             time = t,
             zoneOffset = plusOne,
@@ -68,45 +82,62 @@ class RecordEncoderTest {
             diastolic = Pressure.millimetersOfMercury(82.0),
             bodyPosition = BloodPressureRecord.BODY_POSITION_SITTING_DOWN,
             measurementLocation = BloodPressureRecord.MEASUREMENT_LOCATION_LEFT_UPPER_ARM,
-            metadata = Metadata.manualEntryWithId("bp-1"),
+            metadata = Metadata.manualEntryWithId(uuid),
         )
-        val f = RecordEncoder.fields(record)
+        val f = RecordEncoder.encode(kind("BloodPressureRecord"), record)!!.fields!!
         assertEquals(128.0, f["systolic"]!!.jsonPrimitive.double, 0.0)
         assertEquals(82.0, f["diastolic"]!!.jsonPrimitive.double, 0.0)
         assertEquals(BloodPressureRecord.BODY_POSITION_SITTING_DOWN, f["body_position"]!!.jsonPrimitive.int)
-        assertEquals(BloodPressureRecord.MEASUREMENT_LOCATION_LEFT_UPPER_ARM, f["measurement_location"]!!.jsonPrimitive.int)
     }
 
     @Test
-    fun `heart rate series sends every sample and counts them`() {
-        val start = t
+    fun `glucose goes in mmol per litre with its relation to the meal`() {
+        val record = BloodGlucoseRecord(
+            time = t,
+            zoneOffset = plusOne,
+            level = BloodGlucose.millimolesPerLiter(5.4),
+            specimenSource = BloodGlucoseRecord.SPECIMEN_SOURCE_CAPILLARY_BLOOD,
+            mealType = MealType.MEAL_TYPE_BREAKFAST,
+            relationToMeal = BloodGlucoseRecord.RELATION_TO_MEAL_BEFORE_MEAL,
+            metadata = Metadata.manualEntryWithId(uuid),
+        )
+        val f = RecordEncoder.encode(kind("BloodGlucoseRecord"), record)!!.fields!!
+        assertEquals(5.4, f["level"]!!.jsonPrimitive.double, 0.0001)
+        assertEquals(BloodGlucoseRecord.RELATION_TO_MEAL_BEFORE_MEAL, f["relation_to_meal"]!!.jsonPrimitive.int)
+        // The server allows at most 16 fields, numbers or short strings only.
+        assertTrue(f.size <= 16)
+    }
+
+    @Test
+    fun `heart rate is a series with samples in bpm`() {
         val record = HeartRateRecord(
-            startTime = start,
+            startTime = t,
             startZoneOffset = plusOne,
-            endTime = start.plusSeconds(120),
+            endTime = t.plusSeconds(120),
             endZoneOffset = plusOne,
             samples = listOf(
-                HeartRateRecord.Sample(start, 61),
-                HeartRateRecord.Sample(start.plusSeconds(60), 64),
-                HeartRateRecord.Sample(start.plusSeconds(120), 66),
+                HeartRateRecord.Sample(t, 61),
+                HeartRateRecord.Sample(t.plusSeconds(60), 64),
+                HeartRateRecord.Sample(t.plusSeconds(120), 66),
             ),
-            metadata = Metadata.autoRecordedWithId("hr-1", Device(type = Device.TYPE_WATCH)),
+            metadata = Metadata.autoRecordedWithId(uuid, Device(type = Device.TYPE_WATCH)),
         )
-        val wire = RecordEncoder.encode(kind("HeartRateRecord"), record)
-        assertEquals("2026-11-28T06:40:00Z", wire.startTime)
-        assertEquals("2026-11-28T06:42:00Z", wire.endTime)
-        assertEquals(3600, wire.startZoneOffsetSeconds)
-        val samples = wire.fields["samples"]!!.jsonArray
+        val o = json(RecordEncoder.encode(kind("HeartRateRecord"), record)!!)
+
+        assertTrue(o.keys.toString(), o.keys.all { it in spanKeys + "samples" })
+        assertEquals("2026-11-28T06:40:00Z", o["start"]!!.jsonPrimitive.content)
+        assertEquals("2026-11-28T06:42:00Z", o["end"]!!.jsonPrimitive.content)
+        val samples = o["samples"]!!.jsonArray
         assertEquals(3, samples.size)
-        assertEquals(64L, samples[1].jsonObject["beats_per_minute"]!!.jsonPrimitive.long)
-        assertEquals("2026-11-28T06:41:00Z", samples[1].jsonObject["time"]!!.jsonPrimitive.content)
+        assertEquals(setOf("time", "bpm"), samples[1].jsonObject.keys)
+        assertEquals(64.0, samples[1].jsonObject["bpm"]!!.jsonPrimitive.double, 0.0)
         assertEquals(3, RecordEncoder.sampleCount(record))
     }
 
     @Test
-    fun `sleep session carries its stages`() {
+    fun `sleep carries its stages, exercise its type`() {
         val start = Instant.parse("2026-11-27T22:31:00Z")
-        val record = SleepSessionRecord(
+        val sleep = SleepSessionRecord(
             startTime = start,
             startZoneOffset = plusOne,
             endTime = start.plusSeconds(3600),
@@ -115,75 +146,102 @@ class RecordEncoderTest {
                 SleepSessionRecord.Stage(start, start.plusSeconds(1800), SleepSessionRecord.STAGE_TYPE_LIGHT),
                 SleepSessionRecord.Stage(start.plusSeconds(1800), start.plusSeconds(3600), SleepSessionRecord.STAGE_TYPE_DEEP),
             ),
-            metadata = Metadata.autoRecordedWithId("sleep-1", Device(type = Device.TYPE_RING)),
+            metadata = Metadata.autoRecordedWithId(uuid, Device(type = Device.TYPE_RING)),
         )
-        val stages = RecordEncoder.fields(record)["stages"] as JsonArray
-        assertEquals(2, stages.size)
-        val deep = stages[1] as JsonObject
-        assertEquals(SleepSessionRecord.STAGE_TYPE_DEEP, deep["stage_type"]!!.jsonPrimitive.int)
-        assertEquals("2026-11-27T23:01:00Z", deep["stage_start_time"]!!.jsonPrimitive.content)
-    }
+        val s = json(RecordEncoder.encode(kind("SleepSessionRecord"), sleep)!!)
+        assertTrue(s.keys.all { it in spanKeys + "stages" })
+        val deep = s["stages"]!!.jsonArray[1].jsonObject
+        assertEquals(setOf("start", "end", "stage"), deep.keys)
+        assertEquals(SleepSessionRecord.STAGE_TYPE_DEEP, deep["stage"]!!.jsonPrimitive.int)
 
-    @Test
-    fun `nutrition masses are grams, energy small calories, absent values left out`() {
-        val record = NutritionRecord(
-            startTime = t,
+        val run = ExerciseSessionRecord(
+            startTime = start,
             startZoneOffset = plusOne,
-            endTime = t.plusSeconds(600),
+            endTime = start.plusSeconds(1800),
             endZoneOffset = plusOne,
-            energy = Energy.kilocalories(500.0),
-            protein = Mass.grams(30.0),
-            vitaminC = Mass.milligrams(90.0),
-            name = "Lunch",
-            metadata = Metadata.manualEntryWithId("meal-1"),
+            exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_RUNNING,
+            metadata = Metadata.autoRecordedWithId(uuid, Device(type = Device.TYPE_WATCH)),
         )
-        val f = RecordEncoder.fields(record)
-        assertEquals(500_000.0, f["energy"]!!.jsonPrimitive.double, 0.01)
-        assertEquals(30.0, f["protein"]!!.jsonPrimitive.double, 0.0001)
-        assertEquals(0.09, f["vitamin_c"]!!.jsonPrimitive.double, 0.0001)
-        assertEquals("Lunch", f["name"]!!.jsonPrimitive.content)
-        assertTrue("sugar" !in f)
+        val e = json(RecordEncoder.encode(kind("ExerciseSessionRecord"), run)!!)
+        assertTrue(e.keys.all { it in spanKeys + "exerciseType" })
+        assertEquals(ExerciseSessionRecord.EXERCISE_TYPE_RUNNING, e["exerciseType"]!!.jsonPrimitive.int)
     }
 
     @Test
-    fun `steps are an interval record with a count`() {
+    fun `a type the server doesn't take is not encoded`() {
+        val water = HydrationRecord(
+            startTime = t, startZoneOffset = plusOne, endTime = t.plusSeconds(60), endZoneOffset = plusOne,
+            volume = Volume.liters(0.3), metadata = Metadata.manualEntryWithId(uuid),
+        )
+        assertNull(RecordEncoder.encode(kind("HydrationRecord"), water))
+    }
+
+    @Test
+    fun `steps keep their times for the engine but never go out as records`() {
         val record = StepsRecord(
-            startTime = t,
-            startZoneOffset = plusOne,
-            endTime = t.plusSeconds(900),
-            endZoneOffset = plusOne,
-            count = 1200,
-            metadata = Metadata.unknownRecordingMethodWithId("steps-1"),
+            startTime = t, startZoneOffset = plusOne, endTime = t.plusSeconds(900), endZoneOffset = plusOne,
+            count = 1200, metadata = Metadata.unknownRecordingMethodWithId(uuid),
         )
-        assertEquals(1200L, RecordEncoder.fields(record)["count"]!!.jsonPrimitive.long)
+        val wire = RecordEncoder.encode(kind("StepsRecord"), record)!!
+        assertEquals("2026-11-28T06:40:00Z", wire.startTime)
+        assertNull(wire.fields)
+        assertTrue(kind("StepsRecord").summed)
     }
 
     @Test
-    fun `batch envelope has records, aggregates and deletes and a stable idempotency key`() {
+    fun `aggregates have the server's two shapes`() {
+        val day = WireJson.encodeToJsonElement(
+            WireAggregate.serializer(),
+            WireAggregate.dayTotal(WireAggregate.STEPS, LocalDate.parse("2026-11-29"), 9123.0, "2026-11-30T06:00:00Z"),
+        ).jsonObject
+        assertEquals(setOf("metric", "day", "value", "computedAt"), day.keys)
+
+        val hour = WireJson.encodeToJsonElement(
+            WireAggregate.serializer(),
+            WireAggregate.hourlyHeartRate(LocalDateTime.parse("2026-03-01T07:00"), 3600, 64.0, 51.0, 92.0),
+        ).jsonObject
+        assertEquals(setOf("metric", "hour", "zoneOffsetSeconds", "avg", "min", "max"), hour.keys)
+        assertEquals("2026-03-01T07", hour["hour"]!!.jsonPrimitive.content)
+        assertEquals("HEART_RATE_BPM", hour["metric"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `batch envelope has the phase and a stable idempotency key`() {
         val record = RecordEncoder.encode(
             kind("WeightRecord"),
-            WeightRecord(time = t, zoneOffset = plusOne, weight = Mass.kilograms(80.0), metadata = Metadata.manualEntryWithId("w-1")),
-        )
-        val request = BatchRequest(installId = "install-1", trigger = "periodic", records = listOf(record), deletes = listOf("gone-1"))
+            WeightRecord(time = t, zoneOffset = plusOne, weight = Mass.kilograms(80.0), metadata = Metadata.manualEntryWithId(uuid)),
+        )!!
+        val request = BatchRequest(phase = Phase.BACKFILL, records = listOf(record), deletes = listOf(uuid))
         val body = HealthLogApi.encodeBatch(request)
-        val json = WireJson.parseToJsonElement(body).jsonObject
+        val o = WireJson.parseToJsonElement(body).jsonObject
 
-        assertEquals("install-1", json["installId"]!!.jsonPrimitive.content)
-        assertEquals(1, json["records"]!!.jsonArray.size)
-        assertEquals(0, json["aggregates"]!!.jsonArray.size)
-        assertEquals("gone-1", json["deletes"]!!.jsonArray[0].jsonPrimitive.content)
-        // Unset optional envelope fields are left out, not sent as null.
-        assertTrue("startTime" !in json["records"]!!.jsonArray[0].jsonObject)
+        assertEquals(setOf("phase", "records", "aggregates", "deletes"), o.keys)
+        assertEquals("backfill", o["phase"]!!.jsonPrimitive.content)
+        assertFalse("start" in o["records"]!!.jsonArray[0].jsonObject)
         assertEquals(HealthLogApi.idempotencyKey(body), HealthLogApi.idempotencyKey(HealthLogApi.encodeBatch(request)))
-        assertEquals(64, HealthLogApi.idempotencyKey(body).length)
     }
 
     @Test
-    fun `every type has a unique wire name and a read permission`() {
+    fun `only what the server lists is read`() {
+        val state = StateResponse(
+            wantedTypes = listOf("WeightRecord", "HydrationRecord"),
+            wantedAggregates = listOf(WireAggregate.STEPS),
+        )
+        assertTrue(RecordKinds.wanted(kind("WeightRecord"), state))
+        assertTrue(RecordKinds.wanted(kind("StepsRecord"), state))
+        // Listed, but the app has no shape for it yet.
+        assertFalse(RecordKinds.wanted(kind("HydrationRecord"), state))
+        assertFalse(RecordKinds.wanted(kind("DistanceRecord"), state))
+        assertFalse(RecordKinds.wanted(kind("FloorsClimbedRecord"), state))
+        assertFalse(RecordKinds.wanted(kind("BloodPressureRecord"), state))
+    }
+
+    @Test
+    fun `every type has a unique name and a read permission`() {
         val names = RecordKinds.all.map { it.name }
         assertEquals(names.size, names.toSet().size)
         RecordKinds.all.forEach { assertTrue(it.readPermission.startsWith("android.permission.health.READ_")) }
         assertTrue(RecordKinds.permissions().contains(RecordKinds.BACKGROUND))
-        assertTrue(RecordKinds.permissions().contains(RecordKinds.HISTORY))
+        RecordEncoder.SUPPORTED.forEach { assertTrue(it, RecordKinds.byName(it) != null) }
     }
 }

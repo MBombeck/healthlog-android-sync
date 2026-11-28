@@ -1,6 +1,5 @@
 package dev.healthlog.sync
 
-import dev.healthlog.sync.api.Backfill
 import dev.healthlog.sync.api.Limits
 import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireAggregate
@@ -73,12 +72,12 @@ class SyncEngineTest {
         override suspend fun dailyTotals(kind: RecordKind, from: LocalDate, to: LocalDate): List<WireAggregate> {
             calls += "daily:${kind.name}:$from:$to"
             return generateSequence(from) { it.plusDays(1) }.takeWhile { it <= to }
-                .map { WireAggregate(metric = "steps", date = it.toString(), value = 1000.0) }.toList()
+                .map { WireAggregate.dayTotal(WireAggregate.STEPS, it, 1000.0, null) }.toList()
         }
 
         override suspend fun hourlyHeartRate(start: Instant, end: Instant): List<WireAggregate> {
             calls += "hourly:$start:$end"
-            return listOf(WireAggregate(metric = "heart_rate_mean", date = LocalDate.ofInstant(start, ZoneOffset.UTC).toString(), hour = 0, value = 60.0))
+            return listOf(WireAggregate.hourlyHeartRate(start.atOffset(ZoneOffset.UTC).toLocalDateTime(), 0, 60.0, 50.0, 70.0))
         }
     }
 
@@ -138,7 +137,7 @@ class SyncEngineTest {
         source.records["WeightRecord"] = mutableListOf(rec("recent", now.minus(Duration.ofDays(3))), rec("ancient", now.minus(Duration.ofDays(400))))
         val server = Server()
         engine(source, InMemorySyncStore(), server)
-            .run(listOf(weight), StateResponse(backfill = Backfill(historyDays = 30)), far)
+            .run(listOf(weight), StateResponse(historyFrom = now.minus(Duration.ofDays(30)).toString()), far)
         assertEquals(listOf("recent"), server.recordIds)
     }
 
@@ -249,7 +248,7 @@ class SyncEngineTest {
         engine(source, store, server).run(listOf(steps), StateResponse(), far)
 
         assertTrue(server.recordIds.isEmpty())
-        assertEquals(listOf("2026-11-26", "2026-11-27"), server.batches.flatMap { it.aggregates }.map { it.date })
+        assertEquals(listOf("2026-11-26", "2026-11-27"), server.batches.flatMap { it.aggregates }.map { it.day })
         assertEquals("s2", store.load("StepsRecord").changesToken)
     }
 
@@ -262,21 +261,38 @@ class SyncEngineTest {
         )
         val server = Server()
         engine(source, InMemorySyncStore(), server)
-            .run(listOf(heartRate), StateResponse(backfill = Backfill(heartRateDays = 90)), far)
+            .run(listOf(heartRate), StateResponse(rawHeartRateFrom = now.minus(Duration.ofDays(90)).toString()), far)
 
         assertEquals(listOf("recent"), server.recordIds)
-        val rawFrom = now.minus(Duration.ofDays(90)).let { LocalDate.ofInstant(it, zone).atStartOfDay(zone).toInstant() }
+        val rawFrom = now.minus(Duration.ofDays(90))
         source.calls.filter { it.startsWith("hourly:") }.forEach {
             val end = Instant.parse(it.removePrefix("hourly:").substringAfter("Z:"))
             assertTrue(end <= rawFrom)
         }
-        assertTrue(server.batches.flatMap { it.aggregates }.isNotEmpty())
+        val hourly = server.batches.flatMap { it.aggregates }
+        assertTrue(hourly.isNotEmpty())
+        assertTrue(hourly.all { it.metric == WireAggregate.HEART_RATE && it.hour!!.matches(Regex("""\d{4}-\d{2}-\d{2}T\d{2}""")) })
+    }
+
+    @Test
+    fun `change log batches go out as live, history as backfill`() = runTest {
+        val source = FakeSource()
+        source.records["WeightRecord"] = mutableListOf(rec("old", now.minus(Duration.ofDays(3))))
+        source.changes["WeightRecord"] = ArrayDeque(
+            listOf(ChangesPage(listOf(rec("new", now)), emptyList(), "t2", hasMore = false)),
+        )
+        val server = Server()
+        engine(source, InMemorySyncStore(), server).run(listOf(weight), StateResponse(), far)
+
+        val phaseOf = server.batches.flatMap { b -> b.records.map { it.id to b.phase } }.toMap()
+        assertEquals(dev.healthlog.sync.api.Phase.LIVE, phaseOf["new"])
+        assertEquals(dev.healthlog.sync.api.Phase.BACKFILL, phaseOf["old"])
     }
 
     @Test
     fun `batcher splits at the item and sample limits`() = runTest {
         val sent = mutableListOf<Batch>()
-        val batcher = Batcher(Limits(maxItems = 3, maxHeartRateSamples = 10, maxBytes = 4_000_000)) { sent += it }
+        val batcher = Batcher(Limits(maxItems = 3, maxSamples = 10, maxBytes = 4_000_000)) { sent += it }
         repeat(7) { batcher.delete("id$it") }
         batcher.flush()
         assertEquals(listOf(3, 3, 1), sent.map { it.deletes.size })

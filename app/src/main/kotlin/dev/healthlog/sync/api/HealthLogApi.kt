@@ -1,6 +1,7 @@
 package dev.healthlog.sync.api
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.KSerializer
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -28,20 +29,27 @@ sealed class ApiException(message: String) : Exception(message) {
     /** Network failure before any response. */
     class Offline(cause: IOException) : ApiException(cause.message ?: "offline")
 
-    /** Any other non-2xx. Not retried automatically. */
-    class Failed(val code: Int, val serverMessage: String?) : ApiException(serverMessage ?: "HTTP $code")
+    /** Any other non-2xx, with the server's `meta.errorCode` when it sent one. Not retried automatically. */
+    class Failed(val code: Int, val serverMessage: String?, val errorCode: String? = null) :
+        ApiException(serverMessage ?: errorCode ?: "HTTP $code")
 }
 
 class HealthLogApi(
     private val http: OkHttpClient = defaultClient(),
 ) {
+    /** GET /api/version, public. */
+    suspend fun version(server: HttpUrl): VersionInfo {
+        val call = Request.Builder().url(server.resolve(VERSION)!!).get().build()
+        return execute(call) { data(VersionInfo.serializer(), it) ?: VersionInfo() }
+    }
+
     suspend fun pair(server: HttpUrl, request: PairRequest): PairResponse {
         val body = WireJson.encodeToString(PairRequest.serializer(), request)
         val call = Request.Builder()
             .url(server.resolve(PAIR)!!)
             .post(body.toRequestBody(JSON))
             .build()
-        return execute(call) { WireJson.decodeFromString(PairResponse.serializer(), it) }
+        return execute(call) { data(PairResponse.serializer(), it) ?: throw ApiException.Failed(200, "empty pair answer") }
     }
 
     suspend fun state(server: HttpUrl, token: String): StateResponse {
@@ -50,7 +58,7 @@ class HealthLogApi(
             .header("Authorization", "Bearer $token")
             .get()
             .build()
-        return execute(call) { WireJson.decodeFromString(StateResponse.serializer(), it) }
+        return execute(call) { data(StateResponse.serializer(), it) ?: StateResponse() }
     }
 
     suspend fun batch(server: HttpUrl, token: String, request: BatchRequest): BatchResponse {
@@ -61,7 +69,7 @@ class HealthLogApi(
             .header("Idempotency-Key", idempotencyKey(body))
             .post(body.toRequestBody(JSON))
             .build()
-        return execute(call) { if (it.isBlank()) BatchResponse() else WireJson.decodeFromString(BatchResponse.serializer(), it) }
+        return execute(call) { data(BatchResponse.serializer(), it) ?: BatchResponse() }
     }
 
     private suspend fun <T> execute(request: Request, parse: (String) -> T): T = withContext(Dispatchers.IO) {
@@ -77,12 +85,13 @@ class HealthLogApi(
                 it.code == 401 -> throw ApiException.Unauthorized()
                 it.code == 429 || it.code >= 500 ->
                     throw ApiException.RetryLater(it.code, retryAfterSeconds(it.header("Retry-After")))
-                else -> throw ApiException.Failed(it.code, errorMessage(text))
+                else -> serverError(text).let { e -> throw ApiException.Failed(it.code, e?.message, e?.code) }
             }
         }
     }
 
     companion object {
+        const val VERSION = "api/version"
         const val PAIR = "api/health-connect/pair"
         const val STATE = "api/health-connect/state"
         const val BATCH = "api/health-connect/batch"
@@ -102,6 +111,12 @@ class HealthLogApi(
             val at = runCatching { ZonedDateTime.parse(v, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant() }.getOrNull()
                 ?: return null
             return Duration.between(now, at).seconds.coerceAtLeast(0)
+        }
+
+        /** The `data` of an answer envelope; null for an empty body or `data: null`. */
+        fun <T> data(serializer: KSerializer<T>, body: String): T? {
+            if (body.isBlank()) return null
+            return WireJson.decodeFromString(Envelope.serializer(serializer), body).data
         }
 
         fun encodeBatch(request: BatchRequest): String =

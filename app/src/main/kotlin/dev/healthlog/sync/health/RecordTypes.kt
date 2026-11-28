@@ -43,6 +43,7 @@ import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.WheelchairPushesRecord
+import dev.healthlog.sync.api.StateResponse
 import kotlin.reflect.KClass
 
 /**
@@ -52,10 +53,10 @@ import kotlin.reflect.KClass
  * out instead of taken from the class, because R8 renames classes in release
  * builds.
  *
- * [summed] types (steps, energy, distance, floors) go to the server as day
+ * [summed] types (steps, energy, distance) go to the server as day
  * totals from Health Connect's own aggregation, never as raw records: only
  * Health Connect knows the user's app priority and does not count phone and
- * watch twice (#206).
+ * watch twice.
  *
  * [feature] is the Health Connect feature a type depends on, checked at
  * runtime; null means always available on Android 14+.
@@ -121,6 +122,18 @@ object RecordKinds {
     )
 
     fun byName(name: String): RecordKind? = all.firstOrNull { it.name == name }
+
+    /**
+     * Whether a run reads this type for the server: a summed type when the
+     * server takes its day total, any other when the server lists the type and
+     * the app knows its shape.
+     */
+    fun wanted(kind: RecordKind, state: StateResponse): Boolean =
+        if (kind.summed) {
+            HealthConnectSource.dailyMetric(kind)?.first?.let { it in state.wantedAggregates } == true
+        } else {
+            kind.name in state.wantedTypes && RecordEncoder.supports(kind)
+        }
 
     const val BACKGROUND = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
     const val HISTORY = HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY

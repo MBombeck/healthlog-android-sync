@@ -147,6 +147,8 @@ private fun PairingForm(pairingLink: StateFlow<PairingLink?>, onPair: suspend (S
     val scope = rememberCoroutineScope()
     val invalidServer = stringResource(R.string.pair_invalid_server)
     val failed = stringResource(R.string.pair_failed)
+    val notSupported = stringResource(R.string.pair_not_supported)
+    val codeInvalid = stringResource(R.string.pair_code_invalid)
 
     LaunchedEffect(link) {
         link?.let { server = it.server; code = it.code }
@@ -178,6 +180,8 @@ private fun PairingForm(pairingLink: StateFlow<PairingLink?>, onPair: suspend (S
                 error = when (val r = onPair(server, code)) {
                     SyncApp.PairResult.Ok -> null
                     SyncApp.PairResult.InvalidServer -> invalidServer
+                    SyncApp.PairResult.NotSupported -> notSupported
+                    SyncApp.PairResult.CodeInvalid -> codeInvalid
                     is SyncApp.PairResult.Failed -> "$failed (${r.reason})"
                 }
                 busy = false

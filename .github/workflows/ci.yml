@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -27,6 +28,7 @@ jobs:
       # Also validates the checked-in gradle-wrapper.jar against Gradle's checksums.
       - uses: gradle/actions/setup-gradle@v6
 
+      # Also renders every screen, light and dark, with Robolectric (see the screenshots artifact).
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 
@@ -48,6 +50,15 @@ jobs:
           print(f"Unit tests: {t} run, {f} failed, {s} skipped")
           PY
           cat "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: app/build/outputs/roborazzi/
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Upload reports
         if: failure()

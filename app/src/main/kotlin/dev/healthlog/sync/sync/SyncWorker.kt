@@ -84,9 +84,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             // long backfill from running into its 429.
             val spacing = 60_000L / serverState.limits.batchesPerMinute.coerceAtLeast(1)
             var lastSent = 0L
+            val store = ScopedSyncStore(app.syncStore, pairing.id)
             val engine = SyncEngine(
                 source = HealthConnectSource(client),
-                store = ScopedSyncStore(app.syncStore, pairing.id),
+                store = store,
                 send = { batch ->
                     // Data read for one pairing never goes out under another.
                     if (state.pairingId() != pairing.id) throw PairingChanged()
@@ -107,6 +108,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 sent = result.records + result.aggregates + result.deletes,
                 backfillPending = result.backfillPending,
                 dropped = result.dropped,
+                backfillDone = kinds.count { store.load(it.name).backfillDone },
+                backfillTotal = kinds.size,
             )
             Notifier.clearProblem(applicationContext)
             if (result.backfillPending) enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = 60)

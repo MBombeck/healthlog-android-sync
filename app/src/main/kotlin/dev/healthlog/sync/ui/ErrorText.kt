@@ -3,8 +3,9 @@ package dev.healthlog.sync.ui
 import androidx.annotation.StringRes
 import dev.healthlog.sync.R
 import dev.healthlog.sync.SyncError
+import dev.healthlog.sync.ui.theme.Tone
 
-/** The text for an error code, shared by the status screen and the notification. */
+/** The sentence for an error code, shared by the status screen and the notification. */
 @StringRes
 fun errorText(code: String): Int = when (code) {
     SyncError.UNAUTHORIZED -> R.string.error_unauthorized
@@ -16,4 +17,25 @@ fun errorText(code: String): Int = when (code) {
     SyncError.RATE_LIMITED -> R.string.error_rate_limited
     SyncError.RESTORED -> R.string.error_restored
     else -> R.string.error_server
+}
+
+/** The short title for an error code. */
+@StringRes
+fun errorTitle(code: String): Int = when (code) {
+    SyncError.UNAUTHORIZED -> R.string.error_unauthorized_title
+    SyncError.OFFLINE -> R.string.error_offline_title
+    SyncError.NO_PERMISSION -> R.string.error_no_permission_title
+    SyncError.NO_BACKGROUND -> R.string.error_no_background_title
+    SyncError.HEALTH_CONNECT_UNAVAILABLE -> R.string.error_health_connect_unavailable_title
+    SyncError.APP_TOO_OLD -> R.string.error_app_too_old_title
+    SyncError.RATE_LIMITED -> R.string.error_rate_limited_title
+    SyncError.RESTORED -> R.string.error_restored_title
+    else -> R.string.error_server_title
+}
+
+/** Problems only the user can fix are errors; the app waits out the rest on its own. */
+fun errorTone(code: String): Tone = when (code) {
+    in SyncError.needsUser -> Tone.Error
+    SyncError.SERVER -> Tone.Warning
+    else -> Tone.Neutral
 }

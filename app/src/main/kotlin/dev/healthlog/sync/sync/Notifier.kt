@@ -9,6 +9,7 @@ import android.content.Intent
 import dev.healthlog.sync.R
 import dev.healthlog.sync.ui.MainActivity
 import dev.healthlog.sync.ui.errorText
+import dev.healthlog.sync.ui.errorTitle
 
 /**
  * Two channels: one for problems only the user can fix (one notification per
@@ -47,7 +48,7 @@ object Notifier {
             PROBLEM_ID,
             Notification.Builder(context, PROBLEMS)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
-                .setContentTitle(context.getString(R.string.notification_problem_title))
+                .setContentTitle(context.getString(errorTitle(code)))
                 .setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .setContentIntent(openApp(context))

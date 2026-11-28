@@ -23,6 +23,9 @@ data class Status(
     val backfillPending: Boolean,
     /** Records the server refused and the app skipped in the last run. */
     val lastDropped: Int = 0,
+    /** Data types whose first import is complete, of [backfillTotal]. */
+    val backfillDone: Int = 0,
+    val backfillTotal: Int = 0,
 )
 
 /** What a worker needs to talk to the server, bound to one pairing. */
@@ -73,6 +76,8 @@ class AppState(private val context: Context) {
         val lastSent = intPreferencesKey("last_sent")
         val backfillPending = intPreferencesKey("backfill_pending")
         val lastDropped = intPreferencesKey("last_dropped")
+        val backfillDone = intPreferencesKey("backfill_done")
+        val backfillTotal = intPreferencesKey("backfill_total")
         val pairingId = stringPreferencesKey("pairing_id")
         val lastNotified = stringPreferencesKey("last_notified")
         val askedNotifications = intPreferencesKey("asked_notifications")
@@ -88,6 +93,8 @@ class AppState(private val context: Context) {
         lastSent = p[Keys.lastSent] ?: 0,
         backfillPending = (p[Keys.backfillPending] ?: 1) == 1,
         lastDropped = p[Keys.lastDropped] ?: 0,
+        backfillDone = p[Keys.backfillDone] ?: 0,
+        backfillTotal = p[Keys.backfillTotal] ?: 0,
     )
 
     suspend fun installId(): String {
@@ -150,8 +157,17 @@ class AppState(private val context: Context) {
         return id
     }
 
-    suspend fun recordSuccess(at: Long, sent: Int, backfillPending: Boolean, dropped: Int = 0) {
+    suspend fun recordSuccess(
+        at: Long,
+        sent: Int,
+        backfillPending: Boolean,
+        dropped: Int = 0,
+        backfillDone: Int = 0,
+        backfillTotal: Int = 0,
+    ) {
         context.appDataStore.edit {
+            it[Keys.backfillDone] = backfillDone
+            it[Keys.backfillTotal] = backfillTotal
             it[Keys.lastSuccessAt] = at
             it[Keys.lastSent] = sent
             it[Keys.backfillPending] = if (backfillPending) 1 else 0

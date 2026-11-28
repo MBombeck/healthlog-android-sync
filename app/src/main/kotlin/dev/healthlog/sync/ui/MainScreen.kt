@@ -1,24 +1,17 @@
 package dev.healthlog.sync.ui
 
+import android.text.format.DateUtils
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -28,20 +21,50 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import dev.healthlog.sync.R
 import dev.healthlog.sync.Status
 import dev.healthlog.sync.SyncApp
+import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.api.PairingLink
+import dev.healthlog.sync.ui.theme.ButtonPair
+import dev.healthlog.sync.ui.theme.CardTitle
+import dev.healthlog.sync.ui.theme.Field
+import dev.healthlog.sync.ui.theme.HL
+import dev.healthlog.sync.ui.theme.HLCard
+import dev.healthlog.sync.ui.theme.NavRow
+import dev.healthlog.sync.ui.theme.Page
+import dev.healthlog.sync.ui.theme.PageHeader
+import dev.healthlog.sync.ui.theme.PrimaryButton
+import dev.healthlog.sync.ui.theme.Progress
+import dev.healthlog.sync.ui.theme.QrGlyph
+import dev.healthlog.sync.ui.theme.RowGroup
+import dev.healthlog.sync.ui.theme.SecondaryButton
+import dev.healthlog.sync.ui.theme.Space
+import dev.healthlog.sync.ui.theme.Tone
+import dev.healthlog.sync.ui.theme.ValueRow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import java.text.DateFormat
-import java.util.Date
+
+/** Everything the screens can ask the activity to do. */
+data class MainActions(
+    val onSyncNow: () -> Unit = {},
+    val onPermissions: () -> Unit = {},
+    val onBattery: () -> Unit = {},
+    val onBatteryHelp: () -> Unit = {},
+    val onInstallHealthConnect: () -> Unit = {},
+    val onPrivacy: () -> Unit = {},
+    val onDisconnect: () -> Unit = {},
+)
 
 @Composable
 fun MainScreen(
@@ -49,165 +72,245 @@ fun MainScreen(
     pairingLink: StateFlow<PairingLink?>,
     permissions: StateFlow<PermissionSummary>,
     onPair: suspend (String, String) -> SyncApp.PairResult,
-    onSyncNow: () -> Unit,
-    onPermissions: () -> Unit,
-    onBattery: () -> Unit,
-    onBatteryHelp: () -> Unit,
-    onPrivacy: () -> Unit,
-    onDisconnect: () -> Unit,
+    actions: MainActions,
 ) {
     val current by status.collectAsState(initial = null)
     val perms by permissions.collectAsState()
-    Scaffold { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 20.dp, vertical = 16.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall)
-            val s = current ?: return@Column
-            if (!perms.available) {
-                Text(stringResource(R.string.error_health_connect_unavailable), color = MaterialTheme.colorScheme.error)
-            }
-            if (s.paired) {
-                StatusCard(s)
-                PermissionsCard(perms, onPermissions, onBattery, onBatteryHelp)
-                Button(onClick = onSyncNow, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.sync_now))
-                }
-                DisconnectButton(onDisconnect)
-            } else {
-                s.lastError?.let { Text(stringResource(errorText(it)), color = MaterialTheme.colorScheme.error) }
-                PairingForm(pairingLink, onPair)
-                PermissionsCard(perms, onPermissions, onBattery, onBatteryHelp)
-            }
-            TextButton(onClick = onPrivacy) { Text(stringResource(R.string.privacy)) }
-        }
+    val s = current
+    when {
+        s == null -> Page {}
+        s.paired -> StatusContent(s, perms, actions)
+        else -> PairingRoute(s.lastError, pairingLink, onPair, actions)
     }
 }
 
 @Composable
-private fun StatusCard(s: Status) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(stringResource(R.string.connected_to, s.server.orEmpty()), style = MaterialTheme.typography.bodyMedium)
-            val last = s.lastSuccessAt?.let {
-                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it))
-            }
-            Text(
-                if (last != null) stringResource(R.string.last_sync, last) else stringResource(R.string.never_synced),
-                style = MaterialTheme.typography.bodyLarge,
-            )
-            if (s.lastSuccessAt != null && s.backfillPending) {
-                Text(stringResource(R.string.backfill_running), style = MaterialTheme.typography.bodyMedium)
-            }
-            if (s.lastDropped > 0) {
-                Text(pluralStringResource(R.plurals.dropped, s.lastDropped, s.lastDropped), style = MaterialTheme.typography.bodyMedium)
-            }
-            s.lastError?.let { Text(stringResource(errorText(it)), color = MaterialTheme.colorScheme.error) }
-        }
-    }
-}
-
-@Composable
-private fun PermissionsCard(p: PermissionSummary, onPermissions: () -> Unit, onBattery: () -> Unit, onBatteryHelp: () -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(stringResource(R.string.permissions_title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.permissions_types, p.grantedTypes, p.totalTypes))
-            Text(stringResource(if (p.background) R.string.permission_background_on else R.string.permission_background_off))
-            Text(stringResource(if (p.history) R.string.permission_history_on else R.string.permission_history_off))
-            Spacer(Modifier.height(4.dp))
-            OutlinedButton(onClick = onPermissions, enabled = p.available, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.permissions_open))
-            }
-            if (p.batteryUnrestricted) {
-                Text(stringResource(R.string.battery_unrestricted))
-            } else {
-                Text(stringResource(R.string.battery_hint), style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onClick = onBattery, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.battery_open))
-                }
-            }
-            TextButton(onClick = onBatteryHelp) { Text(stringResource(R.string.battery_vendor_help)) }
-        }
-    }
-}
-
-@Composable
-private fun PairingForm(pairingLink: StateFlow<PairingLink?>, onPair: suspend (String, String) -> SyncApp.PairResult) {
+private fun PairingRoute(
+    notice: String?,
+    pairingLink: StateFlow<PairingLink?>,
+    onPair: suspend (String, String) -> SyncApp.PairResult,
+    actions: MainActions,
+) {
     val link by pairingLink.collectAsState()
     var server by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var problem by remember { mutableStateOf<SyncApp.PairResult?>(null) }
     val scope = rememberCoroutineScope()
-    val invalidServer = stringResource(R.string.pair_invalid_server)
-    val failed = stringResource(R.string.pair_failed)
-    val notSupported = stringResource(R.string.pair_not_supported)
-    val codeInvalid = stringResource(R.string.pair_code_invalid)
 
     LaunchedEffect(link) {
         link?.let { server = it.server; code = it.code }
     }
 
-    Text(stringResource(R.string.pair_intro))
-    OutlinedTextField(
-        value = server,
-        onValueChange = { server = it },
-        label = { Text(stringResource(R.string.pair_server)) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-        modifier = Modifier.fillMaxWidth(),
-    )
-    OutlinedTextField(
-        value = code,
-        onValueChange = { code = it },
-        label = { Text(stringResource(R.string.pair_code)) },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    Button(
-        enabled = !busy && server.isNotBlank() && code.isNotBlank(),
-        onClick = {
+    PairingContent(
+        server = server,
+        code = code,
+        onServer = { server = it },
+        onCode = { code = it },
+        busy = busy,
+        problem = problem,
+        notice = notice,
+        onConnect = {
             busy = true
-            error = null
+            problem = null
             scope.launch {
-                error = when (val r = onPair(server, code)) {
-                    SyncApp.PairResult.Ok -> null
-                    SyncApp.PairResult.InvalidServer -> invalidServer
-                    SyncApp.PairResult.NotSupported -> notSupported
-                    SyncApp.PairResult.CodeInvalid -> codeInvalid
-                    is SyncApp.PairResult.Failed -> "$failed (${r.reason})"
-                }
+                problem = onPair(server, code).takeUnless { it == SyncApp.PairResult.Ok }
                 busy = false
             }
         },
-        modifier = Modifier.fillMaxWidth(),
-    ) { Text(stringResource(R.string.pair_button)) }
+        onPrivacy = actions.onPrivacy,
+    )
+}
+
+/** Pairing: scan the code HealthLog shows, or type address and code. */
+@Composable
+fun PairingContent(
+    server: String,
+    code: String,
+    onServer: (String) -> Unit,
+    onCode: (String) -> Unit,
+    busy: Boolean,
+    problem: SyncApp.PairResult?,
+    notice: String?,
+    onConnect: () -> Unit,
+    onPrivacy: () -> Unit,
+) {
+    Page {
+        PageHeader(stringResource(R.string.app_name), stringResource(R.string.pair_subtitle))
+        if (notice != null) {
+            HLCard { CardTitle(stringResource(errorTitle(notice)), stringResource(errorText(notice)), errorTone(notice)) }
+        }
+        HLCard {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.lg)) {
+                QrGlyph()
+                CardTitle(stringResource(R.string.pair_scan_title), stringResource(R.string.pair_scan_text))
+            }
+        }
+        HLCard {
+            Text(stringResource(R.string.pair_manual_title), style = MaterialTheme.typography.titleMedium, color = HL.colors.textPrimary)
+            Field(
+                value = server,
+                onValueChange = onServer,
+                label = stringResource(R.string.pair_server),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            )
+            Field(value = code, onValueChange = onCode, label = stringResource(R.string.pair_code))
+            problem?.let { PairProblem(it) }
+            PrimaryButton(
+                stringResource(R.string.pair_button),
+                onClick = onConnect,
+                enabled = !busy && server.isNotBlank() && code.isNotBlank(),
+            )
+        }
+        RowGroup({ NavRow(stringResource(R.string.privacy), onPrivacy) })
+    }
 }
 
 @Composable
-private fun DisconnectButton(onDisconnect: () -> Unit) {
-    var confirm by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) {
-        Text(stringResource(R.string.disconnect))
-    }
-    if (confirm) {
-        AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text(stringResource(R.string.disconnect)) },
-            text = { Text(stringResource(R.string.disconnect_confirm)) },
-            confirmButton = {
-                TextButton(onClick = { confirm = false; onDisconnect() }) { Text(stringResource(R.string.disconnect)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirm = false }) { Text(stringResource(android.R.string.cancel)) }
-            },
-        )
+private fun PairProblem(p: SyncApp.PairResult) {
+    when (p) {
+        SyncApp.PairResult.Ok -> Unit
+        SyncApp.PairResult.InvalidServer ->
+            CardTitle(stringResource(R.string.pair_invalid_server_title), stringResource(R.string.pair_invalid_server), Tone.Error)
+        SyncApp.PairResult.NotSupported ->
+            CardTitle(stringResource(R.string.pair_not_supported_title), stringResource(R.string.pair_not_supported), Tone.Error)
+        SyncApp.PairResult.CodeInvalid ->
+            CardTitle(stringResource(R.string.pair_code_invalid_title), stringResource(R.string.pair_code_invalid), Tone.Error)
+        is SyncApp.PairResult.Failed ->
+            CardTitle(stringResource(R.string.pair_failed_title), p.reason, Tone.Error)
     }
 }
+
+/**
+ * The paired phone: how the sync stands, what it may read, and the settings.
+ * [now] and [confirmDisconnect] are there for previews and screenshots.
+ */
+@Composable
+fun StatusContent(
+    s: Status,
+    perms: PermissionSummary,
+    actions: MainActions,
+    now: Long = System.currentTimeMillis(),
+    confirmDisconnect: Boolean = false,
+) {
+    var confirm by rememberSaveable { mutableStateOf(confirmDisconnect) }
+    Page {
+        PageHeader(stringResource(R.string.app_name), s.server?.let(::hostOf))
+        StatusCard(s, perms, actions, now)
+        if (perms.available) AccessCard(perms, actions.onPermissions)
+        if (!perms.batteryUnrestricted) {
+            HLCard {
+                CardTitle(stringResource(R.string.battery_title), stringResource(R.string.battery_hint))
+                ButtonPair(
+                    secondary = stringResource(R.string.battery_vendor_help),
+                    onSecondary = actions.onBatteryHelp,
+                    primary = stringResource(R.string.battery_open),
+                    onPrimary = actions.onBattery,
+                )
+            }
+        }
+        RowGroup(
+            { NavRow(stringResource(R.string.privacy), actions.onPrivacy) },
+            { NavRow(stringResource(R.string.disconnect), { confirm = true }) },
+        )
+    }
+    if (confirm) {
+        DisconnectDialog(onDismiss = { confirm = false }, onConfirm = { confirm = false; actions.onDisconnect() })
+    }
+}
+
+@Composable
+private fun StatusCard(s: Status, perms: PermissionSummary, actions: MainActions, now: Long) {
+    // Without Health Connect nothing else matters, whatever the last run said.
+    val error = if (!perms.available) SyncError.HEALTH_CONNECT_UNAVAILABLE else s.lastError
+    HLCard {
+        when {
+            error != null -> CardTitle(stringResource(errorTitle(error)), stringResource(errorText(error)), errorTone(error))
+            s.lastSuccessAt == null -> CardTitle(stringResource(R.string.status_never), stringResource(R.string.status_never_text))
+            s.backfillPending -> CardTitle(stringResource(R.string.status_backfill), stringResource(R.string.status_backfill_text))
+            else -> CardTitle(
+                stringResource(R.string.status_synced),
+                DateUtils.getRelativeTimeSpanString(s.lastSuccessAt, now, DateUtils.MINUTE_IN_MILLIS).toString(),
+            )
+        }
+        if (s.lastSuccessAt != null && s.backfillPending && s.backfillTotal > 0) {
+            Progress(s.backfillDone.toFloat() / s.backfillTotal)
+            Text(
+                stringResource(R.string.status_backfill_progress, s.backfillDone, s.backfillTotal),
+                style = MaterialTheme.typography.bodyLarge,
+                color = HL.colors.textSecondary,
+            )
+        }
+        if (error == null && s.lastDropped > 0) {
+            Text(
+                pluralStringResource(R.plurals.dropped, s.lastDropped, s.lastDropped),
+                style = MaterialTheme.typography.bodyLarge,
+                color = HL.colors.textSecondary,
+            )
+        }
+        when (error) {
+            SyncError.UNAUTHORIZED -> PrimaryButton(stringResource(R.string.reconnect), actions.onDisconnect)
+            SyncError.HEALTH_CONNECT_UNAVAILABLE -> PrimaryButton(stringResource(R.string.hc_open), actions.onInstallHealthConnect)
+            SyncError.APP_TOO_OLD -> Unit
+            else -> PrimaryButton(stringResource(R.string.sync_now), actions.onSyncNow)
+        }
+    }
+}
+
+@Composable
+private fun AccessCard(p: PermissionSummary, onPermissions: () -> Unit) {
+    val complete = p.grantedTypes == p.totalTypes && p.background && p.history
+    val on = stringResource(R.string.on)
+    val off = stringResource(R.string.off)
+    HLCard {
+        Text(stringResource(R.string.access_title), style = MaterialTheme.typography.titleMedium, color = HL.colors.textPrimary)
+        Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            ValueRow(
+                stringResource(R.string.access_types),
+                stringResource(R.string.access_types_value, p.grantedTypes, p.totalTypes),
+                if (p.grantedTypes == 0) Tone.Error else Tone.Neutral,
+            )
+            ValueRow(stringResource(R.string.access_background), if (p.background) on else off, if (p.background) Tone.Neutral else Tone.Warning)
+            ValueRow(stringResource(R.string.access_history), if (p.history) on else off)
+        }
+        val hint = when {
+            p.grantedTypes == 0 -> R.string.access_hint_none
+            !p.background -> R.string.access_hint_background
+            !p.history -> R.string.access_hint_history
+            else -> null
+        }
+        hint?.let { Text(stringResource(it), style = MaterialTheme.typography.bodyLarge, color = HL.colors.textSecondary) }
+        if (complete) {
+            SecondaryButton(stringResource(R.string.permissions_change), onPermissions)
+        } else {
+            PrimaryButton(stringResource(R.string.permissions_open), onPermissions)
+        }
+    }
+}
+
+/** Disconnecting asks once. Cancel and confirm are the only ways out; there is no close button. */
+@Composable
+fun DisconnectDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier
+                .padding(horizontal = 28.dp)
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(HL.colors.card)
+                .padding(Space.gutter),
+            verticalArrangement = Arrangement.spacedBy(Space.gutter),
+        ) {
+            CardTitle(stringResource(R.string.disconnect_title), stringResource(R.string.disconnect_confirm))
+            ButtonPair(
+                secondary = stringResource(R.string.cancel),
+                onSecondary = onDismiss,
+                primary = stringResource(R.string.disconnect),
+                onPrimary = onConfirm,
+            )
+        }
+    }
+}
+
+private fun hostOf(server: String): String = runCatching { java.net.URI(server).host }.getOrNull() ?: server

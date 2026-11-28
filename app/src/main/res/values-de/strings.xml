@@ -1,56 +1,93 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="pair_intro">Verbinde dieses Handy mit deinem HealthLog-Server. Öffne dazu in HealthLog im Browser die Einstellungen, dann Integrationen, und wähle „Android-Gerät verbinden“. Scanne den Code mit der Kamera, oder gib Adresse und Code hier ein.</string>
+    <string name="pair_subtitle">Verbinde dieses Handy mit deinem HealthLog-Server.</string>
+    <string name="pair_scan_title">Code scannen</string>
+    <string name="pair_scan_text">In HealthLog: Einstellungen, Integrationen, Android-Gerät.</string>
+    <string name="pair_manual_title">Oder von Hand</string>
     <string name="pair_server">Server-Adresse</string>
     <string name="pair_code">Einmalcode</string>
     <string name="pair_button">Verbinden</string>
-    <string name="pair_invalid_server">Die Adresse stimmt so nicht. Sie muss mit https:// beginnen.</string>
+    <string name="pair_invalid_server_title">Adresse ungültig</string>
+    <string name="pair_invalid_server">Sie muss mit https:// beginnen.</string>
+    <string name="pair_not_supported_title">Abgleich nicht angeboten</string>
     <string name="pair_not_supported">Dieser Server bietet den Abgleich noch nicht an (ab HealthLog 1.50).</string>
-    <string name="pair_code_invalid">Dieser Code ist unbekannt, abgelaufen oder schon benutzt. Erzeuge in HealthLog einen neuen.</string>
-    <string name="pair_failed">Das Verbinden hat nicht geklappt</string>
+    <string name="pair_code_invalid_title">Code ungültig</string>
+    <string name="pair_code_invalid">Er ist unbekannt, abgelaufen oder benutzt. Erzeuge in HealthLog einen neuen.</string>
+    <string name="pair_failed_title">Verbinden hat nicht geklappt</string>
 
-    <string name="connected_to">Verbunden mit %1$s</string>
-    <string name="last_sync">Zuletzt synchronisiert: %1$s</string>
-    <string name="never_synced">Noch nicht synchronisiert</string>
-    <string name="backfill_running">Deine früheren Daten werden noch übertragen. Das kann eine Weile dauern und läuft im Hintergrund weiter.</string>
-    <string name="sync_now">Jetzt synchronisieren</string>
-    <string name="disconnect">Verbindung trennen</string>
-    <string name="disconnect_confirm">Dieses Handy schickt dann keine Daten mehr und vergisst die Verbindung. Deine Daten auf dem Server bleiben, wo sie sind.</string>
-
-    <string name="permissions_title">Zugriff auf Health Connect</string>
-    <string name="permissions_types">%1$d von %2$d Datentypen freigegeben</string>
-    <string name="permission_background_on">Lesen im Hintergrund ist erlaubt</string>
-    <string name="permission_background_off">Lesen im Hintergrund ist aus, die App synchronisiert nur, wenn sie offen ist</string>
-    <string name="permission_history_on">Frühere Daten sind eingeschlossen</string>
-    <string name="permission_history_off">Nur die letzten 30 Tage sind eingeschlossen</string>
-    <string name="permissions_open">Daten in Health Connect auswählen</string>
-    <string name="battery_hint">Manche Handys beenden Apps im Hintergrund. Wenn der Abgleich stockt, nimm HealthLog Sync von der Akku-Beschränkung aus.</string>
-    <string name="battery_open">Akku-Einstellungen</string>
-
-    <string name="error_unauthorized">Der Server nimmt diese Verbindung nicht mehr an. Bitte verbinde dich neu.</string>
-    <string name="error_offline">Der Server ist gerade nicht erreichbar. Die App versucht es später noch einmal.</string>
-    <string name="error_server">Der Server konnte die Daten gerade nicht annehmen. Die App versucht es später noch einmal.</string>
-    <string name="error_no_permission">Es sind noch keine Datentypen freigegeben.</string>
-    <string name="error_no_background">Lesen im Hintergrund ist aus. Die App synchronisiert, wenn du sie öffnest.</string>
-    <string name="error_health_connect_unavailable">Health Connect ist nicht verfügbar oder braucht ein Update.</string>
-    <string name="error_app_too_old">Diese App-Version ist für deinen Server zu alt. Bitte aktualisiere sie.</string>
-
-    <string name="error_rate_limited">Health Connect bremst die App gerade. Sie macht in einer halben Stunde weiter.</string>
-    <string name="error_restored">Dieses Handy wurde aus einer Sicherung eingerichtet, die Verbindung ist dabei nicht mitgekommen. Bitte verbinde dich neu.</string>
+    <string name="status_synced">Synchronisiert</string>
+    <string name="status_never">Noch nicht synchronisiert</string>
+    <string name="status_never_text">Der erste Abgleich startet gleich.</string>
+    <string name="status_backfill">Erstimport läuft</string>
+    <string name="status_backfill_text">Frühere Daten kommen im Hintergrund nach.</string>
+    <string name="status_backfill_progress">%1$d von %2$d Datentypen fertig</string>
     <plurals name="dropped">
-        <item quantity="one">Der Server hat %1$d Eintrag abgelehnt. Er wurde übersprungen.</item>
-        <item quantity="other">Der Server hat %1$d Einträge abgelehnt. Sie wurden übersprungen.</item>
+        <item quantity="one">Der Server hat %1$d Eintrag abgelehnt, er wurde übersprungen.</item>
+        <item quantity="other">Der Server hat %1$d Einträge abgelehnt, sie wurden übersprungen.</item>
     </plurals>
+    <string name="sync_now">Jetzt synchronisieren</string>
+    <string name="reconnect">Neu verbinden</string>
 
-    <string name="battery_unrestricted">Die Akku-Optimierung ist für diese App aus.</string>
-    <string name="battery_vendor_help">Was dein Handy-Hersteller braucht (dontkillmyapp.com)</string>
+    <string name="access_title">Zugriff</string>
+    <string name="access_types">Datentypen</string>
+    <string name="access_types_value">%1$d von %2$d</string>
+    <string name="access_background">Hintergrund</string>
+    <string name="access_history">Verlauf</string>
+    <string name="on">An</string>
+    <string name="off">Aus</string>
+    <string name="access_hint_none">Wähle in Health Connect, was die App lesen darf.</string>
+    <string name="access_hint_background">Ohne Hintergrund synchronisiert die App nur, wenn sie offen ist.</string>
+    <string name="access_hint_history">Ohne Verlauf kommen nur die letzten 30 Tage mit.</string>
+    <string name="permissions_open">In Health Connect wählen</string>
+    <string name="permissions_change">In Health Connect ändern</string>
+
+    <string name="battery_title">Akku-Beschränkung</string>
+    <string name="battery_hint">Manche Handys stoppen Apps im Hintergrund.</string>
+    <string name="battery_vendor_help">Hersteller-Tipps</string>
+    <string name="battery_open">Einstellungen</string>
+
+    <string name="hc_open">Health Connect holen</string>
+
+    <string name="privacy">Datenschutz</string>
+    <string name="disconnect">Verbindung trennen</string>
+    <string name="disconnect_title">Verbindung trennen?</string>
+    <string name="disconnect_confirm">Das Handy vergisst die Verbindung. Deine Daten auf dem Server bleiben.</string>
+    <string name="cancel">Abbrechen</string>
+
+    <string name="error_unauthorized_title">Verbindung widerrufen</string>
+    <string name="error_unauthorized">Der Server nimmt diese Verbindung nicht mehr an. Bitte verbinde dich neu.</string>
+    <string name="error_offline_title">Wartet auf Netz</string>
+    <string name="error_offline">Die App versucht es von selbst wieder.</string>
+    <string name="error_server_title">Server ausgelastet</string>
+    <string name="error_server">Die App versucht es später noch einmal.</string>
+    <string name="error_no_permission_title">Keine Daten freigegeben</string>
+    <string name="error_no_permission">Wähle in Health Connect, was die App lesen darf.</string>
+    <string name="error_no_background_title">Nur bei geöffneter App</string>
+    <string name="error_no_background">Lesen im Hintergrund ist aus, die App synchronisiert beim Öffnen.</string>
+    <string name="error_health_connect_unavailable_title">Health Connect fehlt</string>
+    <string name="error_health_connect_unavailable">Health Connect ist nicht verfügbar oder braucht ein Update.</string>
+    <string name="error_app_too_old_title">App zu alt</string>
+    <string name="error_app_too_old">Diese Version ist für deinen Server zu alt. Bitte aktualisiere sie.</string>
+    <string name="error_rate_limited_title">Kurze Pause</string>
+    <string name="error_rate_limited">Health Connect bremst die App, sie macht in einer halben Stunde weiter.</string>
+    <string name="error_restored_title">Neu verbinden</string>
+    <string name="error_restored">Die Verbindung ist nicht mit auf dieses Handy gekommen. Bitte verbinde dich neu.</string>
 
     <string name="channel_problems">Probleme, die dich brauchen</string>
     <string name="channel_progress">Übertragung läuft</string>
-    <string name="notification_problem_title">HealthLog Sync braucht dich</string>
     <string name="notification_progress_title">Deine früheren Daten werden übertragen</string>
-    <string name="notification_progress_text">Das passiert einmal nach dem Verbinden und kann eine Weile dauern.</string>
+    <string name="notification_progress_text">Das passiert einmal nach dem Verbinden.</string>
 
-    <string name="privacy">Datenschutz</string>
-    <string name="privacy_text">HealthLog Sync liest die Gesundheitsdaten, die du in Health Connect freigibst, und schickt sie an den HealthLog-Server, mit dem du die App verbunden hast. Nur dorthin.\n\nDie App hat keine Analyse, keine Werbung und keine Google-Dienste. Der Entwickler bekommt nichts. Die Daten gehen verschlüsselt über HTTPS. Der Zugangsschlüssel liegt verschlüsselt mit einem Schlüssel aus dem Android-Keystore.\n\nDie App liest nur. Sie schreibt nie nach Health Connect.\n\nDie freigegebenen Datentypen kannst du jederzeit in Health Connect ändern. Beim Trennen löscht die App den Zugangsschlüssel und den Sync-Stand auf dem Handy. Daten, die schon auf deinem Server sind, bleiben dort; die verwaltest oder löschst du in HealthLog.\n\nDer Quellcode ist öffentlich: github.com/MBombeck/healthlog-android-sync</string>
+    <string name="privacy_subtitle">Deine Daten gehen an deinen Server und sonst nirgendwohin.</string>
+    <string name="privacy_server_title">Nur dein Server</string>
+    <string name="privacy_server">Die App schickt, was du in Health Connect freigibst, an den HealthLog-Server, mit dem du sie verbunden hast.</string>
+    <string name="privacy_nobody_title">Niemand sonst</string>
+    <string name="privacy_nobody">Keine Analyse, keine Werbung, keine Google-Dienste, und der Entwickler bekommt nichts.</string>
+    <string name="privacy_encrypted_title">Verschlüsselt</string>
+    <string name="privacy_encrypted">Die Daten gehen über HTTPS, der Zugangsschlüssel liegt versiegelt im Android-Keystore.</string>
+    <string name="privacy_readonly_title">Nur lesen</string>
+    <string name="privacy_readonly">Die App schreibt nie nach Health Connect.</string>
+    <string name="privacy_disconnect_title">Trennen</string>
+    <string name="privacy_disconnect">Löscht Schlüssel und Sync-Stand auf dem Handy; Daten auf dem Server verwaltest du in HealthLog.</string>
+    <string name="privacy_source_title">Offener Quellcode</string>
 </resources>

@@ -1,6 +1,7 @@
 package dev.healthlog.sync.ui
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -20,6 +21,7 @@ import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.api.PairingLink
 import dev.healthlog.sync.health.RecordKinds
 import dev.healthlog.sync.sync.SyncWorker
+import dev.healthlog.sync.ui.theme.HealthLogTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -41,22 +43,42 @@ class MainActivity : ComponentActivity() {
         link.value = intent?.dataString?.let(PairingLink::parse)
 
         setContent {
-            SyncTheme {
+            HealthLogTheme {
                 MainScreen(
                     status = app.appState.status,
                     pairingLink = link,
                     permissions = permissions,
                     onPair = { server, code -> app.pair(server, code) },
-                    onSyncNow = { SyncWorker.syncNow(this) },
-                    onPermissions = { requestPermissions.launch(RecordKinds.permissions()) },
-                    onBattery = { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) },
-                    onBatteryHelp = {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DontKillMyApp.url(Build.MANUFACTURER))))
-                    },
-                    onPrivacy = { startActivity(Intent(this, PrivacyActivity::class.java)) },
-                    onDisconnect = { lifecycleScope.launch { app.disconnect() } },
+                    actions = MainActions(
+                        onSyncNow = { SyncWorker.syncNow(this) },
+                        onPermissions = { requestPermissions.launch(RecordKinds.permissions()) },
+                        onBattery = { open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) },
+                        onBatteryHelp = { open(Intent(Intent.ACTION_VIEW, Uri.parse(DontKillMyApp.url(Build.MANUFACTURER)))) },
+                        onInstallHealthConnect = ::openHealthConnectInStore,
+                        onPrivacy = { open(Intent(this, PrivacyActivity::class.java)) },
+                        onDisconnect = { lifecycleScope.launch { app.disconnect() } },
+                    ),
                 )
             }
+        }
+    }
+
+    private fun open(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            // Nothing on this phone handles it; the screen stays as it is.
+        }
+    }
+
+    /** Health Connect is updated through the Play Store, as Google documents for a missing or old provider. */
+    private fun openHealthConnectInStore() {
+        val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$HEALTH_CONNECT&url=healthconnect%3A%2F%2Fonboarding"))
+            .setPackage("com.android.vending")
+        try {
+            startActivity(market)
+        } catch (e: ActivityNotFoundException) {
+            open(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$HEALTH_CONNECT")))
         }
     }
 
@@ -105,6 +127,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+private const val HEALTH_CONNECT = "com.google.android.apps.healthdata"
 
 data class PermissionSummary(
     val available: Boolean = true,

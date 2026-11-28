@@ -82,12 +82,8 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
-        // Some Health Connect APIs are gated behind opt-in markers depending on
-        // the SDK version. Unknown markers only produce a warning.
-        optIn.addAll(
-            "androidx.health.connect.client.feature.ExperimentalFeatureAvailabilityApi",
-            "androidx.health.connect.client.feature.ExperimentalMindfulnessSessionApi",
-        )
+        // Mindfulness sessions are still marked experimental in connect-client 1.1.0.
+        optIn.add("androidx.health.connect.client.feature.ExperimentalMindfulnessSessionApi")
     }
 }
 

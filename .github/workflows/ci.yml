@@ -36,6 +36,19 @@ jobs:
       - name: Build debug and release APKs
         run: ./gradlew --no-daemon assembleDebug assembleRelease
 
+      - name: Test summary
+        if: always()
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          t = f = s = 0
+          for p in glob.glob("app/build/test-results/testDebugUnitTest/*.xml"):
+              r = ET.parse(p).getroot()
+              t += int(r.get("tests")); f += int(r.get("failures")) + int(r.get("errors")); s += int(r.get("skipped"))
+          print(f"Unit tests: {t} run, {f} failed, {s} skipped")
+          PY
+          cat "$GITHUB_STEP_SUMMARY"
+
       - name: Upload reports
         if: failure()
         uses: actions/upload-artifact@v7

@@ -160,7 +160,18 @@ data class WireAggregate(
 @Serializable
 data class BatchResponse(
     val results: List<ItemResult> = emptyList(),
-)
+) {
+    /**
+     * True when every result is final. A 2xx that carries a status the app does
+     * not know (a server asking to try again, a newer contract) does not move
+     * the change token; the iOS app learned that a bare 200 is not proof.
+     */
+    fun settled(): Boolean = results.all { it.status in FINAL }
+
+    companion object {
+        val FINAL = setOf("inserted", "updated", "unchanged", "duplicate", "skipped", "rejected", "deleted", "not_found")
+    }
+}
 
 @Serializable
 data class ItemResult(

@@ -1,7 +1,7 @@
 package dev.healthlog.sync.sync
 
 import android.content.Context
-import android.os.RemoteException
+import android.content.pm.ServiceInfo
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
 import androidx.work.BackoffPolicy
@@ -15,12 +15,18 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import androidx.work.ForegroundInfo
+import dev.healthlog.sync.AppState
 import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.api.ApiException
 import dev.healthlog.sync.api.BatchRequest
+import dev.healthlog.sync.health.HealthConnectErrors
+import dev.healthlog.sync.health.HealthConnectFailure
 import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.RecordKinds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -32,26 +38,31 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
     override suspend fun doWork(): Result = runLock.withLock { sync() }
 
+    /** Thrown from the send path when the pairing changed while the run was going. */
+    private class PairingChanged : Exception()
+
     private suspend fun sync(): Result {
         val app = applicationContext as SyncApp
         val state = app.appState
         val trigger = inputData.getString(KEY_TRIGGER) ?: TRIGGER_PERIODIC
-        val (serverText, token) = state.pairing() ?: return Result.success()
-        val server = serverText.toHttpUrl()
+        if (state.dropOrphanedPairing()) {
+            cancelAll(applicationContext)
+            return fail(state, SyncError.RESTORED, Result.success())
+        }
+        val pairing = state.pairing() ?: return Result.success()
+        val server = pairing.server.toHttpUrl()
 
         if (HealthConnectClient.getSdkStatus(applicationContext) != HealthConnectClient.SDK_AVAILABLE) {
-            state.recordError(SyncError.HEALTH_CONNECT_UNAVAILABLE)
-            return Result.success()
+            return fail(state, SyncError.HEALTH_CONNECT_UNAVAILABLE, Result.success())
         }
         val client = HealthConnectClient.getOrCreate(applicationContext)
 
         return try {
             val granted = client.permissionController.getGrantedPermissions()
             if (trigger != TRIGGER_MANUAL && RecordKinds.BACKGROUND !in granted) {
-                state.recordError(SyncError.NO_BACKGROUND)
-                return Result.success()
+                return fail(state, SyncError.NO_BACKGROUND, Result.success())
             }
-            val serverState = app.api.state(server, token)
+            val serverState = app.api.state(server, pairing.token)
             val wanted = serverState.wantedTypes?.toSet()
             val kinds = RecordKinds.all.filter { kind ->
                 kind.readPermission in granted &&
@@ -59,34 +70,46 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     (kind.feature == null || client.features.getFeatureStatus(kind.feature) ==
                         HealthConnectFeatures.FEATURE_STATUS_AVAILABLE)
             }
-            if (kinds.isEmpty()) {
-                state.recordError(SyncError.NO_PERMISSION)
-                return Result.success()
+            if (kinds.isEmpty()) return fail(state, SyncError.NO_PERMISSION, Result.success())
+
+            // A first import the user started gets a foreground service, so it
+            // keeps going when the app is closed and isn't cut at ten minutes.
+            val budget = if (trigger == TRIGGER_MANUAL && state.status.first().backfillPending && runInForeground()) {
+                FOREGROUND_BUDGET
+            } else {
+                RUN_BUDGET
             }
 
             val installId = state.installId()
             val engine = SyncEngine(
                 source = HealthConnectSource(client),
-                store = app.syncStore,
+                store = ScopedSyncStore(app.syncStore, pairing.id),
                 send = { batch ->
-                    app.api.batch(
-                        server, token,
+                    // Data read for one pairing never goes out under another.
+                    if (state.pairingId() != pairing.id) throw PairingChanged()
+                    val response = app.api.batch(
+                        server, pairing.token,
                         BatchRequest(installId, trigger, batch.records, batch.aggregates, batch.deletes),
                     )
+                    if (!response.settled()) throw ApiException.RetryLater(200, null)
                 },
             )
-            val result = engine.run(kinds, serverState, deadline = Instant.now().plus(RUN_BUDGET))
+            val result = engine.run(kinds, serverState, deadline = Instant.now().plus(budget))
+            if (state.pairingId() != pairing.id) return Result.success()
             state.recordSuccess(
                 at = System.currentTimeMillis(),
                 sent = result.records + result.aggregates + result.deletes,
                 backfillPending = result.backfillPending,
+                dropped = result.dropped,
             )
+            Notifier.clearProblem(applicationContext)
             if (result.backfillPending) enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = 60)
             Result.success()
+        } catch (e: PairingChanged) {
+            Result.success()
         } catch (e: ApiException.Unauthorized) {
-            state.recordError(SyncError.UNAUTHORIZED)
             cancelPeriodic(applicationContext)
-            Result.failure()
+            fail(state, SyncError.UNAUTHORIZED, Result.failure())
         } catch (e: ApiException.RetryLater) {
             state.recordError(SyncError.SERVER)
             val wait = e.retryAfterSeconds
@@ -100,18 +123,46 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             state.recordError(SyncError.OFFLINE)
             Result.retry()
         } catch (e: ApiException.Failed) {
-            state.recordError(if (e.code == 426) SyncError.APP_TOO_OLD else SyncError.SERVER)
-            Result.failure()
+            if (e.code == 426) fail(state, SyncError.APP_TOO_OLD, Result.failure())
+            else { state.recordError(SyncError.SERVER); Result.failure() }
         } catch (e: SecurityException) {
-            // A permission was revoked while running.
-            state.recordError(SyncError.NO_PERMISSION)
-            Result.success()
-        } catch (e: RemoteException) {
-            // Health Connect rate limit or a transient service error.
-            Result.retry()
-        } catch (e: IllegalStateException) {
-            Result.retry()
+            // A permission was revoked while running. Progress up to the last
+            // accepted batch is stored; the next run reads what is still allowed.
+            fail(state, SyncError.NO_PERMISSION, Result.success())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            when (HealthConnectErrors.classify(e)) {
+                HealthConnectFailure.RATE_LIMITED -> {
+                    // Retrying at once only burns more quota. Progress is
+                    // stored per page, so the next run picks up where this stopped.
+                    state.recordError(SyncError.RATE_LIMITED)
+                    enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = RATE_LIMIT_WAIT.seconds)
+                    Result.success()
+                }
+                HealthConnectFailure.TRANSIENT -> Result.retry()
+                null -> throw e
+            }
         }
+    }
+
+    /** Records [code] and notifies once if only the user can fix it. */
+    private suspend fun fail(state: AppState, code: String, result: Result): Result {
+        state.recordError(code)
+        if (state.claimNotification(code)) Notifier.problem(applicationContext, code)
+        return result
+    }
+
+    private suspend fun runInForeground(): Boolean = try {
+        setForeground(
+            ForegroundInfo(Notifier.PROGRESS_ID, Notifier.progress(applicationContext), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC),
+        )
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // Not allowed from the background, or the daily dataSync time is used up.
+        false
     }
 
     companion object {
@@ -127,6 +178,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         /** WorkManager stops a worker after ten minutes; stay well inside. */
         private val RUN_BUDGET: Duration = Duration.ofMinutes(7)
 
+        /** A foreground run; Android 15 allows dataSync six hours a day. */
+        private val FOREGROUND_BUDGET: Duration = Duration.ofMinutes(45)
+
+        /** Health Connect publishes no quota numbers; half an hour lets a background quota refill. */
+        private val RATE_LIMIT_WAIT: Duration = Duration.ofMinutes(30)
+
         /** One run at a time, whichever request started it. */
         private val runLock = Mutex()
 
@@ -134,6 +191,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
 
+        /**
+         * Enqueues the hourly run. UPDATE keeps an existing schedule and only
+         * replaces its spec, so calling this on every app start is safe and
+         * picks up changed constraints after an app update. WorkManager itself
+         * reschedules after a reboot.
+         */
         fun schedulePeriodic(context: Context) {
             val request = PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.HOURS)
                 .setConstraints(
@@ -146,7 +209,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 .setInputData(workDataOf(KEY_TRIGGER to TRIGGER_PERIODIC))
                 .build()
             WorkManager.getInstance(context)
-                .enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, request)
+                .enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, request)
         }
 
         fun syncNow(context: Context) = enqueue(context, TRIGGER_MANUAL, delaySeconds = 0)

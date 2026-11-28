@@ -35,6 +35,8 @@ class SyncApp : Application() {
                     appVersion = BuildConfig.VERSION_NAME,
                 ),
             )
+            // A run of the previous pairing must not carry on under the new one.
+            SyncWorker.cancelAll(this)
             syncStore.clear()
             appState.savePairing(server.toString(), response.token)
             SyncWorker.schedulePeriodic(this)

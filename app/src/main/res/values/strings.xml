@@ -35,6 +35,22 @@
     <string name="error_health_connect_unavailable">Health Connect isn\'t available or needs an update.</string>
     <string name="error_app_too_old">This version of the app is too old for your server. Please update it.</string>
 
+    <string name="error_rate_limited">Health Connect asked the app to slow down. It continues in half an hour.</string>
+    <string name="error_restored">This phone was set up from a backup, and the connection didn\'t come along. Please connect again.</string>
+    <plurals name="dropped">
+        <item quantity="one">The server refused %1$d entry. It was skipped.</item>
+        <item quantity="other">The server refused %1$d entries. They were skipped.</item>
+    </plurals>
+
+    <string name="battery_unrestricted">Battery optimisation is off for this app.</string>
+    <string name="battery_vendor_help">What your phone\'s maker needs (dontkillmyapp.com)</string>
+
+    <string name="channel_problems">Problems that need you</string>
+    <string name="channel_progress">Transfer in progress</string>
+    <string name="notification_problem_title">HealthLog Sync needs you</string>
+    <string name="notification_progress_title">Transferring your earlier data</string>
+    <string name="notification_progress_text">This runs once after connecting and can take a while.</string>
+
     <string name="privacy">Privacy</string>
     <string name="privacy_text">HealthLog Sync reads the health data you allow in Health Connect and sends it to the HealthLog server you connected it to. That is the only place it goes.\n\nThe app has no analytics, no ads and no Google services. The developer receives nothing. Data travels over an encrypted connection (HTTPS). The access token is stored encrypted with a key from the Android Keystore.\n\nThe app only reads. It never writes to Health Connect.\n\nYou can change the allowed data types in Health Connect at any time. Disconnecting removes the token and the sync progress from this phone. Data already on your server stays there; you manage or delete it in HealthLog.\n\nThe source code is public: github.com/MBombeck/healthlog-android-sync</string>
 </resources>

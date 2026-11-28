@@ -3,6 +3,18 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- One notification for problems only the user can fix (token revoked, permission withdrawn). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- The first import, when the user starts it, runs as a dataSync foreground service. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!--
+        WorkManager adds ACCESS_NETWORK_STATE, WAKE_LOCK and RECEIVE_BOOT_COMPLETED
+        itself and reschedules after a reboot, so there is no boot receiver here.
+        Not requested on purpose: REQUEST_IGNORE_BATTERY_OPTIMIZATIONS (Play allows
+        it only where periodic sync is not the reason), SCHEDULE_EXACT_ALARM,
+        ACTIVITY_RECOGNITION.
+    -->
 
     <!-- Read only. The app never writes to Health Connect. -->
     <uses-permission android:name="android.permission.health.READ_ACTIVE_CALORIES_BURNED" />
@@ -97,5 +109,10 @@
                 <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
             </intent-filter>
         </activity-alias>
+        <!-- WorkManager's foreground service, given the type the first import needs. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
     </application>
 </manifest>

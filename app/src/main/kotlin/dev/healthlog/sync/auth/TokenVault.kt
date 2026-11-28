@@ -34,6 +34,9 @@ object TokenVault {
         String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8)
     }.getOrNull()
 
+    /** Whether the key exists; null when the keystore could not be asked. */
+    fun hasKey(): Boolean? = runCatching { keyStore().containsAlias(ALIAS) }.getOrNull()
+
     fun deleteKey() {
         runCatching { keyStore().deleteEntry(ALIAS) }
     }

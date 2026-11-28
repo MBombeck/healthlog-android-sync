@@ -29,13 +29,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.healthlog.sync.R
 import dev.healthlog.sync.Status
 import dev.healthlog.sync.SyncApp
-import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.api.PairingLink
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,6 +52,7 @@ fun MainScreen(
     onSyncNow: () -> Unit,
     onPermissions: () -> Unit,
     onBattery: () -> Unit,
+    onBatteryHelp: () -> Unit,
     onPrivacy: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
@@ -73,14 +74,15 @@ fun MainScreen(
             }
             if (s.paired) {
                 StatusCard(s)
-                PermissionsCard(perms, onPermissions, onBattery)
+                PermissionsCard(perms, onPermissions, onBattery, onBatteryHelp)
                 Button(onClick = onSyncNow, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.sync_now))
                 }
                 DisconnectButton(onDisconnect)
             } else {
+                s.lastError?.let { Text(stringResource(errorText(it)), color = MaterialTheme.colorScheme.error) }
                 PairingForm(pairingLink, onPair)
-                PermissionsCard(perms, onPermissions, onBattery)
+                PermissionsCard(perms, onPermissions, onBattery, onBatteryHelp)
             }
             TextButton(onClick = onPrivacy) { Text(stringResource(R.string.privacy)) }
         }
@@ -102,26 +104,16 @@ private fun StatusCard(s: Status) {
             if (s.lastSuccessAt != null && s.backfillPending) {
                 Text(stringResource(R.string.backfill_running), style = MaterialTheme.typography.bodyMedium)
             }
-            s.lastError?.let { Text(errorText(it), color = MaterialTheme.colorScheme.error) }
+            if (s.lastDropped > 0) {
+                Text(pluralStringResource(R.plurals.dropped, s.lastDropped, s.lastDropped), style = MaterialTheme.typography.bodyMedium)
+            }
+            s.lastError?.let { Text(stringResource(errorText(it)), color = MaterialTheme.colorScheme.error) }
         }
     }
 }
 
 @Composable
-private fun errorText(code: String): String = stringResource(
-    when (code) {
-        SyncError.UNAUTHORIZED -> R.string.error_unauthorized
-        SyncError.OFFLINE -> R.string.error_offline
-        SyncError.NO_PERMISSION -> R.string.error_no_permission
-        SyncError.NO_BACKGROUND -> R.string.error_no_background
-        SyncError.HEALTH_CONNECT_UNAVAILABLE -> R.string.error_health_connect_unavailable
-        SyncError.APP_TOO_OLD -> R.string.error_app_too_old
-        else -> R.string.error_server
-    },
-)
-
-@Composable
-private fun PermissionsCard(p: PermissionSummary, onPermissions: () -> Unit, onBattery: () -> Unit) {
+private fun PermissionsCard(p: PermissionSummary, onPermissions: () -> Unit, onBattery: () -> Unit, onBatteryHelp: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(stringResource(R.string.permissions_title), style = MaterialTheme.typography.titleMedium)
@@ -132,10 +124,15 @@ private fun PermissionsCard(p: PermissionSummary, onPermissions: () -> Unit, onB
             OutlinedButton(onClick = onPermissions, enabled = p.available, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.permissions_open))
             }
-            Text(stringResource(R.string.battery_hint), style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = onBattery, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.battery_open))
+            if (p.batteryUnrestricted) {
+                Text(stringResource(R.string.battery_unrestricted))
+            } else {
+                Text(stringResource(R.string.battery_hint), style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = onBattery, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.battery_open))
+                }
             }
+            TextButton(onClick = onBatteryHelp) { Text(stringResource(R.string.battery_vendor_help)) }
         }
     }
 }

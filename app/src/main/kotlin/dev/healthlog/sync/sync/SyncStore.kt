@@ -67,3 +67,18 @@ class DataStoreSyncStore(private val context: Context) : SyncStore {
         context.syncDataStore.edit { it.clear() }
     }
 }
+
+/**
+ * Sync progress of one pairing. A run that is still going when the user
+ * disconnects or pairs with another account writes into its own, stale scope
+ * and can never move the tokens or the backfill of the new pairing. [clear]
+ * removes every scope.
+ */
+class ScopedSyncStore(private val inner: SyncStore, private val scope: String) : SyncStore {
+    private val prefix = "$scope/"
+    override suspend fun load(type: String) = inner.load(prefix + type)
+    override suspend fun save(type: String, state: TypeState) = inner.save(prefix + type, state)
+    override suspend fun all(): Map<String, TypeState> =
+        inner.all().filterKeys { it.startsWith(prefix) }.mapKeys { it.key.removePrefix(prefix) }
+    override suspend fun clear() = inner.clear()
+}

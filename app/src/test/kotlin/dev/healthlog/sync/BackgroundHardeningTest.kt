@@ -1,0 +1,181 @@
+package dev.healthlog.sync
+
+import dev.healthlog.sync.api.ApiException
+import dev.healthlog.sync.api.BatchResponse
+import dev.healthlog.sync.api.HealthLogApi
+import dev.healthlog.sync.api.ItemResult
+import dev.healthlog.sync.api.WireRecord
+import dev.healthlog.sync.health.HealthConnectErrors
+import dev.healthlog.sync.health.HealthConnectFailure
+import dev.healthlog.sync.sync.Batch
+import dev.healthlog.sync.sync.InMemorySyncStore
+import dev.healthlog.sync.sync.RefusalBrake
+import dev.healthlog.sync.sync.ScopedSyncStore
+import dev.healthlog.sync.sync.TypeState
+import dev.healthlog.sync.sync.halves
+import dev.healthlog.sync.sync.size
+import dev.healthlog.sync.ui.DontKillMyApp
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.IOException
+import java.time.Instant
+
+class BackgroundHardeningTest {
+
+    private fun batch(vararg ids: String) =
+        Batch(ids.map { WireRecord(type = "WeightRecord", id = it, dataOrigin = "com.example") }, emptyList(), emptyList())
+
+    /** A server that refuses every batch containing one of [poison] with [code]. */
+    private class Server(val poison: Set<String>, val code: Int = 422) {
+        val accepted = mutableListOf<String>()
+        var calls = 0
+        suspend fun send(b: Batch) {
+            calls++
+            if (b.records.any { it.id in poison }) throw ApiException.Failed(code, "invalid")
+            accepted += b.records.map { it.id }
+        }
+    }
+
+    @Test
+    fun `a refused batch is halved until the bad record is alone, then only that one is dropped`() = runTest {
+        val server = Server(poison = setOf("e"))
+        val brake = RefusalBrake(server::send)
+        brake.send(batch("ok"))
+        brake.send(batch("a", "b", "c", "d", "e", "f", "g", "h"))
+
+        assertEquals(listOf("ok", "a", "b", "c", "d", "f", "g", "h"), server.accepted)
+        assertEquals(1, brake.dropped)
+        // Bisection, not one request per item.
+        assertTrue(server.calls <= 1 + 1 + 2 * 3)
+    }
+
+    @Test
+    fun `nothing is dropped before the server accepted anything in this run`() = runTest {
+        val brake = RefusalBrake(Server(poison = setOf("a", "b"))::send)
+        try {
+            brake.send(batch("a", "b"))
+            fail("expected the refusal to surface")
+        } catch (e: ApiException.Failed) {
+            assertEquals(422, e.code)
+        }
+        assertEquals(0, brake.dropped)
+    }
+
+    @Test
+    fun `the brake stops dropping after its limit`() = runTest {
+        val server = Server(poison = setOf("a", "b", "c"))
+        val brake = RefusalBrake(server::send, maxDropped = 2)
+        brake.send(batch("ok"))
+        try {
+            brake.send(batch("a", "b", "c"))
+            fail("expected the refusal to surface")
+        } catch (e: ApiException.Failed) {
+            assertEquals(2, brake.dropped)
+        }
+    }
+
+    @Test
+    fun `other refusals are not split`() = runTest {
+        val server = Server(poison = setOf("a"), code = 403)
+        val brake = RefusalBrake(server::send)
+        brake.send(batch("ok"))
+        try {
+            brake.send(batch("a", "b"))
+            fail("expected 403 to surface")
+        } catch (e: ApiException.Failed) {
+            assertEquals(403, e.code)
+        }
+        assertEquals(2, server.calls)
+    }
+
+    @Test
+    fun `halves keep every item once`() {
+        val b = Batch(batch("a", "b", "c").records, emptyList(), listOf("x", "y"))
+        val (first, second) = b.halves()
+        assertEquals(5, first.size + second.size)
+        assertEquals(listOf("a", "b"), first.records.map { it.id })
+        assertEquals(listOf("c"), second.records.map { it.id })
+        assertEquals(listOf("x", "y"), second.deletes)
+    }
+
+    @Test
+    fun `progress of one pairing is invisible to the next`() = runTest {
+        val inner = InMemorySyncStore()
+        val old = ScopedSyncStore(inner, "pairing-a")
+        val new = ScopedSyncStore(inner, "pairing-b")
+        old.save("WeightRecord", TypeState(changesToken = "old", backfillDone = true))
+
+        assertNull(new.load("WeightRecord").changesToken)
+        assertFalse(new.load("WeightRecord").backfillDone)
+        assertEquals(setOf("WeightRecord"), old.all().keys)
+        assertTrue(new.all().isEmpty())
+
+        new.clear()
+        assertNull(old.load("WeightRecord").changesToken)
+    }
+
+    @Test
+    fun `a problem only the user can fix notifies once until a run succeeds`() {
+        assertTrue(SyncError.shouldNotify(SyncError.UNAUTHORIZED, lastNotified = null))
+        assertFalse(SyncError.shouldNotify(SyncError.UNAUTHORIZED, lastNotified = SyncError.UNAUTHORIZED))
+        assertTrue(SyncError.shouldNotify(SyncError.NO_PERMISSION, lastNotified = SyncError.UNAUTHORIZED))
+        // Things the app retries on its own never notify.
+        assertFalse(SyncError.shouldNotify(SyncError.OFFLINE, lastNotified = null))
+        assertFalse(SyncError.shouldNotify(SyncError.SERVER, lastNotified = null))
+        assertFalse(SyncError.shouldNotify(SyncError.RATE_LIMITED, lastNotified = null))
+    }
+
+    @Test
+    fun `a restored pairing without its key is orphaned, an unanswered keystore decides nothing`() {
+        assertTrue(SyncError.isOrphaned("sealed", keyPresent = false))
+        assertFalse(SyncError.isOrphaned("sealed", keyPresent = true))
+        assertFalse(SyncError.isOrphaned("sealed", keyPresent = null))
+        assertFalse(SyncError.isOrphaned(null, keyPresent = false))
+    }
+
+    @Test
+    fun `Retry-After is read as seconds or as an HTTP date`() {
+        val now = Instant.parse("2026-11-28T12:00:00Z")
+        assertEquals(120L, HealthLogApi.retryAfterSeconds("120", now))
+        assertEquals(90L, HealthLogApi.retryAfterSeconds("Sat, 28 Nov 2026 12:01:30 GMT", now))
+        assertEquals(0L, HealthLogApi.retryAfterSeconds("Sat, 28 Nov 2026 11:00:00 GMT", now))
+        assertNull(HealthLogApi.retryAfterSeconds("soon", now))
+        assertNull(HealthLogApi.retryAfterSeconds(null, now))
+    }
+
+    @Test
+    fun `a 2xx with a status the app does not know holds the token`() {
+        assertTrue(BatchResponse().settled())
+        assertTrue(BatchResponse(listOf(ItemResult("a", "inserted"), ItemResult("b", "skipped", "skip_package"))).settled())
+        assertFalse(BatchResponse(listOf(ItemResult("a", "inserted"), ItemResult("b", "retry"))).settled())
+    }
+
+    @Test
+    fun `Health Connect quota errors are told apart from other hiccups`() {
+        assertEquals(
+            HealthConnectFailure.RATE_LIMITED,
+            HealthConnectErrors.classify(IllegalStateException("Rate limited request quota has been exceeded")),
+        )
+        assertEquals(
+            HealthConnectFailure.RATE_LIMITED,
+            HealthConnectErrors.classify(IllegalStateException("API call quota exceeded, availableQuota: 0")),
+        )
+        assertEquals(HealthConnectFailure.TRANSIENT, HealthConnectErrors.classify(IOException("binder died")))
+        assertNull(HealthConnectErrors.classify(SecurityException("permission revoked")))
+        assertNull(HealthConnectErrors.classify(IllegalArgumentException("bad request")))
+    }
+
+    @Test
+    fun `battery help links to the maker's page`() {
+        assertEquals("https://dontkillmyapp.com/samsung", DontKillMyApp.url("samsung"))
+        assertEquals("https://dontkillmyapp.com/xiaomi", DontKillMyApp.url("Xiaomi"))
+        assertEquals("https://dontkillmyapp.com/xiaomi", DontKillMyApp.url("POCO"))
+        assertEquals("https://dontkillmyapp.com", DontKillMyApp.url("Fairphone"))
+        assertEquals("https://dontkillmyapp.com", DontKillMyApp.url(null))
+    }
+}

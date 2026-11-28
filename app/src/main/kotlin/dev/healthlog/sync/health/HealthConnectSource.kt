@@ -59,7 +59,8 @@ class HealthConnectSource(
                 pageToken = pageToken,
             ),
         )
-        return RecordsPage(response.records.map { encode(kind, it) }, response.pageToken)
+        // Older Health Connect versions return "" instead of null on the last page.
+        return RecordsPage(response.records.map { encode(kind, it) }, response.pageToken?.takeUnless { it.isEmpty() })
     }
 
     override suspend fun earliest(kind: RecordKind): Instant? {

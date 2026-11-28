@@ -16,6 +16,8 @@ data class RunResult(
     val deletes: Int,
     /** Some backfill is left because the run hit its deadline. */
     val backfillPending: Boolean,
+    /** Items the server refused one by one and that were dropped, see [RefusalBrake]. */
+    val dropped: Int = 0,
 )
 
 /**
@@ -47,12 +49,13 @@ class SyncEngine(
     suspend fun run(kinds: List<RecordKind>, server: StateResponse, deadline: Instant): RunResult {
         sentRecords = 0; sentAggregates = 0; sentDeletes = 0
         val skip = server.skipPackages.toSet()
-        val batcher = Batcher(server.limits) { batch ->
+        val brake = RefusalBrake({ batch ->
             send(batch)
             sentRecords += batch.records.size
             sentAggregates += batch.aggregates.size
             sentDeletes += batch.deletes.size
-        }
+        })
+        val batcher = Batcher(server.limits, brake::send)
         val ctx = Ctx(batcher, skip, server, deadline)
         var pending = false
         // Change logs first for every type, so recent data is never stuck
@@ -64,7 +67,7 @@ class SyncEngine(
         for (kind in kinds) {
             if (!backfill(kind, ctx)) pending = true
         }
-        return RunResult(sentRecords, sentAggregates, sentDeletes, pending)
+        return RunResult(sentRecords, sentAggregates, sentDeletes, pending, brake.dropped)
     }
 
     private class Ctx(

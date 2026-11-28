@@ -33,6 +33,22 @@
     <string name="error_health_connect_unavailable">Health Connect ist nicht verfügbar oder braucht ein Update.</string>
     <string name="error_app_too_old">Diese App-Version ist für deinen Server zu alt. Bitte aktualisiere sie.</string>
 
+    <string name="error_rate_limited">Health Connect bremst die App gerade. Sie macht in einer halben Stunde weiter.</string>
+    <string name="error_restored">Dieses Handy wurde aus einer Sicherung eingerichtet, die Verbindung ist dabei nicht mitgekommen. Bitte verbinde dich neu.</string>
+    <plurals name="dropped">
+        <item quantity="one">Der Server hat %1$d Eintrag abgelehnt. Er wurde übersprungen.</item>
+        <item quantity="other">Der Server hat %1$d Einträge abgelehnt. Sie wurden übersprungen.</item>
+    </plurals>
+
+    <string name="battery_unrestricted">Die Akku-Optimierung ist für diese App aus.</string>
+    <string name="battery_vendor_help">Was dein Handy-Hersteller braucht (dontkillmyapp.com)</string>
+
+    <string name="channel_problems">Probleme, die dich brauchen</string>
+    <string name="channel_progress">Übertragung läuft</string>
+    <string name="notification_problem_title">HealthLog Sync braucht dich</string>
+    <string name="notification_progress_title">Deine früheren Daten werden übertragen</string>
+    <string name="notification_progress_text">Das passiert einmal nach dem Verbinden und kann eine Weile dauern.</string>
+
     <string name="privacy">Datenschutz</string>
     <string name="privacy_text">HealthLog Sync liest die Gesundheitsdaten, die du in Health Connect freigibst, und schickt sie an den HealthLog-Server, mit dem du die App verbunden hast. Nur dorthin.\n\nDie App hat keine Analyse, keine Werbung und keine Google-Dienste. Der Entwickler bekommt nichts. Die Daten gehen verschlüsselt über HTTPS. Der Zugangsschlüssel liegt verschlüsselt mit einem Schlüssel aus dem Android-Keystore.\n\nDie App liest nur. Sie schreibt nie nach Health Connect.\n\nDie freigegebenen Datentypen kannst du jederzeit in Health Connect ändern. Beim Trennen löscht die App den Zugangsschlüssel und den Sync-Stand auf dem Handy. Daten, die schon auf deinem Server sind, bleiben dort; die verwaltest oder löschst du in HealthLog.\n\nDer Quellcode ist öffentlich: github.com/MBombeck/healthlog-android-sync</string>
 </resources>

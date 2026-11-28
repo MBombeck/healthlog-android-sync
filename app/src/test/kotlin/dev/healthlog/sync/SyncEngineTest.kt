@@ -293,4 +293,39 @@ class SyncEngineTest {
         val runs = SyncEngine.contiguousRuns(setOf(d, d.plusDays(1), d.plusDays(5), d.plusDays(2)))
         assertEquals(listOf(listOf(d, d.plusDays(1), d.plusDays(2)), listOf(d.plusDays(5))), runs)
     }
+
+    @Test
+    fun `one record the server refuses is dropped and the change token still moves`() = runTest {
+        val source = FakeSource()
+        source.changes["WeightRecord"] = ArrayDeque(
+            listOf(ChangesPage(listOf(rec("good", now), rec("bad", now)), emptyList(), "t2", hasMore = false)),
+        )
+        val store = InMemorySyncStore()
+        val accepted = mutableListOf<String>()
+        val send: suspend (Batch) -> Unit = { b ->
+            if (b.records.any { it.id == "bad" }) throw dev.healthlog.sync.api.ApiException.Failed(422, "invalid")
+            accepted += b.records.map { it.id }
+        }
+        val result = SyncEngine(source, store, send, { now }, zone).run(listOf(weight), StateResponse(), far)
+
+        assertEquals(listOf("good"), accepted)
+        assertEquals(1, result.dropped)
+        assertEquals("t2", store.load("WeightRecord").changesToken)
+    }
+
+    @Test
+    fun `a refused batch the brake cannot isolate keeps the old token`() = runTest {
+        val source = FakeSource()
+        source.changes["WeightRecord"] = ArrayDeque(
+            listOf(ChangesPage(listOf(rec("bad", now)), emptyList(), "t2", hasMore = false)),
+        )
+        val store = InMemorySyncStore()
+        val send: suspend (Batch) -> Unit = { throw dev.healthlog.sync.api.ApiException.Failed(422, "invalid") }
+        try {
+            SyncEngine(source, store, send, { now }, zone).run(listOf(weight), StateResponse(), far)
+        } catch (e: dev.healthlog.sync.api.ApiException.Failed) {
+            // Nothing was accepted in this run, so nothing may be dropped.
+        }
+        assertEquals("t1", store.load("WeightRecord").changesToken)
+    }
 }

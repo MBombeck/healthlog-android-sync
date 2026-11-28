@@ -11,6 +11,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
 import java.security.MessageDigest
+import java.time.Duration
+import java.time.Instant
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 
 /** Why a call to the server did not succeed, in the terms the worker acts on. */
@@ -72,7 +76,7 @@ class HealthLogApi(
                 it.isSuccessful -> parse(text)
                 it.code == 401 -> throw ApiException.Unauthorized()
                 it.code == 429 || it.code >= 500 ->
-                    throw ApiException.RetryLater(it.code, it.header("Retry-After")?.trim()?.toLongOrNull())
+                    throw ApiException.RetryLater(it.code, retryAfterSeconds(it.header("Retry-After")))
                 else -> throw ApiException.Failed(it.code, errorMessage(text))
             }
         }
@@ -89,6 +93,16 @@ class HealthLogApi(
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
             .build()
+
+        /** `Retry-After` as seconds or as an HTTP date; null when absent or unreadable. */
+        fun retryAfterSeconds(value: String?, now: Instant = Instant.now()): Long? {
+            val v = value?.trim().orEmpty()
+            if (v.isEmpty()) return null
+            v.toLongOrNull()?.let { return it.coerceAtLeast(0) }
+            val at = runCatching { ZonedDateTime.parse(v, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant() }.getOrNull()
+                ?: return null
+            return Duration.between(now, at).seconds.coerceAtLeast(0)
+        }
 
         fun encodeBatch(request: BatchRequest): String =
             WireJson.encodeToString(BatchRequest.serializer(), request)

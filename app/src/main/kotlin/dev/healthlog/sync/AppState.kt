@@ -21,7 +21,12 @@ data class Status(
     val lastError: String?,
     val lastSent: Int,
     val backfillPending: Boolean,
+    /** Records the server refused and the app skipped in the last run. */
+    val lastDropped: Int = 0,
 )
+
+/** What a worker needs to talk to the server, bound to one pairing. */
+data class Pairing(val server: String, val token: String, val id: String)
 
 object SyncError {
     const val UNAUTHORIZED = "unauthorized"
@@ -31,6 +36,28 @@ object SyncError {
     const val NO_BACKGROUND = "no_background"
     const val HEALTH_CONNECT_UNAVAILABLE = "health_connect_unavailable"
     const val APP_TOO_OLD = "app_too_old"
+    const val RATE_LIMITED = "rate_limited"
+
+    /** The phone was restored from a backup: the pairing came along, its key did not. */
+    const val RESTORED = "restored"
+
+    /** Errors only the user can fix. These get one notification, the rest only show in the app. */
+    val needsUser = setOf(UNAUTHORIZED, NO_PERMISSION, NO_BACKGROUND, HEALTH_CONNECT_UNAVAILABLE, APP_TOO_OLD, RESTORED)
+
+    /**
+     * Whether [code] deserves a notification, given the code the last one was
+     * about. One per problem: a run that hits the same problem again stays quiet,
+     * and a successful run resets it.
+     */
+    fun shouldNotify(code: String, lastNotified: String?): Boolean = code in needsUser && code != lastNotified
+
+    /**
+     * A stored token whose keystore key is gone for certain. When the keystore
+     * cannot answer ([keyPresent] null) nothing is decided, as on iOS, where a
+     * keychain that is not readable yet must not reset a pairing.
+     */
+    fun isOrphaned(sealedToken: String?, keyPresent: Boolean?): Boolean =
+        sealedToken != null && keyPresent == false
 }
 
 private val Context.appDataStore by preferencesDataStore(name = "app")
@@ -45,6 +72,10 @@ class AppState(private val context: Context) {
         val lastError = stringPreferencesKey("last_error")
         val lastSent = intPreferencesKey("last_sent")
         val backfillPending = intPreferencesKey("backfill_pending")
+        val lastDropped = intPreferencesKey("last_dropped")
+        val pairingId = stringPreferencesKey("pairing_id")
+        val lastNotified = stringPreferencesKey("last_notified")
+        val askedNotifications = intPreferencesKey("asked_notifications")
     }
 
     val status: Flow<Status> = context.appDataStore.data.map(::toStatus)
@@ -56,6 +87,7 @@ class AppState(private val context: Context) {
         lastError = p[Keys.lastError],
         lastSent = p[Keys.lastSent] ?: 0,
         backfillPending = (p[Keys.backfillPending] ?: 1) == 1,
+        lastDropped = p[Keys.lastDropped] ?: 0,
     )
 
     suspend fun installId(): String {
@@ -65,29 +97,81 @@ class AppState(private val context: Context) {
         return id
     }
 
-    suspend fun pairing(): Pair<String, String>? {
+    suspend fun pairing(): Pairing? {
         val p = context.appDataStore.data.first()
         val server = p[Keys.server] ?: return null
+        val id = p[Keys.pairingId] ?: return null
         val token = p[Keys.sealedToken]?.let(TokenVault::decrypt) ?: return null
-        return server to token
+        return Pairing(server, token, id)
     }
 
-    suspend fun savePairing(server: String, token: String) {
+    suspend fun pairingId(): String? = context.appDataStore.data.first()[Keys.pairingId]
+
+    /**
+     * A restored phone brings the stored pairing along but not the keystore key
+     * that opens its token (and backups are switched off, but device-transfer
+     * tools vary). The app would look connected and never sync. Such a pairing
+     * is dropped, so the app asks to connect again instead of going quiet.
+     *
+     * @return true when a pairing was dropped.
+     */
+    suspend fun dropOrphanedPairing(): Boolean {
+        val p = context.appDataStore.data.first()
+        if (!SyncError.isOrphaned(p[Keys.sealedToken], TokenVault.hasKey())) {
+            // A pairing from before pairing ids existed gets one now.
+            if (p[Keys.sealedToken] != null && p[Keys.pairingId] == null) {
+                context.appDataStore.edit { it[Keys.pairingId] = UUID.randomUUID().toString() }
+            }
+            return false
+        }
+        clear()
+        recordError(SyncError.RESTORED)
+        return true
+    }
+
+    /** @return the id of the new pairing, which scopes its sync progress. */
+    suspend fun savePairing(server: String, token: String): String {
         val sealed = TokenVault.encrypt(token)
+        val id = UUID.randomUUID().toString()
         context.appDataStore.edit {
             it[Keys.server] = server
             it[Keys.sealedToken] = sealed
+            it[Keys.pairingId] = id
             it.remove(Keys.lastError)
+            it.remove(Keys.lastNotified)
         }
+        return id
     }
 
-    suspend fun recordSuccess(at: Long, sent: Int, backfillPending: Boolean) {
+    suspend fun recordSuccess(at: Long, sent: Int, backfillPending: Boolean, dropped: Int = 0) {
         context.appDataStore.edit {
             it[Keys.lastSuccessAt] = at
             it[Keys.lastSent] = sent
             it[Keys.backfillPending] = if (backfillPending) 1 else 0
+            it[Keys.lastDropped] = dropped
             it.remove(Keys.lastError)
+            it.remove(Keys.lastNotified)
         }
+    }
+
+    /** Marks [code] as notified; false when it was already, so no second notification goes out. */
+    suspend fun claimNotification(code: String): Boolean {
+        var claim = false
+        context.appDataStore.edit {
+            claim = SyncError.shouldNotify(code, it[Keys.lastNotified])
+            if (claim) it[Keys.lastNotified] = code
+        }
+        return claim
+    }
+
+    /** True the first time only: the app asks for the notification permission once. */
+    suspend fun firstNotificationAsk(): Boolean {
+        var first = false
+        context.appDataStore.edit {
+            first = it[Keys.askedNotifications] == null
+            it[Keys.askedNotifications] = 1
+        }
+        return first
     }
 
     suspend fun recordError(code: String) {
@@ -98,8 +182,10 @@ class AppState(private val context: Context) {
     suspend fun clear() {
         context.appDataStore.edit {
             val installId = it[Keys.installId]
+            val asked = it[Keys.askedNotifications]
             it.clear()
             if (installId != null) it[Keys.installId] = installId
+            if (asked != null) it[Keys.askedNotifications] = asked
         }
         TokenVault.deleteKey()
     }

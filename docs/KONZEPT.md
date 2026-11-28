@@ -1,6 +1,6 @@
 # HealthLog Android Sync: Konzept
 
-Stand 28.11.2026. Recherche und Entwurf, noch kein Code. Grundlage sind die offizielle Android- und Health-Connect-Doku, die Google-Play-Hilfe und der Server-Stand auf `origin/release/v1.50.0` (Commit ba7345ac3 vom 28.11.).
+Stand 28.11.2026. Begonnen als Recherche und Entwurf vor der ersten Zeile Code; das Gerüst der App steht inzwischen, die Nachträge am Ende beschreiben, was seitdem dazugekommen ist. Grundlage sind die offizielle Android- und Health-Connect-Doku, die Google-Play-Hilfe und der Server-Stand auf `origin/release/v1.50.0` (Commit ba7345ac3 vom 28.11.).
 
 ## Ziel
 
@@ -42,7 +42,7 @@ Für Marcs Konto kommt eine Hürde dazu: Persönliche Entwicklerkonten, die nach
 
 ### Open Source und selbst gehostete Server
 
-Für Google ist das kein Sonderfall, solange die Erklärungen stimmen. Wichtig ist, ehrlich zu beschreiben, wohin die Daten gehen: an den Server, den der Nutzer selbst einträgt, nie an den Entwickler. Im Data-Safety-Formular würde ich die Daten trotzdem als „erhoben, nicht geteilt, verschlüsselt übertragen, löschbar“ angeben, weil sie das Gerät verlassen; das ist die vorsichtige Lesart. Der Prüfer braucht einen funktionierenden Zugang. Der Demo-Server auf edge-01 blockt im `DEMO_MODE` Schreibzugriffe, für die Prüfung braucht es also ein eigenes Prüfkonto, das schreiben darf.
+Für Google ist das kein Sonderfall, solange die Erklärungen stimmen. Wichtig ist, ehrlich zu beschreiben, wohin die Daten gehen: an den Server, den der Nutzer selbst einträgt, nie an den Entwickler. Im Data-Safety-Formular würde ich die Daten trotzdem als „erhoben, nicht geteilt, verschlüsselt übertragen, löschbar“ angeben, weil sie das Gerät verlassen; das ist die vorsichtige Lesart. Der Prüfer braucht einen funktionierenden Zugang. Der öffentliche Demo-Server blockt im `DEMO_MODE` Schreibzugriffe, für die Prüfung braucht es also ein eigenes Prüfkonto, das schreiben darf.
 
 ### F-Droid und Sideload
 
@@ -122,7 +122,7 @@ Verfällt ein Token (nach 30 Tagen ohne Lauf, etwa nach langer Funkstille), lies
 
 Herzfrequenz kommt als Serie mit vielen Samples je Record. Die App schickt die Samples roh, der Server legt wie beim Import minütliche Werte für 90 Tage und stündliche davor an. Bei einem Erstimport mit Verlauf über Jahre ist das viel; dafür begrenzt der Server über den Zustandsendpunkt, wie weit die App für Puls zurückgeht.
 
-Auf Rate-Limits von Health Connect (eine `IllegalStateException` mit Quota-Hinweis) reagiert der Worker mit `Result.retry()` und exponentiellem Backoff, ebenso auf 429 und 5xx vom Server. 401 setzt den Status auf „neu verbinden“ und stoppt die periodische Arbeit.
+Auf Rate-Limits von Health Connect (eine `IllegalStateException` oder `RemoteException` mit Quota-Hinweis) wartet der Worker eine halbe Stunde, statt sofort weiterzumachen und das Kontingent weiter aufzubrauchen. Auf 429 und 5xx vom Server wartet er so lange, wie `Retry-After` sagt, sonst mit exponentiellem Backoff. 401 setzt den Status auf „neu verbinden“ und stoppt die periodische Arbeit.
 
 ### Push für „jetzt synchronisieren“
 
@@ -246,7 +246,7 @@ Die App braucht etwa acht bis zwölf Tage für die erste Version: Gerüst und Bu
 
 Der Play-Weg kostet ein bis zwei Tage Arbeit, aber drei bis sechs Wochen Kalenderzeit, je nach Konto und Prüfungsdauer.
 
-Die laufende Pflege schätze ich auf einen Tag im Monat im Mittel: jährliches Anheben von `targetSdk` und `compileSdk`, SDK-Updates (Health Connect entwickelt sich schnell, Teile sind noch Alpha), gelegentlich eine erneute Play-Erklärung, Antworten auf Geräteprobleme. Weil die Abbildung auf dem Server liegt, landen inhaltliche Änderungen fast nie in der App. Gebaut werden kann auf dem Mac mini mit JDK und Gradle; ein eigener Runner-Job neben den Xcode-Läufen ist möglich, sollte aber die Maschinengrenze aus der iOS-Arbeit respektieren.
+Die laufende Pflege schätze ich auf einen Tag im Monat im Mittel: jährliches Anheben von `targetSdk` und `compileSdk`, SDK-Updates (Health Connect entwickelt sich schnell, Teile sind noch Alpha), gelegentlich eine erneute Play-Erklärung, Antworten auf Geräteprobleme. Weil die Abbildung auf dem Server liegt, landen inhaltliche Änderungen fast nie in der App. Gebaut und getestet wird in GitHub Actions auf `ubuntu-latest`; lokal reichen JDK 17 und das Android-SDK.
 
 ## Risiken
 
@@ -285,3 +285,41 @@ Das Repo wird öffentlich, unter derselben Lizenz wie der Server. Android 14 ist
 
 
 **Nachtrag 28.11. (Marc):** Lizenz der App wie das Push-Relay, also Apache-2.0 (frei weiterverwendbar). Der Server bleibt PolyForm Noncommercial.
+
+
+## Nachtrag 28.11.: Abgleich mit anderen Android-Apps
+
+Verglichen wurden die Manifeste von [Health Connect to Webhook](https://raw.githubusercontent.com/mcnaveen/health-connect-webhook/main/app/src/main/AndroidManifest.xml), [Life Dashboard Companion](https://f-droid.org/packages/com.owen282000.lifedashboard/) und [OpenVitals](https://codeberg.org/OpenVitals/android-app/raw/branch/main/app/src/main/AndroidManifest.xml), dazu Googles Doku. Health Sync, Exist, Bearable, Cronometer, Withings, Oura und Garmin legen ihr Manifest und ihr Hintergrundverhalten nicht offen; dazu gibt es nichts Belastbares.
+
+Alle drei fordern neben den `READ_*`-Typen `READ_HEALTH_DATA_IN_BACKGROUND`, `READ_HEALTH_DATA_HISTORY` und `POST_NOTIFICATIONS` an, alle haben den Pflicht-Alias für `VIEW_PERMISSION_USAGE`. Unsere App hatte bis auf `POST_NOTIFICATIONS` schon alles; das ist jetzt ergänzt, für genau eine Meldung je Problem, das nur der Nutzer lösen kann (Token widerrufen, Berechtigung entzogen, Hintergrund-Lesen aus, Health Connect veraltet, App zu alt, Handy aus einer Sicherung).
+
+`RECEIVE_BOOT_COMPLETED`, `ACCESS_NETWORK_STATE` und `WAKE_LOCK` bringt WorkManager über sein eigenes Manifest mit, samt `RescheduleReceiver` für den Neustart ([Quelle](https://raw.githubusercontent.com/androidx/androidx/androidx-main/work/work-runtime/src/main/AndroidManifest.xml)). Ein eigener Boot-Empfänger ist deshalb unnötig. Nach einem App-Update bleiben die Jobs erhalten; zur Sicherheit plant die App die periodische Arbeit bei jedem Start mit `ExistingPeriodicWorkPolicy.UPDATE` neu ein, das ändert an einem bestehenden Plan nichts außer der Spezifikation.
+
+Für den langen Erstimport nutzt die App einen Foreground-Service vom Typ `dataSync` über WorkManagers `setForeground`, aber nur, wenn der Nutzer den Lauf selbst angestoßen hat: Aus dem Hintergrund darf eine App seit Android 12 keinen Foreground-Service starten, und seit Android 15 hat `dataSync` sechs Stunden je Tag ([Android 15](https://developer.android.com/about/versions/15/behavior-changes-15)). Der Typ `health` ist für Trainings-Tracker gedacht und verlangt Sensor- oder Aktivitätsberechtigungen, die wir nicht brauchen ([FGS-Typen](https://developer.android.com/develop/background-work/services/fgs/service-types)). Google empfiehlt den Foreground-Service selbst für Lesevorgänge im Vordergrund, die in den Hintergrund geraten könnten ([Read data](https://developer.android.com/health-and-fitness/health-connect/read-data)). Im Play Console muss der Typ unter „App-Inhalte“ erklärt werden.
+
+Bewusst nicht angefordert: `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, weil Play die direkte Bitte um Akku-Ausnahme für periodischen Abgleich ausdrücklich nicht zulässt ([Doze](https://developer.android.com/training/monitoring-device-state/doze-standby)), `SCHEDULE_EXACT_ALARM` und `ACTIVITY_RECOGNITION`. Die App öffnet stattdessen die Liste der Akku-Ausnahmen, zeigt an, ob sie schon ausgenommen ist, und verlinkt die Herstellerseite auf [dontkillmyapp.com](https://dontkillmyapp.com/samsung). Bei Samsung und Xiaomi muss der Nutzer selbst Hand anlegen („Nie schlafende Apps“, Autostart), das kann keine App für ihn tun.
+
+Fallen aus der Doku: Google nennt für die Ratenbegrenzung keine Zahlen, nur dass sie im Hintergrund strenger ist ([Rate limiting](https://developer.android.com/health-and-fitness/health-connect/rate-limiting)); der Client meldet sie als `IllegalStateException`, ältere Versionen als `RemoteException` mit „quota“ im Text. Ein `pageToken` kann leer statt `null` kommen. Ein entzogenes Recht wirft `SecurityException`; der Lauf hält dann an, der gespeicherte Stand bleibt, und der nächste Lauf liest, was noch erlaubt ist. Prioritäten zwischen Quellen kennt nur `aggregate()`, Rohdaten kommen aus allen Quellen, weshalb Summentypen als Tagessummen gehen.
+
+Für die Play-Prüfung ist ein Satz aus der [Health-Connect-Richtlinie](https://support.google.com/googleplay/android-developer/answer/12991134) heikel: Apps, die „Daten zwischen inkompatiblen Geräten oder Plattformen synchronisieren“, sind ausgeschlossen. Die Begründung muss deshalb den Zweck nennen (eine persönliche Gesundheitsakte auf dem eigenen Server, mit Verlauf und Arztbericht), nicht den Transport.
+
+## Nachtrag 28.11.: Lehren aus der iOS-App
+
+Die iOS-App gleicht HealthKit schon lange ab; mehrere ihrer Fehler wären auf Android genauso passiert. Übernommen ist, was sich ohne neue Server-Arbeit übertragen lässt.
+
+**Ein Token rückt erst nach der Bestätigung des Servers weiter, und eine 200 allein ist keine.** iOS schiebt einen Anker nur weiter, wenn jede Zeile eine endgültige Antwort hat. Die Android-App speicherte das neue Token schon bisher erst nach einem 2xx; jetzt hält sie es zusätzlich zurück, wenn die Antwort einen Status enthält, den sie nicht kennt.
+
+**Ein kaputter Datensatz darf den Abgleich nicht für immer blockieren.** Auf iOS gingen über einen Monat Messwerte unbemerkt verloren, an anderer Stelle hing ein Typ in einer 422-Schleife. Die Android-App teilt ein Paket, das der Server als fehlerhaft ablehnt (400, 413, 422), so lange, bis der schuldige Datensatz allein ist, und überspringt nur ihn. Damit aus einem Server-Fehler kein stiller Datenverlust wird, gilt das erst, nachdem der Server im selben Lauf schon etwas angenommen hat, und höchstens für 50 Datensätze je Lauf. Die Zahl steht im Status.
+
+**Daten eines Kontos gehen nie unter einem anderen raus.** iOS bindet jeden Lauf an Konto und Token und prüft vor jedem Senden, ob beides noch gilt. Auf Android bekommt jede Kopplung eine eigene Kennung, der Sync-Stand liegt unter dieser Kennung, und vor jedem Paket prüft der Lauf, ob die Kopplung noch dieselbe ist. Ein Lauf, der ein Trennen oder Neukoppeln überlebt, schreibt nur noch in seinen alten, toten Bereich. Neu koppeln bricht laufende Arbeit ab, Trennen räumt Token, Schlüssel und allen Sync-Stand.
+
+**Sicherungen bringen Zustände mit, aber keine Schlüssel.** Die Lehre aus einem Gerätewechsel dieser Woche: Eine Sicherung brachte auf dem neuen iPhone den Zustand „an“ mit, den zugehörigen Schlüssel aus dem Schlüsselbund nicht, und die App tat so, als sei alles eingerichtet. Die Android-App schließt ihre Daten per `allowBackup="false"` und `dataExtractionRules` von Sicherung und Geräteübertragung aus; das ist geprüft und bleibt so, denn ab Android 12 gilt `allowBackup="false"` nicht mehr für die Übertragung von Gerät zu Gerät, die Regeln schon. Weil Hersteller-Werkzeuge sich nicht immer daran halten, prüft die App zusätzlich bei jedem Start und jedem Lauf, ob der Keystore-Schlüssel zum gespeicherten Token noch da ist. Fehlt er sicher, verwirft sie die Kopplung und bittet um eine neue, statt verbunden auszusehen und nie zu senden. Kann der Keystore gerade nicht antworten, entscheidet sie nichts.
+
+**Entdoppeln über stabile IDs.** Wie auf iOS mit `HKSample.uuid` dient auf Android `metadata.id` als Schlüssel (`hc:<uuid>` auf dem Server), Tagessummen sind über Typ und Datum eindeutig. Der `Idempotency-Key` ist ein Hash des Pakets, ein nach einem Absturz wiederholtes Paket trägt also denselben.
+
+**Zeitzonen und Tagesgrenzen.** iOS schneidet Tagessummen in der Profilzone und gibt älteren Werten keine heutige Zone mit, damit Verlauf nicht verrutscht. Auf Android trägt jeder Record seinen eigenen Offset, und `aggregateGroupByPeriod` mit lokalen Zeiten rechnet jeden Record in seinem Offset; die Tage sind also die des Messorts. Offen bleibt der Fall, dass Gerätezone und Profilzone auseinanderliegen; auf iOS ist das eine bekannte Grenze an Umstellungstagen, hier entscheidet der Server, welcher Tag gilt.
+
+**`Retry-After` ernst nehmen.** iOS wartet genau so lange, wie der Server sagt. Die Android-App liest den Kopf jetzt als Sekunden und als HTTP-Datum.
+
+Nicht übernommen ist die Warteschlange für abgelehnte Zeilen, die iOS je Build erneut anbietet. Sie lohnt sich erst, wenn der Server sagt, welche Zeile warum fehlerhaft war; bis dahin reicht die Zahl im Status.
+

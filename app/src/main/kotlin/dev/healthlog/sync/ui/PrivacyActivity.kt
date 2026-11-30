@@ -24,6 +24,7 @@ import dev.healthlog.sync.ui.theme.Space
  * The privacy policy. Health Connect opens it from its permission screen
  * (ACTION_SHOW_PERMISSIONS_RATIONALE, and VIEW_PERMISSION_USAGE through the
  * activity-alias on Android 14+). Required for every app that reads health data.
+ * Android 9 to 13 use the first action, 14 and later the second.
  */
 class PrivacyActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

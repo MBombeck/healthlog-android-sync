@@ -37,7 +37,14 @@ object SyncError {
     const val SERVER = "server"
     const val NO_PERMISSION = "no_permission"
     const val NO_BACKGROUND = "no_background"
+    /** Health Connect is missing or too old; the Play Store fixes it. */
     const val HEALTH_CONNECT_UNAVAILABLE = "health_connect_unavailable"
+
+    /** Health Connect is there but cannot read in the background or the full history. */
+    const val HEALTH_CONNECT_OUTDATED = "health_connect_outdated"
+
+    /** Health Connect cannot run on this phone at all. */
+    const val HEALTH_CONNECT_UNSUPPORTED = "health_connect_unsupported"
     const val APP_TOO_OLD = "app_too_old"
     const val RATE_LIMITED = "rate_limited"
 
@@ -45,7 +52,11 @@ object SyncError {
     const val RESTORED = "restored"
 
     /** Errors only the user can fix. These get one notification, the rest only show in the app. */
-    val needsUser = setOf(UNAUTHORIZED, NO_PERMISSION, NO_BACKGROUND, HEALTH_CONNECT_UNAVAILABLE, APP_TOO_OLD, RESTORED)
+    val needsUser = setOf(
+        UNAUTHORIZED, NO_PERMISSION, NO_BACKGROUND,
+        HEALTH_CONNECT_UNAVAILABLE, HEALTH_CONNECT_OUTDATED, HEALTH_CONNECT_UNSUPPORTED,
+        APP_TOO_OLD, RESTORED,
+    )
 
     /**
      * Whether [code] deserves a notification, given the code the last one was

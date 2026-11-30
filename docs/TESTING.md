@@ -1,0 +1,40 @@
+# Testing
+
+## What CI covers
+
+Every pull request runs the unit tests, lint, and a debug and a release build (`.github/workflows/ci.yml`). The unit tests include Robolectric runs on Android 9 (API 28), 13 (API 33) and 14 (API 34) in `HealthConnectPlatformTest`:
+
+- the merged manifest: minimum Android 9, every read permission plus background and history reads, the privacy policy reachable through both entry points (`ACTION_SHOW_PERMISSIONS_RATIONALE` for the Health Connect app on 9 to 13, the `VIEW_PERMISSION_USAGE` alias for the system on 14+), and the Health Connect package in `<queries>`;
+- the permission request going to the Health Connect app on 9 to 13 and to the system on 14+, and the settings action for each;
+- the Health Connect check on 9 and 13: no Health Connect app, one too old to bind, one too old for background and history reads, and a current one.
+
+The GitHub-hosted runners used here start no emulators, so there is no instrumented emulator job. What the Robolectric runs cannot show is the real Health Connect app and a real phone's background limits. That part is the manual plan below.
+
+## Manual test plan for Android 9 to 13
+
+Run it on a real phone on Android 13 or older (or an emulator with a Google Play image, API 33). Use a debug build or the release APK, and a HealthLog server from 1.50.0 on.
+
+### Health Connect missing or old
+
+1. On a phone without the Health Connect app, open HealthLog Sync. Expected: the Play Store opens on Health Connect by itself, once. Back in the app, a screen says Health Connect is missing, with a button to get it. Nothing else is reachable except privacy (and disconnect, if paired).
+2. Install Health Connect and return. Expected: the screen is gone and pairing (or the status screen) appears.
+3. If an older Health Connect version is at hand (for example a phone that has not updated it in a long time): open the app. Expected: either the same Play Store step, or a screen saying Health Connect is too old for background and history reads, with an update button. In both cases no sync runs; the status never shows a partial first import.
+
+### Permissions
+
+4. Pair with the QR code. Then tap "Choose in Health Connect". Expected: the Health Connect app's permission screen opens (not the system settings), lists every data type, and offers "Access data in the background" and "Access past data".
+5. From that screen, open the app's privacy policy link. Expected: HealthLog Sync's privacy page.
+6. Allow everything. Expected: the Access card shows all types, background on, history on.
+7. Tap "Change in Health Connect". Expected: the Health Connect app opens on its settings (Settings, Apps, Health Connect on the phone). Revoke one data type there and return. Expected: the count drops by one.
+8. Deny all twice in a row from a fresh install. Expected: Health Connect stops showing its request; "Open Health Connect" in the Access card still gets you to the settings to grant access.
+
+### Sync
+
+9. Tap "Sync now" after allowing everything. Expected: the first import starts with its notification and works through the full history, not only the last 30 days. Check on the server that the oldest entries are older than 30 days.
+10. Close the app and leave the phone for a few hours on the charger, then a day off the charger. Expected: the status shows recent syncs without opening the app. Note the maker's battery setting (on Samsung: Settings, Apps, HealthLog Sync, Battery, Unrestricted) and whether it mattered.
+11. Notifications: on 13 the app asks once for permission; on 9 to 12 it does not ask, and a problem notification (for example after revoking all access in Health Connect and waiting for a background run) still arrives.
+12. Disconnect in the app, pair again. Expected: the first import runs again from the start.
+
+### Report
+
+Phone model, Android version, Health Connect app version (Settings, Apps, Health Connect), the steps that did not match, and for step 10 the times of the last syncs. Leave out server addresses, tokens and health values.

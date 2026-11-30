@@ -35,6 +35,8 @@ import dev.healthlog.sync.Status
 import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.api.PairingLink
+import dev.healthlog.sync.health.HealthConnectGate
+import dev.healthlog.sync.health.Readiness
 import dev.healthlog.sync.ui.theme.ButtonPair
 import dev.healthlog.sync.ui.theme.CardTitle
 import dev.healthlog.sync.ui.theme.Field
@@ -62,6 +64,7 @@ data class MainActions(
     val onBattery: () -> Unit = {},
     val onBatteryHelp: () -> Unit = {},
     val onInstallHealthConnect: () -> Unit = {},
+    val onHealthConnectSettings: () -> Unit = {},
     val onPrivacy: () -> Unit = {},
     val onDisconnect: () -> Unit = {},
 )
@@ -79,6 +82,9 @@ fun MainScreen(
     val s = current
     when {
         s == null -> Page {}
+        // Without a Health Connect that can read in the background and the
+        // full history, the app does nothing else, paired or not.
+        perms.readiness != Readiness.READY -> HealthConnectGateContent(perms.readiness, s.paired, actions)
         s.paired -> StatusContent(s, perms, actions)
         else -> PairingRoute(s.lastError, pairingLink, onPair, actions)
     }
@@ -182,6 +188,44 @@ private fun PairProblem(p: SyncApp.PairResult) {
 }
 
 /**
+ * The blocking screen in front of everything when Health Connect is missing,
+ * too old, or lacks background or history reads. [confirmDisconnect] is there
+ * for previews and screenshots.
+ */
+@Composable
+fun HealthConnectGateContent(
+    readiness: Readiness,
+    paired: Boolean,
+    actions: MainActions,
+    confirmDisconnect: Boolean = false,
+) {
+    var confirm by rememberSaveable { mutableStateOf(confirmDisconnect) }
+    val code = HealthConnectGate.errorCode(readiness) ?: return
+    Page {
+        PageHeader(stringResource(R.string.app_name), null)
+        HLCard {
+            CardTitle(stringResource(errorTitle(code)), stringResource(errorText(code)), Tone.Error)
+            when (readiness) {
+                Readiness.INSTALL_OR_UPDATE -> PrimaryButton(stringResource(R.string.hc_open), actions.onInstallHealthConnect)
+                Readiness.FEATURES_MISSING -> PrimaryButton(stringResource(R.string.hc_update), actions.onInstallHealthConnect)
+                else -> Unit
+            }
+        }
+        if (paired) {
+            RowGroup(
+                { NavRow(stringResource(R.string.privacy), actions.onPrivacy) },
+                { NavRow(stringResource(R.string.disconnect), { confirm = true }) },
+            )
+        } else {
+            RowGroup({ NavRow(stringResource(R.string.privacy), actions.onPrivacy) })
+        }
+    }
+    if (confirm) {
+        DisconnectDialog(onDismiss = { confirm = false }, onConfirm = { confirm = false; actions.onDisconnect() })
+    }
+}
+
+/**
  * The paired phone: how the sync stands, what it may read, and the settings.
  * [now] and [confirmDisconnect] are there for previews and screenshots.
  */
@@ -196,8 +240,8 @@ fun StatusContent(
     var confirm by rememberSaveable { mutableStateOf(confirmDisconnect) }
     Page {
         PageHeader(stringResource(R.string.app_name), s.server?.let(::hostOf))
-        StatusCard(s, perms, actions, now)
-        if (perms.available) AccessCard(perms, actions.onPermissions)
+        StatusCard(s, actions, now)
+        AccessCard(perms, actions)
         if (!perms.batteryUnrestricted) {
             HLCard {
                 CardTitle(stringResource(R.string.battery_title), stringResource(R.string.battery_hint))
@@ -220,9 +264,8 @@ fun StatusContent(
 }
 
 @Composable
-private fun StatusCard(s: Status, perms: PermissionSummary, actions: MainActions, now: Long) {
-    // Without Health Connect nothing else matters, whatever the last run said.
-    val error = if (!perms.available) SyncError.HEALTH_CONNECT_UNAVAILABLE else s.lastError
+private fun StatusCard(s: Status, actions: MainActions, now: Long) {
+    val error = s.lastError
     HLCard {
         when {
             error != null -> CardTitle(stringResource(errorTitle(error)), stringResource(errorText(error)), errorTone(error))
@@ -251,6 +294,8 @@ private fun StatusCard(s: Status, perms: PermissionSummary, actions: MainActions
         when (error) {
             SyncError.UNAUTHORIZED -> PrimaryButton(stringResource(R.string.reconnect), actions.onDisconnect)
             SyncError.HEALTH_CONNECT_UNAVAILABLE -> PrimaryButton(stringResource(R.string.hc_open), actions.onInstallHealthConnect)
+            SyncError.HEALTH_CONNECT_OUTDATED -> PrimaryButton(stringResource(R.string.hc_update), actions.onInstallHealthConnect)
+            SyncError.HEALTH_CONNECT_UNSUPPORTED -> Unit
             SyncError.APP_TOO_OLD -> Unit
             else -> PrimaryButton(stringResource(R.string.sync_now), actions.onSyncNow)
         }
@@ -258,7 +303,7 @@ private fun StatusCard(s: Status, perms: PermissionSummary, actions: MainActions
 }
 
 @Composable
-private fun AccessCard(p: PermissionSummary, onPermissions: () -> Unit) {
+private fun AccessCard(p: PermissionSummary, actions: MainActions) {
     val complete = p.grantedTypes == p.totalTypes && p.background && p.history
     val on = stringResource(R.string.on)
     val off = stringResource(R.string.off)
@@ -280,10 +325,19 @@ private fun AccessCard(p: PermissionSummary, onPermissions: () -> Unit) {
             else -> null
         }
         hint?.let { Text(stringResource(it), style = MaterialTheme.typography.bodyLarge, color = HL.colors.textSecondary) }
+        // Granting goes through the permission request. Changing goes to Health
+        // Connect's settings, because a request for what is already granted
+        // returns without showing anything, and after two refusals Health
+        // Connect stops showing the request at all.
         if (complete) {
-            SecondaryButton(stringResource(R.string.permissions_change), onPermissions)
+            SecondaryButton(stringResource(R.string.permissions_change), actions.onHealthConnectSettings)
         } else {
-            PrimaryButton(stringResource(R.string.permissions_open), onPermissions)
+            ButtonPair(
+                secondary = stringResource(R.string.hc_settings),
+                onSecondary = actions.onHealthConnectSettings,
+                primary = stringResource(R.string.permissions_open),
+                onPrimary = actions.onPermissions,
+            )
         }
     }
 }

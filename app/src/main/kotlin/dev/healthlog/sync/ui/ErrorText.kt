@@ -13,6 +13,8 @@ fun errorText(code: String): Int = when (code) {
     SyncError.NO_PERMISSION -> R.string.error_no_permission
     SyncError.NO_BACKGROUND -> R.string.error_no_background
     SyncError.HEALTH_CONNECT_UNAVAILABLE -> R.string.error_health_connect_unavailable
+    SyncError.HEALTH_CONNECT_OUTDATED -> R.string.error_health_connect_outdated
+    SyncError.HEALTH_CONNECT_UNSUPPORTED -> R.string.error_health_connect_unsupported
     SyncError.APP_TOO_OLD -> R.string.error_app_too_old
     SyncError.RATE_LIMITED -> R.string.error_rate_limited
     SyncError.RESTORED -> R.string.error_restored
@@ -27,6 +29,8 @@ fun errorTitle(code: String): Int = when (code) {
     SyncError.NO_PERMISSION -> R.string.error_no_permission_title
     SyncError.NO_BACKGROUND -> R.string.error_no_background_title
     SyncError.HEALTH_CONNECT_UNAVAILABLE -> R.string.error_health_connect_unavailable_title
+    SyncError.HEALTH_CONNECT_OUTDATED -> R.string.error_health_connect_outdated_title
+    SyncError.HEALTH_CONNECT_UNSUPPORTED -> R.string.error_health_connect_unsupported_title
     SyncError.APP_TOO_OLD -> R.string.error_app_too_old_title
     SyncError.RATE_LIMITED -> R.string.error_rate_limited_title
     SyncError.RESTORED -> R.string.error_restored_title

@@ -52,6 +52,8 @@
     <string name="battery_open">Settings</string>
 
     <string name="hc_open">Get Health Connect</string>
+    <string name="hc_update">Update Health Connect</string>
+    <string name="hc_settings">Open Health Connect</string>
 
     <!-- Settings -->
     <string name="privacy">Privacy</string>
@@ -72,7 +74,11 @@
     <string name="error_no_background_title">Only while open</string>
     <string name="error_no_background">Background reading is off, so the app syncs when you open it.</string>
     <string name="error_health_connect_unavailable_title">Health Connect missing</string>
-    <string name="error_health_connect_unavailable">Health Connect isn\'t available or needs an update.</string>
+    <string name="error_health_connect_unavailable">Health Connect is missing or needs an update. Get it from the Play Store, then the sync starts.</string>
+    <string name="error_health_connect_outdated_title">Health Connect too old</string>
+    <string name="error_health_connect_outdated">This version of Health Connect can\'t read in the background or further back than 30 days. Update it in the Play Store, then the sync starts.</string>
+    <string name="error_health_connect_unsupported_title">Health Connect not available</string>
+    <string name="error_health_connect_unsupported">Health Connect can\'t run on this phone. On Android 9 to 13 it needs the Play Store.</string>
     <string name="error_app_too_old_title">App too old</string>
     <string name="error_app_too_old">This version is too old for your server. Please update it.</string>
     <string name="error_rate_limited_title">Short pause</string>

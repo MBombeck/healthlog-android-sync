@@ -91,5 +91,5 @@ object HealthConnectGate {
      * read. Android 14 and later open the system screen, 9 to 13 the Play
      * Store app's; the client picks the action for the running version.
      */
-    fun settingsIntent(): Intent = Intent(HealthConnectClient.getHealthConnectSettingsAction())
+    fun settingsIntent(): Intent = Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)
 }

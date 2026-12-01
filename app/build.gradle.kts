@@ -69,6 +69,9 @@ android {
         // Robolectric renders the screens for the screenshots.
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
+            // The screenshots need the test activity from ui-test-manifest,
+            // which only the debug build carries. Release runs everything else.
+            if (it.name.contains("Release")) it.exclude("**/screens/**")
             it.systemProperty("roborazzi.test.record", "true")
             it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
         }

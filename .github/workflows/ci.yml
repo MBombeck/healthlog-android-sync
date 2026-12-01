@@ -29,8 +29,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       # Also renders every screen, light and dark, with Robolectric (see the screenshots artifact).
+      # The release variant runs too, because the release workflow runs it before building.
       - name: Unit tests
-        run: ./gradlew --no-daemon testDebugUnitTest
+        run: ./gradlew --no-daemon testDebugUnitTest testReleaseUnitTest
 
       - name: Lint
         run: ./gradlew --no-daemon lintDebug

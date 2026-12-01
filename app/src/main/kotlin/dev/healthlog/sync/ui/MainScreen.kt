@@ -332,12 +332,9 @@ private fun AccessCard(p: PermissionSummary, actions: MainActions) {
         if (complete) {
             SecondaryButton(stringResource(R.string.permissions_change), actions.onHealthConnectSettings)
         } else {
-            ButtonPair(
-                secondary = stringResource(R.string.hc_settings),
-                onSecondary = actions.onHealthConnectSettings,
-                primary = stringResource(R.string.permissions_open),
-                onPrimary = actions.onPermissions,
-            )
+            // Stacked: side by side, both labels are cut off.
+            PrimaryButton(stringResource(R.string.permissions_open), actions.onPermissions)
+            SecondaryButton(stringResource(R.string.hc_settings), actions.onHealthConnectSettings)
         }
     }
 }

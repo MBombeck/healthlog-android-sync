@@ -59,7 +59,7 @@ import kotlin.reflect.KClass
  * watch twice.
  *
  * [feature] is the Health Connect feature a type depends on, checked at
- * runtime; null means always available on Android 14+.
+ * runtime; null means every Health Connect the app accepts has it.
  */
 data class RecordKind(
     val name: String,

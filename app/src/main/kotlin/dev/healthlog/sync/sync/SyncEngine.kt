@@ -115,7 +115,7 @@ class SyncEngine(
                 // A deletion carries only the id, so the day it touched is
                 // unknown; recount the last week, which covers nearly all edits.
                 if (page.deletions.isNotEmpty()) {
-                    val today = LocalDate.ofInstant(now, zone)
+                    val today = now.atZone(zone).toLocalDate()
                     (0L..6L).forEach { days += today.minusDays(it) }
                 }
                 for (run in contiguousRuns(days)) {
@@ -208,21 +208,21 @@ class SyncEngine(
     }
 
     private suspend fun sendDays(kind: RecordKind, ctx: Ctx, start: Instant, end: Instant) {
-        val from = LocalDate.ofInstant(start, zone)
-        val to = LocalDate.ofInstant(end.minusMillis(1), zone)
+        val from = start.atZone(zone).toLocalDate()
+        val to = end.minusMillis(1).atZone(zone).toLocalDate()
         if (to < from) return
         source.dailyTotals(kind, from, to).forEach { ctx.batcher.add(it) }
     }
 
     private fun startOfDay(instant: Instant): Instant =
-        LocalDate.ofInstant(instant, zone).atStartOfDay(zone).toInstant()
+        instant.atZone(zone).toLocalDate().atStartOfDay(zone).toInstant()
 
     /** Local days a record touches, in the record's own offset when it has one. */
     private fun localDays(r: WireRecord): List<LocalDate> {
         fun day(iso: String?, offset: Int?): LocalDate? {
             val t = iso?.let(Instant::parse) ?: return null
             val z: ZoneId = offset?.let { ZoneOffset.ofTotalSeconds(it) } ?: zone
-            return LocalDate.ofInstant(t, z)
+            return t.atZone(z).toLocalDate()
         }
         val start = day(r.startTime ?: r.time, r.startZoneOffsetSeconds ?: r.zoneOffsetSeconds) ?: return emptyList()
         val end = day(r.endTime, r.endZoneOffsetSeconds) ?: start

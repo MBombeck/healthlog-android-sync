@@ -5,6 +5,7 @@ import androidx.compose.ui.tooling.preview.PreviewLightDark
 import dev.healthlog.sync.Status
 import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.SyncError
+import dev.healthlog.sync.health.Readiness
 import dev.healthlog.sync.health.RecordKinds
 import dev.healthlog.sync.ui.theme.HealthLogTheme
 
@@ -33,7 +34,7 @@ object Samples {
         backfillPending = false,
     )
     private val granted = PermissionSummary(
-        available = true,
+        readiness = Readiness.READY,
         grantedTypes = total,
         totalTypes = total,
         background = true,
@@ -64,9 +65,11 @@ object Samples {
         ScreenSample("10-access-background-history-off") { Paired(p = granted.copy(background = false, history = false)) },
         ScreenSample("11-error-token-revoked") { Paired(synced.copy(lastError = SyncError.UNAUTHORIZED)) },
         ScreenSample("12-error-app-too-old") { Paired(synced.copy(lastError = SyncError.APP_TOO_OLD)) },
-        ScreenSample("13-error-health-connect-missing") { Paired(p = granted.copy(available = false)) },
+        ScreenSample("13-error-health-connect-missing") { HealthConnectGateContent(Readiness.INSTALL_OR_UPDATE, paired = false, MainActions()) },
         ScreenSample("14-disconnect-confirm") { Paired(confirm = true) },
         ScreenSample("15-privacy") { PrivacyContent() },
+        ScreenSample("16-error-health-connect-outdated") { HealthConnectGateContent(Readiness.FEATURES_MISSING, paired = true, MainActions()) },
+        ScreenSample("17-error-health-connect-unsupported") { HealthConnectGateContent(Readiness.UNSUPPORTED, paired = false, MainActions()) },
     )
 }
 
@@ -88,3 +91,5 @@ private fun Show(i: Int) = HealthLogTheme { Samples.all[i].content() }
 @PreviewLightDark @Composable private fun ErrorHealthConnectMissing() = Show(12)
 @PreviewLightDark @Composable private fun DisconnectConfirm() = Show(13)
 @PreviewLightDark @Composable private fun Privacy() = Show(14)
+@PreviewLightDark @Composable private fun ErrorHealthConnectOutdated() = Show(15)
+@PreviewLightDark @Composable private fun ErrorHealthConnectUnsupported() = Show(16)

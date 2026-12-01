@@ -17,7 +17,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.healthlog.sync"
-        minSdk = 34
+        minSdk = 28
         targetSdk = 36
         versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = (findProperty("versionName") as String?) ?: "0.1.0"

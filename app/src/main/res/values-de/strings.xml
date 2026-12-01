@@ -47,6 +47,8 @@
     <string name="battery_open">Einstellungen</string>
 
     <string name="hc_open">Health Connect holen</string>
+    <string name="hc_update">Health Connect aktualisieren</string>
+    <string name="hc_settings">Health Connect öffnen</string>
 
     <string name="privacy">Datenschutz</string>
     <string name="disconnect">Verbindung trennen</string>
@@ -65,7 +67,11 @@
     <string name="error_no_background_title">Nur bei geöffneter App</string>
     <string name="error_no_background">Lesen im Hintergrund ist aus, die App synchronisiert beim Öffnen.</string>
     <string name="error_health_connect_unavailable_title">Health Connect fehlt</string>
-    <string name="error_health_connect_unavailable">Health Connect ist nicht verfügbar oder braucht ein Update.</string>
+    <string name="error_health_connect_unavailable">Health Connect fehlt oder braucht ein Update. Hol es dir im Play Store, dann beginnt die Synchronisierung.</string>
+    <string name="error_health_connect_outdated_title">Health Connect zu alt</string>
+    <string name="error_health_connect_outdated">Diese Version von Health Connect kann nicht im Hintergrund und nicht weiter als 30 Tage zurück lesen. Aktualisiere sie im Play Store, dann beginnt die Synchronisierung.</string>
+    <string name="error_health_connect_unsupported_title">Health Connect nicht verfügbar</string>
+    <string name="error_health_connect_unsupported">Health Connect läuft auf diesem Telefon nicht. Unter Android 9 bis 13 braucht es den Play Store.</string>
     <string name="error_app_too_old_title">App zu alt</string>
     <string name="error_app_too_old">Diese Version ist für deinen Server zu alt. Bitte aktualisiere sie.</string>
     <string name="error_rate_limited_title">Kurze Pause</string>

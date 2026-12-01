@@ -2,6 +2,7 @@ package dev.healthlog.sync.sync
 
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.os.Build
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
 import androidx.work.BackoffPolicy
@@ -22,6 +23,7 @@ import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.api.ApiException
 import dev.healthlog.sync.api.BatchRequest
 import dev.healthlog.sync.health.HealthConnectErrors
+import dev.healthlog.sync.health.HealthConnectGate
 import dev.healthlog.sync.health.HealthConnectFailure
 import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.RecordKinds
@@ -53,8 +55,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val pairing = state.pairing() ?: return Result.success()
         val server = pairing.server.toHttpUrl()
 
-        if (HealthConnectClient.getSdkStatus(applicationContext) != HealthConnectClient.SDK_AVAILABLE) {
-            return fail(state, SyncError.HEALTH_CONNECT_UNAVAILABLE, Result.success())
+        // Missing, too old, or without background and history reads: no run
+        // at all, rather than one that quietly brings over only part of the data.
+        HealthConnectGate.errorCode(HealthConnectGate.check(applicationContext))?.let { code ->
+            return fail(state, code, Result.success())
         }
         val client = HealthConnectClient.getOrCreate(applicationContext)
 
@@ -167,8 +171,14 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     }
 
     private suspend fun runInForeground(): Boolean = try {
+        val notification = Notifier.progress(applicationContext)
+        // Foreground service types exist from Android 10 on.
         setForeground(
-            ForegroundInfo(Notifier.PROGRESS_ID, Notifier.progress(applicationContext), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ForegroundInfo(Notifier.PROGRESS_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                ForegroundInfo(Notifier.PROGRESS_ID, notification)
+            },
         )
         true
     } catch (e: CancellationException) {

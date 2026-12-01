@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://github.com/MBombeck/healthlog-android-sync/releases/latest"><img src="https://img.shields.io/github/v/release/MBombeck/healthlog-android-sync?sort=semver&color=success&cacheSeconds=60" alt="Latest release" /></a>
   <a href="https://github.com/MBombeck/healthlog-android-sync/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/MBombeck/healthlog-android-sync/ci.yml?branch=main&label=CI" alt="CI status" /></a>
-  <img src="https://img.shields.io/badge/Android-14%2B-3DDC84?logo=android&logoColor=white" alt="Android 14 or later" />
+  <img src="https://img.shields.io/badge/Android-9%2B-3DDC84?logo=android&logoColor=white" alt="Android 9 or later" />
   <img src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin 2.2" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
 </p>
@@ -57,8 +57,22 @@ A Google Play version follows later. Play re-signs apps with Google's key, so th
 
 ## Requirements
 
-- Android 14 or newer. Health Connect is part of the system there.
+- Android 9 or newer, with Health Connect able to read in the background and the full history (see below).
 - A [HealthLog server](https://github.com/MBombeck/HealthLog) from 1.50.0 on (until its release, the nightly image), reachable over HTTPS. The public demo is read-only and can't take data.
+
+## Supported Android versions
+
+| Android | Health Connect | What you need |
+| --- | --- | --- |
+| 14 and newer | Part of the system, updated through Google Play system updates | Nothing extra |
+| 9 to 13 | A separate app from the Play Store | The current Health Connect app from the Play Store |
+| 8 and older | Not available | Not supported |
+
+The app is the same on every version. At every start and before every sync it asks Health Connect two things: is it installed and current, and can it read in the background and further back than 30 days. If Health Connect is missing or too old, the app opens its page in the Play Store and shows a screen that says what is missing. If it is installed but lacks one of the two reads, the app asks you to update it and stops there. It does not fall back to syncing only while open, or only the last 30 days; a phone that can't do both is told so instead of getting part of your data.
+
+On Android 9 to 13, Health Connect's permission screen and its settings belong to the Health Connect app (Settings, Apps, Health Connect). On 14 and newer they are in the system settings under Security and privacy. The app opens the right one for you.
+
+Without the Play Store (for example a custom ROM without Google apps) there is no Health Connect on Android 9 to 13, so the app can't work there. How the app is tested on these versions is in [docs/TESTING.md](docs/TESTING.md).
 
 ## Connecting
 

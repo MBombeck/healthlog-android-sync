@@ -58,6 +58,11 @@ import kotlin.reflect.KClass
  * Health Connect knows the user's app priority and does not count phone and
  * watch twice.
  *
+ * [clearsEmptyDays] is for a summed type whose day total the server stores as
+ * one figure per day (hydration): when the change log touches a day that has
+ * no data left, the app sends 0 for it, so a deletion clears the day on the
+ * server too. The history backfill never sends those zeros.
+ *
  * [feature] is the Health Connect feature a type depends on, checked at
  * runtime; null means every Health Connect the app accepts has it.
  */
@@ -66,6 +71,7 @@ data class RecordKind(
     val type: KClass<out Record>,
     val summed: Boolean = false,
     val feature: Int? = null,
+    val clearsEmptyDays: Boolean = false,
 ) {
     val readPermission: String get() = HealthPermission.getReadPermission(type)
     val isHeartRate: Boolean get() = type == HeartRateRecord::class
@@ -91,7 +97,7 @@ object RecordKinds {
         RecordKind("HeartRateRecord", HeartRateRecord::class),
         RecordKind("HeartRateVariabilityRmssdRecord", HeartRateVariabilityRmssdRecord::class),
         RecordKind("HeightRecord", HeightRecord::class),
-        RecordKind("HydrationRecord", HydrationRecord::class),
+        RecordKind("HydrationRecord", HydrationRecord::class, summed = true, clearsEmptyDays = true),
         RecordKind("IntermenstrualBleedingRecord", IntermenstrualBleedingRecord::class),
         RecordKind("LeanBodyMassRecord", LeanBodyMassRecord::class),
         RecordKind("MenstruationFlowRecord", MenstruationFlowRecord::class),
@@ -134,6 +140,27 @@ object RecordKinds {
         } else {
             kind.name in state.wantedTypes && RecordEncoder.supports(kind)
         }
+
+    /**
+     * The types a run reads: wanted by the server, allowed by the user and
+     * supported by this Health Connect. [Selection.missing] are the wanted and
+     * supported ones the user has not allowed; the rest syncs without them.
+     *
+     * A server before 1.50 lists neither hydration nor the menstruation types,
+     * so they are not read and nothing it can't take is sent. Once the server
+     * lists them, the next run takes a change token and reads their history.
+     */
+    fun select(
+        granted: Set<String>,
+        state: StateResponse,
+        available: (RecordKind) -> Boolean = { true },
+    ): Selection {
+        val candidates = all.filter { wanted(it, state) && available(it) }
+        val (allowed, missing) = candidates.partition { it.readPermission in granted }
+        return Selection(allowed, missing.map { it.name }.toSet())
+    }
+
+    data class Selection(val kinds: List<RecordKind>, val missing: Set<String>)
 
     const val BACKGROUND = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
     const val HISTORY = HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY

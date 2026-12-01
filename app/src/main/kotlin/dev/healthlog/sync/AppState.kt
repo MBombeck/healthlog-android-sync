@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.healthlog.sync.auth.TokenVault
 import kotlinx.coroutines.flow.Flow
@@ -51,6 +52,12 @@ object SyncError {
     /** The phone was restored from a backup: the pairing came along, its key did not. */
     const val RESTORED = "restored"
 
+    /**
+     * The server takes types the user has not allowed; everything else syncs.
+     * Not an error: it is said once per type and never shown as the run's outcome.
+     */
+    const val SOME_NOT_ALLOWED = "some_not_allowed"
+
     /** Errors only the user can fix. These get one notification, the rest only show in the app. */
     val needsUser = setOf(
         UNAUTHORIZED, NO_PERMISSION, NO_BACKGROUND,
@@ -72,6 +79,9 @@ object SyncError {
      */
     fun isOrphaned(sealedToken: String?, keyPresent: Boolean?): Boolean =
         sealedToken != null && keyPresent == false
+
+    /** Types in [missing] the user was not told about yet. */
+    fun untold(missing: Set<String>, told: Set<String>): Set<String> = missing - told
 }
 
 private val Context.appDataStore by preferencesDataStore(name = "app")
@@ -92,6 +102,7 @@ class AppState(private val context: Context) {
         val pairingId = stringPreferencesKey("pairing_id")
         val lastNotified = stringPreferencesKey("last_notified")
         val askedNotifications = intPreferencesKey("asked_notifications")
+        val toldMissing = stringSetPreferencesKey("told_missing")
     }
 
     val status: Flow<Status> = context.appDataStore.data.map(::toStatus)
@@ -194,6 +205,20 @@ class AppState(private val context: Context) {
         context.appDataStore.edit {
             claim = SyncError.shouldNotify(code, it[Keys.lastNotified])
             if (claim) it[Keys.lastNotified] = code
+        }
+        return claim
+    }
+
+    /**
+     * True when [missing] holds a type the user was not told about yet, and
+     * remembers all of them, so each missing type is said once and only once.
+     */
+    suspend fun claimMissingNotice(missing: Set<String>): Boolean {
+        var claim = false
+        context.appDataStore.edit {
+            val told = it[Keys.toldMissing].orEmpty()
+            claim = SyncError.untold(missing, told).isNotEmpty()
+            if (claim) it[Keys.toldMissing] = told + missing
         }
         return claim
     }

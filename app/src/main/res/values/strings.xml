@@ -71,6 +71,7 @@
     <string name="error_server">The app tries again later.</string>
     <string name="error_no_permission_title">No data allowed</string>
     <string name="error_no_permission">Choose in Health Connect what the app may read.</string>
+    <string name="error_some_not_allowed_title">Not all data allowed</string>
     <string name="error_no_background_title">Only while open</string>
     <string name="error_no_background">Background reading is off, so the app syncs when you open it.</string>
     <string name="error_health_connect_unavailable_title">Health Connect missing</string>

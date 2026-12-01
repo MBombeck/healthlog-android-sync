@@ -4,7 +4,7 @@ import androidx.health.connect.client.records.BloodGlucoseRecord
 import androidx.health.connect.client.records.BloodPressureRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
-import androidx.health.connect.client.records.HydrationRecord
+import androidx.health.connect.client.records.IntermenstrualBleedingRecord
 import androidx.health.connect.client.records.MealType
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
@@ -14,7 +14,6 @@ import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.units.BloodGlucose
 import androidx.health.connect.client.units.Mass
 import androidx.health.connect.client.units.Pressure
-import androidx.health.connect.client.units.Volume
 import dev.healthlog.sync.api.BatchRequest
 import dev.healthlog.sync.api.HealthLogApi
 import dev.healthlog.sync.api.Phase
@@ -169,11 +168,8 @@ class RecordEncoderTest {
 
     @Test
     fun `a type the server doesn't take is not encoded`() {
-        val water = HydrationRecord(
-            startTime = t, startZoneOffset = plusOne, endTime = t.plusSeconds(60), endZoneOffset = plusOne,
-            volume = Volume.liters(0.3), metadata = Metadata.manualEntryWithId(uuid),
-        )
-        assertNull(RecordEncoder.encode(kind("HydrationRecord"), water))
+        val bleeding = IntermenstrualBleedingRecord(time = t, zoneOffset = plusOne, metadata = Metadata.manualEntryWithId(uuid))
+        assertNull(RecordEncoder.encode(kind("IntermenstrualBleedingRecord"), bleeding))
     }
 
     @Test
@@ -224,12 +220,14 @@ class RecordEncoderTest {
     @Test
     fun `only what the server lists is read`() {
         val state = StateResponse(
-            wantedTypes = listOf("WeightRecord", "HydrationRecord"),
+            wantedTypes = listOf("WeightRecord", "IntermenstrualBleedingRecord"),
             wantedAggregates = listOf(WireAggregate.STEPS),
         )
         assertTrue(RecordKinds.wanted(kind("WeightRecord"), state))
         assertTrue(RecordKinds.wanted(kind("StepsRecord"), state))
         // Listed, but the app has no shape for it yet.
+        assertFalse(RecordKinds.wanted(kind("IntermenstrualBleedingRecord"), state))
+        // A day total the server doesn't list.
         assertFalse(RecordKinds.wanted(kind("HydrationRecord"), state))
         assertFalse(RecordKinds.wanted(kind("DistanceRecord"), state))
         assertFalse(RecordKinds.wanted(kind("FloorsClimbedRecord"), state))

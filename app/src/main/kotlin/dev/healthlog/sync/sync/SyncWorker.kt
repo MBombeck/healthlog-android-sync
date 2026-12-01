@@ -68,12 +68,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 return fail(state, SyncError.NO_BACKGROUND, Result.success())
             }
             val serverState = app.api.state(server, pairing.token)
-            val kinds = RecordKinds.all.filter { kind ->
-                kind.readPermission in granted &&
-                    RecordKinds.wanted(kind, serverState) &&
-                    (kind.feature == null || client.features.getFeatureStatus(kind.feature) ==
-                        HealthConnectFeatures.FEATURE_STATUS_AVAILABLE)
+            // Types the user has not allowed are left out; the rest syncs.
+            val selection = RecordKinds.select(granted, serverState) { kind ->
+                kind.feature == null || client.features.getFeatureStatus(kind.feature) ==
+                    HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
             }
+            val kinds = selection.kinds
             if (kinds.isEmpty()) return fail(state, SyncError.NO_PERMISSION, Result.success())
 
             // A first import the user started gets a foreground service, so it
@@ -116,6 +116,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 backfillTotal = kinds.size,
             )
             Notifier.clearProblem(applicationContext)
+            // Said once per type, for instance when the server starts taking
+            // hydration and the user had not allowed it; never again after that.
+            if (state.claimMissingNotice(selection.missing)) {
+                Notifier.problem(applicationContext, SyncError.SOME_NOT_ALLOWED)
+            }
             if (result.backfillPending) enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = 60)
             Result.success()
         } catch (e: PairingChanged) {

@@ -64,6 +64,7 @@
     <string name="error_server">Die App versucht es später noch einmal.</string>
     <string name="error_no_permission_title">Keine Daten freigegeben</string>
     <string name="error_no_permission">Wähle in Health Connect, was die App lesen darf.</string>
+    <string name="error_some_not_allowed_title">Nicht alle Daten freigegeben</string>
     <string name="error_no_background_title">Nur bei geöffneter App</string>
     <string name="error_no_background">Lesen im Hintergrund ist aus, die App synchronisiert beim Öffnen.</string>
     <string name="error_health_connect_unavailable_title">Health Connect fehlt</string>

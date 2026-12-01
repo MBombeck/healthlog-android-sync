@@ -8,6 +8,7 @@ import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.FloorsClimbedRecord
 import androidx.health.connect.client.records.HeartRateRecord
+import androidx.health.connect.client.records.HydrationRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.request.AggregateGroupByDurationRequest
@@ -17,6 +18,7 @@ import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.health.connect.client.units.Energy
 import androidx.health.connect.client.units.Length
+import androidx.health.connect.client.units.Volume
 import dev.healthlog.sync.api.WireAggregate
 import java.time.Duration
 import java.time.Instant
@@ -89,7 +91,8 @@ class HealthConnectSource(
             ),
         )
         // Days without data come back empty and are left out, so a total the
-        // server holds is never overwritten with zero by a gap.
+        // server holds is never overwritten with zero by a gap. The engine adds
+        // the zeros itself where a change emptied a day (see clearsEmptyDays).
         return groups.mapNotNull { g ->
             val value = g.result[metric] ?: return@mapNotNull null
             WireAggregate.dayTotal(metricName, g.startTime.toLocalDate(), toNumber(value), computedAt)
@@ -127,13 +130,15 @@ class HealthConnectSource(
             StepsRecord::class -> WireAggregate.STEPS to StepsRecord.COUNT_TOTAL
             ActiveCaloriesBurnedRecord::class -> WireAggregate.ACTIVE_CALORIES to ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL
             DistanceRecord::class -> WireAggregate.DISTANCE to DistanceRecord.DISTANCE_TOTAL
+            HydrationRecord::class -> WireAggregate.HYDRATION to HydrationRecord.VOLUME_TOTAL
             else -> null
         }
 
-        /** The server's units: steps as a count, energy in small calories, distance in metres. */
+        /** The server's units: steps as a count, energy in small calories, distance in metres, hydration in litres. */
         fun toNumber(value: Any): Double = when (value) {
             is Energy -> value.inCalories
             is Length -> value.inMeters
+            is Volume -> value.inLiters
             is Number -> value.toDouble()
             else -> error("unexpected aggregate value $value")
         }

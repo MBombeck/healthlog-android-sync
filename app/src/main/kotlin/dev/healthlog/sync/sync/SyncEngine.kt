@@ -2,7 +2,9 @@ package dev.healthlog.sync.sync
 
 import dev.healthlog.sync.api.Phase
 import dev.healthlog.sync.api.StateResponse
+import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.api.WireRecord
+import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.HealthSource
 import dev.healthlog.sync.health.RecordKind
 import java.time.Duration
@@ -35,7 +37,8 @@ data class RunResult(
  *    page, so a run that stops resumes where it was.
  *
  * Summed types go out as day totals. Heart rate older than the server's raw
- * window goes out as hourly means.
+ * window goes out as hourly means. A day the change log emptied of hydration
+ * goes out as 0 ([RecordKind.clearsEmptyDays]).
  */
 class SyncEngine(
     private val source: HealthSource,
@@ -111,7 +114,7 @@ class SyncEngine(
                 return
             }
             if (kind.summed) {
-                val days = page.upserts.flatMap { localDays(it.wire) }.toMutableSet()
+                val days = page.upserts.flatMap { localDays(it.wire, zone) }.toMutableSet()
                 // A deletion carries only the id, so the day it touched is
                 // unknown; recount the last week, which covers nearly all edits.
                 if (page.deletions.isNotEmpty()) {
@@ -119,7 +122,7 @@ class SyncEngine(
                     (0L..6L).forEach { days += today.minusDays(it) }
                 }
                 for (run in contiguousRuns(days)) {
-                    source.dailyTotals(kind, run.first(), run.last()).forEach { ctx.batcher.add(it) }
+                    dayTotals(kind, run.first(), run.last(), clearEmpty = true).forEach { ctx.batcher.add(it) }
                 }
             } else {
                 page.upserts.filter { it.wire.dataOrigin !in ctx.skip }.forEach { ctx.batcher.add(it) }
@@ -196,7 +199,7 @@ class SyncEngine(
     /** Everything of one type in [start, end), used after a token expired. */
     private suspend fun readRange(kind: RecordKind, ctx: Ctx, start: Instant, end: Instant) {
         if (kind.summed) {
-            sendDays(kind, ctx, start, end)
+            sendDays(kind, ctx, start, end, clearEmpty = true)
             return
         }
         var pageToken: String? = null
@@ -207,29 +210,61 @@ class SyncEngine(
         } while (pageToken != null)
     }
 
-    private suspend fun sendDays(kind: RecordKind, ctx: Ctx, start: Instant, end: Instant) {
+    private suspend fun sendDays(kind: RecordKind, ctx: Ctx, start: Instant, end: Instant, clearEmpty: Boolean = false) {
         val from = start.atZone(zone).toLocalDate()
         val to = end.minusMillis(1).atZone(zone).toLocalDate()
         if (to < from) return
-        source.dailyTotals(kind, from, to).forEach { ctx.batcher.add(it) }
+        dayTotals(kind, from, to, clearEmpty).forEach { ctx.batcher.add(it) }
+    }
+
+    /**
+     * Health Connect's day totals for [from, to]. With [clearEmpty], a type that
+     * [clears empty days][RecordKind.clearsEmptyDays] also gets a 0 for every
+     * day in the range that has no total, because a change emptied it.
+     */
+    private suspend fun dayTotals(kind: RecordKind, from: LocalDate, to: LocalDate, clearEmpty: Boolean): List<WireAggregate> {
+        val totals = source.dailyTotals(kind, from, to)
+        if (!clearEmpty || !kind.clearsEmptyDays) return totals
+        val metric = HealthConnectSource.dailyMetric(kind)?.first ?: return totals
+        return withEmptyDays(totals, metric, from, to, clock().toString())
     }
 
     private fun startOfDay(instant: Instant): Instant =
         instant.atZone(zone).toLocalDate().atStartOfDay(zone).toInstant()
 
-    /** Local days a record touches, in the record's own offset when it has one. */
-    private fun localDays(r: WireRecord): List<LocalDate> {
-        fun day(iso: String?, offset: Int?): LocalDate? {
-            val t = iso?.let(Instant::parse) ?: return null
-            val z: ZoneId = offset?.let { ZoneOffset.ofTotalSeconds(it) } ?: zone
-            return t.atZone(z).toLocalDate()
-        }
-        val start = day(r.startTime ?: r.time, r.startZoneOffsetSeconds ?: r.zoneOffsetSeconds) ?: return emptyList()
-        val end = day(r.endTime, r.endZoneOffsetSeconds) ?: start
-        return generateSequence(start) { it.plusDays(1) }.takeWhile { it <= end }.take(400).toList()
-    }
-
     companion object {
+        /**
+         * Local days a record touches, in the record's own offset when it has
+         * one, else in [zone]. A span that ends exactly at midnight touches the
+         * next day too; recounting it costs one more total, never a wrong one.
+         */
+        fun localDays(r: WireRecord, zone: ZoneId): List<LocalDate> {
+            fun day(iso: String?, offset: Int?): LocalDate? {
+                val t = iso?.let(Instant::parse) ?: return null
+                val z: ZoneId = offset?.let { ZoneOffset.ofTotalSeconds(it) } ?: zone
+                return t.atZone(z).toLocalDate()
+            }
+            val start = day(r.startTime ?: r.time, r.startZoneOffsetSeconds ?: r.zoneOffsetSeconds) ?: return emptyList()
+            val end = day(r.endTime, r.endZoneOffsetSeconds) ?: start
+            return generateSequence(start) { it.plusDays(1) }.takeWhile { it <= end }.take(400).toList()
+        }
+
+        /** [totals] plus a 0 of [metric] for each day in [from, to] that has none. */
+        fun withEmptyDays(
+            totals: List<WireAggregate>,
+            metric: String,
+            from: LocalDate,
+            to: LocalDate,
+            computedAt: String,
+        ): List<WireAggregate> {
+            val have = totals.mapNotNull { it.day }.toSet()
+            val zeros = generateSequence(from) { it.plusDays(1) }.takeWhile { it <= to }
+                .filter { it.toString() !in have }
+                .map { WireAggregate.dayTotal(metric, it, 0.0, computedAt) }
+                .toList()
+            return totals + zeros
+        }
+
         /** Sorted runs of consecutive days, so each run is one aggregate call. */
         fun contiguousRuns(days: Set<LocalDate>): List<List<LocalDate>> {
             val runs = mutableListOf<MutableList<LocalDate>>()

@@ -10,7 +10,10 @@ import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.FloorsClimbedRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
+import androidx.health.connect.client.records.HydrationRecord
 import androidx.health.connect.client.records.LeanBodyMassRecord
+import androidx.health.connect.client.records.MenstruationFlowRecord
+import androidx.health.connect.client.records.MenstruationPeriodRecord
 import androidx.health.connect.client.records.OxygenSaturationRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.RespiratoryRateRecord
@@ -36,6 +39,9 @@ import java.time.ZoneOffset
  * and units: `weight` and `mass` in grams, `percentage` 0-100,
  * `systolic`/`diastolic` mmHg, `level` mmol/L with `relation_to_meal`,
  * `temperature` °C. Heart rate, sleep and exercise have their own shapes.
+ * A menstruation flow record is an instant with `flow` as Health Connect
+ * codes it (0 unknown, 1 light, 2 medium, 3 heavy); a menstruation period is
+ * a span. The server turns both into cycle days.
  *
  * Only the record types the server takes are encoded ([SUPPORTED]); a type
  * the server lists later needs its shape here first.
@@ -47,6 +53,7 @@ object RecordEncoder {
         "RestingHeartRateRecord", "HeartRateVariabilityRmssdRecord", "OxygenSaturationRecord",
         "RespiratoryRateRecord", "BloodGlucoseRecord", "BodyTemperatureRecord", "Vo2MaxRecord",
         "HeartRateRecord", "SleepSessionRecord", "ExerciseSessionRecord",
+        "MenstruationFlowRecord", "MenstruationPeriodRecord",
     )
 
     /** Null for a record of a type the server doesn't take. */
@@ -97,6 +104,12 @@ object RecordEncoder {
                 .copy(stages = record.stages.map { WireStage(it.startTime.iso(), it.endTime.iso(), it.stage) })
             is ExerciseSessionRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
                 .copy(exerciseType = record.exerciseType)
+            is MenstruationFlowRecord -> base.copy(
+                time = record.time.iso(),
+                zoneOffsetSeconds = record.zoneOffset?.totalSeconds,
+                flow = record.flow,
+            )
+            is MenstruationPeriodRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
             // Summed types never go out as records, only as day totals; their
             // times tell the engine which days a change touched.
             is StepsRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
@@ -104,6 +117,7 @@ object RecordEncoder {
             is DistanceRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
             is TotalCaloriesBurnedRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
             is FloorsClimbedRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+            is HydrationRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
             else -> null
         }
     }
@@ -138,6 +152,9 @@ object RecordEncoder {
         is HeartRateRecord -> r.startTime
         is SleepSessionRecord -> r.startTime
         is ExerciseSessionRecord -> r.startTime
+        is MenstruationFlowRecord -> r.time
+        is MenstruationPeriodRecord -> r.startTime
+        is HydrationRecord -> r.startTime
         is StepsRecord -> r.startTime
         is ActiveCaloriesBurnedRecord -> r.startTime
         is DistanceRecord -> r.startTime

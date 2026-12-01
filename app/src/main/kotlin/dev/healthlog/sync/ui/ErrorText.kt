@@ -18,6 +18,7 @@ fun errorText(code: String): Int = when (code) {
     SyncError.APP_TOO_OLD -> R.string.error_app_too_old
     SyncError.RATE_LIMITED -> R.string.error_rate_limited
     SyncError.RESTORED -> R.string.error_restored
+    SyncError.SOME_NOT_ALLOWED -> R.string.error_no_permission
     else -> R.string.error_server
 }
 
@@ -34,6 +35,7 @@ fun errorTitle(code: String): Int = when (code) {
     SyncError.APP_TOO_OLD -> R.string.error_app_too_old_title
     SyncError.RATE_LIMITED -> R.string.error_rate_limited_title
     SyncError.RESTORED -> R.string.error_restored_title
+    SyncError.SOME_NOT_ALLOWED -> R.string.error_some_not_allowed_title
     else -> R.string.error_server_title
 }
 

@@ -127,7 +127,9 @@ data class BatchRequest(
  * One record. Spot readings set `time`, `zoneOffsetSeconds` and `fields`
  * (the export's column names and units); heart rate sets `samples`, sleep
  * `stages`, exercise `exerciseType`, all three with `start`/`end` and their
- * offsets. Fields a type doesn't have stay null and are left out.
+ * offsets. A menstruation flow record sets `time`, `zoneOffsetSeconds` and
+ * `flow`, a menstruation period `start`/`end` and their offsets. Fields a type
+ * doesn't have stay null and are left out.
  */
 @Serializable
 data class WireRecord(
@@ -147,6 +149,8 @@ data class WireRecord(
     val samples: List<WireSample>? = null,
     val stages: List<WireStage>? = null,
     val exerciseType: Int? = null,
+    /** `MenstruationFlowRecord.flow`: 0 unknown, 1 light, 2 medium, 3 heavy. */
+    val flow: Int? = null,
 )
 
 @Serializable
@@ -156,8 +160,8 @@ data class WireSample(val time: String, val bpm: Double)
 data class WireStage(val start: String, val end: String, val stage: Int)
 
 /**
- * A day total (`STEPS_COUNT_TOTAL`, `ACTIVE_CALORIES_TOTAL`, `DISTANCE_TOTAL`:
- * `day`, `value`, `computedAt`) or an hourly heart rate (`HEART_RATE_BPM`:
+ * A day total (`STEPS_COUNT_TOTAL`, `ACTIVE_CALORIES_TOTAL`, `DISTANCE_TOTAL`,
+ * `HYDRATION_VOLUME_TOTAL`: `day`, `value`, `computedAt`) or an hourly heart rate (`HEART_RATE_BPM`:
  * `hour`, `zoneOffsetSeconds`, `avg`, `min`, `max`).
  */
 @Serializable
@@ -179,6 +183,9 @@ data class WireAggregate(
         const val STEPS = "STEPS_COUNT_TOTAL"
         const val ACTIVE_CALORIES = "ACTIVE_CALORIES_TOTAL"
         const val DISTANCE = "DISTANCE_TOTAL"
+
+        /** Litres. A total of 0 removes the day's Health Connect water figure on the server. */
+        const val HYDRATION = "HYDRATION_VOLUME_TOTAL"
         const val HEART_RATE = "HEART_RATE_BPM"
 
         fun dayTotal(metric: String, day: java.time.LocalDate, value: Double, computedAt: String?) =

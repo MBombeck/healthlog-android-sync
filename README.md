@@ -82,11 +82,14 @@ Then the app opens Health Connect, where you choose the data types. It also asks
 
 ## What it syncs
 
-What the server takes, and it says so in its sync state, so the app needs no update when that list grows on the server side: weight, body fat and lean mass, blood pressure, resting heart rate, HRV (RMSSD), oxygen saturation, respiratory rate, blood glucose, body temperature and VO2 max as readings; heart rate as a series; sleep with its stages; exercise sessions; steps, active energy and distance as day totals. Hydration, nutrition and cycle data are not taken by the server yet.
+What the server takes, and it says so in its sync state, so the app needs no update when that list grows on the server side: weight, body fat and lean mass, blood pressure, resting heart rate, HRV (RMSSD), oxygen saturation, respiratory rate, blood glucose, body temperature and VO2 max as readings; heart rate as a series; sleep with its stages; exercise sessions; steps, active energy and distance as day totals. From HealthLog 1.50.0 on, also hydration as a day total (litres) and menstruation flow and period records, which become cycle days. Nutrition is not taken by the server yet.
 
 - The first run reads your full history, newest first, in small steps that survive restarts. If you start it from the app, it runs as a foreground service with a notification, so it keeps going when you close the app.
 - After that, the app only picks up what changed, using Health Connect's change log, including deletions.
 - Steps, active energy and distance go out as daily totals computed by Health Connect, so a phone and a watch are never counted twice. Heart rate older than 90 days goes out as hourly means.
+- Hydration goes out the same way, one total per local day. When a change or a deletion leaves a day without any water, the app sends 0 for it, so the day is cleared on the server too. The server stores it only while its Nutrients module is on, and cycle days only while cycle tracking is on.
+- A server older than 1.50 doesn't list hydration or the cycle types in its sync state, so the app doesn't read or send them. After the server update the next run picks them up, history included.
+- If you leave a data type out in Health Connect that the server takes, everything else still syncs. The app tells you once per type, not on every run; the access card shows the count.
 - The server decides how records map into HealthLog. When that mapping changes, the app doesn't need an update.
 - The app reads. It never writes to Health Connect. Exercise routes (GPS tracks) are not read.
 

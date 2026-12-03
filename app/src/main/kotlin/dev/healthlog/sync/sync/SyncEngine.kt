@@ -32,13 +32,18 @@ data class RunResult(
  *    after the server accepted the batch. An expired token (unused for 30
  *    days) leads to a full read since the last good sync, then a fresh token.
  * 3. The history is read newest first in windows of the server's
- *    `backfillWindowDays` (a week) down to the oldest
- *    record (or the server's history limit). Progress is stored after every
- *    page, so a run that stops resumes where it was.
+ *    `backfillWindowDays` (a week) down to the oldest record (or the server's
+ *    history limit), taking turns: every pass gives each unfinished type one
+ *    window, so the latest week of every type is on the server before any
+ *    type goes further back. Progress is stored after every page, so a run
+ *    that stops resumes where it was.
  *
  * Summed types go out as day totals. Heart rate older than the server's raw
  * window goes out as hourly means. A day the change log emptied of hydration
  * goes out as 0 ([RecordKind.clearsEmptyDays]).
+ *
+ * [onBackfillPass] is told after every pass how many of the run's types have
+ * their history complete, for the status screen.
  */
 class SyncEngine(
     private val source: HealthSource,
@@ -46,6 +51,7 @@ class SyncEngine(
     private val send: suspend (Batch) -> Unit,
     private val clock: () -> Instant = Instant::now,
     private val zone: ZoneId = ZoneId.systemDefault(),
+    private val onBackfillPass: suspend (done: Int, total: Int) -> Unit = { _, _ -> },
 ) {
     private var sentRecords = 0
     private var sentAggregates = 0
@@ -64,7 +70,6 @@ class SyncEngine(
         })
         val batcher = Batcher(server.limits, brake::send)
         val ctx = Ctx(batcher, skip, server, deadline)
-        var pending = false
         // Change logs first for every type, so recent data is never stuck
         // behind a long backfill.
         for (kind in kinds) {
@@ -73,10 +78,8 @@ class SyncEngine(
         }
         ctx.batcher.flush()
         ctx.batcher.phase = Phase.BACKFILL
-        for (kind in kinds) {
-            if (!backfill(kind, ctx)) pending = true
-        }
-        return RunResult(sentRecords, sentAggregates, sentDeletes, pending, brake.dropped)
+        val backfillPending = backfill(kinds, ctx)
+        return RunResult(sentRecords, sentAggregates, sentDeletes, backfillPending, brake.dropped)
     }
 
     private class Ctx(
@@ -141,17 +144,45 @@ class SyncEngine(
         }
     }
 
-    /** @return true when the backfill of this type is complete. */
-    private suspend fun backfill(kind: RecordKind, ctx: Ctx): Boolean {
+    private enum class Step { DONE, MORE, OUT_OF_TIME }
+
+    /**
+     * The history of all types, taking turns: each pass reads one window of
+     * every type that is not done, newest first. Reading one type to the
+     * beginning before the next starts left the latest days of the later
+     * types empty for hours.
+     *
+     * @return true when some backfill is left.
+     */
+    private suspend fun backfill(kinds: List<RecordKind>, ctx: Ctx): Boolean {
+        var open = kinds.filter { !store.load(it.name).backfillDone }
+        while (open.isNotEmpty()) {
+            val next = mutableListOf<RecordKind>()
+            for (kind in open) {
+                when (backfillWindow(kind, ctx)) {
+                    Step.DONE -> Unit
+                    Step.MORE -> next += kind
+                    Step.OUT_OF_TIME -> return true
+                }
+            }
+            onBackfillPass(kinds.size - next.size, kinds.size)
+            open = next
+        }
+        return false
+    }
+
+    /** One window of one type's history, from its stored cursor back. */
+    private suspend fun backfillWindow(kind: RecordKind, ctx: Ctx): Step {
         var st = store.load(kind.name)
-        if (st.backfillDone) return true
+        if (st.backfillDone) return Step.DONE
+        if (clock() >= ctx.deadline) return Step.OUT_OF_TIME
         val now = clock()
 
         if (st.backfillFloor == null) {
             val earliest = source.earliest(kind)
             if (earliest == null) {
                 store.save(kind.name, st.copy(backfillDone = true, backfillPageToken = null))
-                return true
+                return Step.DONE
             }
             val limit = ctx.server.historyFrom?.let(Instant::parse)
             val floor = startOfDay(listOfNotNull(earliest, limit).max())
@@ -163,10 +194,9 @@ class SyncEngine(
         val rawHeartRateFrom = ctx.server.rawHeartRateFrom?.let(Instant::parse)
             ?: now.minus(Duration.ofDays(ctx.server.rawHeartRateDays.toLong()))
         val windowDays = ctx.server.limits.backfillWindowDays.coerceIn(1, 31).toLong()
-        var cursor = Instant.ofEpochMilli(st.backfillCursor ?: startOfDay(now.plus(Duration.ofDays(1))).toEpochMilli())
+        val cursor = Instant.ofEpochMilli(st.backfillCursor ?: startOfDay(now.plus(Duration.ofDays(1))).toEpochMilli())
 
-        while (cursor > floor) {
-            if (clock() >= ctx.deadline) return false
+        if (cursor > floor) {
             var start = maxOf(cursor.atZone(zone).minusDays(windowDays).toInstant(), floor)
             if (kind.isHeartRate && cursor > rawHeartRateFrom && start < rawHeartRateFrom) start = rawHeartRateFrom
             // A half-read window resumes with the bounds its page token belongs to.
@@ -185,17 +215,17 @@ class SyncEngine(
                         pageToken = page.nextPageToken
                         st = st.copy(backfillPageToken = pageToken, backfillWindowStart = start.toEpochMilli())
                         store.save(kind.name, st)
-                        if (pageToken != null && clock() >= ctx.deadline) return false
+                        if (pageToken != null && clock() >= ctx.deadline) return Step.OUT_OF_TIME
                     } while (pageToken != null)
                 }
             }
             ctx.batcher.flush()
-            cursor = start
-            st = st.copy(backfillCursor = cursor.toEpochMilli(), backfillPageToken = null, backfillWindowStart = null)
+            st = st.copy(backfillCursor = start.toEpochMilli(), backfillPageToken = null, backfillWindowStart = null)
             store.save(kind.name, st)
+            if (start > floor) return Step.MORE
         }
         store.save(kind.name, st.copy(backfillDone = true, backfillPageToken = null))
-        return true
+        return Step.DONE
     }
 
     /** Everything of one type in [start, end), used after a token expired. */

@@ -100,8 +100,13 @@ class SyncEngineTest {
         val recordIds get() = batches.flatMap { it.records }.map { it.id }
     }
 
-    private fun engine(source: HealthSource, store: InMemorySyncStore, server: Server, clock: () -> Instant = { now }) =
-        SyncEngine(source, store, server::send, clock, zone)
+    private fun engine(
+        source: HealthSource,
+        store: InMemorySyncStore,
+        server: Server,
+        clock: () -> Instant = { now },
+        onPass: suspend (Int, Int) -> Unit = { _, _ -> },
+    ) = SyncEngine(source, store, server::send, clock, zone, onPass)
 
     /** A heart-rate series of [count] samples, one a second from [start]. */
     private fun series(id: String, start: Instant, count: Int): SourceRecord {
@@ -421,6 +426,75 @@ class SyncEngineTest {
         assertEquals(day.map { it.wire.id }, sent.flatMap { it.records }.map { it.id })
         assertEquals(288 * 60, sent.flatMap { it.records }.sumOf { it.samples!!.size })
         assertEquals(day.flatMap { it.wire.samples!! }, sent.flatMap { it.records }.flatMap { it.samples!! })
+    }
+
+    // ------------------------------------------------------------ first-import order
+
+    private fun twoTypesWithHistory() = FakeSource().apply {
+        records["WeightRecord"] = mutableListOf(rec("w-new", now.minus(Duration.ofDays(1))), rec("w-old", now.minus(Duration.ofDays(20))))
+        records["HeartRateRecord"] = mutableListOf(
+            rec("h-new", now.minus(Duration.ofDays(2)), kind = heartRate),
+            rec("h-old", now.minus(Duration.ofDays(15)), kind = heartRate),
+        )
+        // Steps since three weeks ago; the fake has a total for every day asked.
+        records["StepsRecord"] = mutableListOf(rec("s", now.minus(Duration.ofDays(20)), kind = steps))
+    }
+
+    @Test
+    fun `the first pass sends the newest week of every type before any type goes further back`() = runTest {
+        val source = twoTypesWithHistory()
+        val server = Server()
+        val afterPass = mutableListOf<Pair<List<String>, List<String>>>()
+        val progress = mutableListOf<Pair<Int, Int>>()
+        val kinds = listOf(weight, heartRate, steps)
+        val result = engine(source, InMemorySyncStore(), server, onPass = { done, total ->
+            afterPass += server.recordIds.toList() to server.batches.flatMap { it.aggregates }.mapNotNull { it.day }
+            progress += done to total
+        }).run(kinds, StateResponse(), far)
+
+        val (records, days) = afterPass.first()
+        assertEquals(listOf("w-new", "h-new"), records)
+        // The same week of steps, up to today.
+        assertEquals("2026-11-22", days.min())
+        assertEquals("2026-11-28", days.max())
+        assertFalse(result.backfillPending)
+        assertEquals(listOf("w-new", "h-new", "w-old", "h-old"), server.recordIds)
+        // Progress moves while the run goes and ends with every type done.
+        assertEquals(0 to 3, progress.first())
+        assertEquals(3 to 3, progress.last())
+        assertEquals(progress.map { it.first }.sorted(), progress.map { it.first })
+    }
+
+    @Test
+    fun `a run that stops after a pass resumes where it was and sends nothing twice`() = runTest {
+        val source = twoTypesWithHistory()
+        val store = InMemorySyncStore()
+        val server = Server()
+        val kinds = listOf(weight, heartRate, steps)
+        var time = now
+        val first = engine(source, store, server, clock = { time }, onPass = { _, _ -> time = far.plusSeconds(1) })
+            .run(kinds, StateResponse(), far)
+
+        assertTrue(first.backfillPending)
+        assertEquals(listOf("w-new", "h-new"), server.recordIds)
+        val cursor = Instant.parse("2026-11-22T00:00:00Z").toEpochMilli()
+        kinds.forEach {
+            val st = store.load(it.name)
+            assertFalse(st.backfillDone)
+            assertEquals(cursor, st.backfillCursor)
+        }
+
+        val readsBefore = source.calls.size
+        val second = engine(source, store, server).run(kinds, StateResponse(), far)
+
+        assertFalse(second.backfillPending)
+        assertEquals(listOf("w-new", "h-new", "w-old", "h-old"), server.recordIds)
+        val days = server.batches.flatMap { it.aggregates }.mapNotNull { it.day }
+        assertEquals(days.size, days.toSet().size)
+        // The second run never reads the week the first one finished.
+        val reread = source.calls.drop(readsBefore).filter { it.startsWith("read:") && it.contains(":2026-11-29T00:00:00Z:") }
+        assertTrue(reread.toString(), reread.isEmpty())
+        kinds.forEach { assertTrue(store.load(it.name).backfillDone) }
     }
 
     // ------------------------------------------------------------ origin

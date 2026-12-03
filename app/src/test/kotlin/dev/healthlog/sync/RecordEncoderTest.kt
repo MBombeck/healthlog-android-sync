@@ -2,16 +2,22 @@ package dev.healthlog.sync
 
 import androidx.health.connect.client.records.BloodGlucoseRecord
 import androidx.health.connect.client.records.BloodPressureRecord
+import androidx.health.connect.client.records.BodyWaterMassRecord
+import androidx.health.connect.client.records.BoneMassRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.FloorsClimbedRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.IntermenstrualBleedingRecord
 import androidx.health.connect.client.records.MealType
+import androidx.health.connect.client.records.MindfulnessSessionRecord
+import androidx.health.connect.client.records.NutritionRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.units.BloodGlucose
+import androidx.health.connect.client.units.Energy
 import androidx.health.connect.client.units.Mass
 import androidx.health.connect.client.units.Pressure
 import dev.healthlog.sync.api.BatchRequest
@@ -22,6 +28,7 @@ import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.api.WireJson
 import dev.healthlog.sync.api.WireDevice
 import dev.healthlog.sync.api.WireRecord
+import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.RecordEncoder
 import dev.healthlog.sync.health.RecordKinds
 import kotlinx.serialization.json.JsonObject
@@ -98,6 +105,110 @@ class RecordEncoderTest {
         // Only the model: the other key is left out, not sent as null.
         val o = json(device(Device(type = Device.TYPE_WATCH, model = "Galaxy Watch6")))
         assertEquals(setOf("model"), o["device"]!!.jsonObject.keys)
+    }
+
+    @Test
+    fun `body water and bone mass are spot readings in grams`() {
+        val water = BodyWaterMassRecord(time = t, zoneOffset = plusOne, mass = Mass.kilograms(41.2), metadata = Metadata.manualEntryWithId(uuid))
+        val w = json(RecordEncoder.encode(kind("BodyWaterMassRecord"), water)!!)
+        assertTrue(w.keys.toString(), w.keys.all { it in spotKeys })
+        assertEquals("BodyWaterMassRecord", w["type"]!!.jsonPrimitive.content)
+        assertEquals(setOf("body_water_mass"), w["fields"]!!.jsonObject.keys)
+        assertEquals(41_200.0, w["fields"]!!.jsonObject["body_water_mass"]!!.jsonPrimitive.double, 0.001)
+        assertEquals(t, RecordEncoder.startOf(water))
+
+        val bone = BoneMassRecord(time = t, zoneOffset = plusOne, mass = Mass.kilograms(3.1), metadata = Metadata.manualEntryWithId(uuid))
+        val b = json(RecordEncoder.encode(kind("BoneMassRecord"), bone)!!)
+        assertTrue(b.keys.toString(), b.keys.all { it in spotKeys })
+        assertEquals(setOf("mass"), b["fields"]!!.jsonObject.keys)
+        assertEquals(3_100.0, b["fields"]!!.jsonObject["mass"]!!.jsonPrimitive.double, 0.001)
+        assertEquals(t, RecordEncoder.startOf(bone))
+    }
+
+    @Test
+    fun `a mindfulness session is a span and nothing else`() {
+        val session = MindfulnessSessionRecord(
+            startTime = t, startZoneOffset = plusOne, endTime = t.plusSeconds(600), endZoneOffset = plusOne,
+            metadata = Metadata.manualEntryWithId(uuid),
+            mindfulnessSessionType = MindfulnessSessionRecord.MINDFULNESS_SESSION_TYPE_MEDITATION,
+            title = "Evening", notes = "private",
+        )
+        val o = json(RecordEncoder.encode(kind("MindfulnessSessionRecord"), session)!!)
+        assertEquals(spanKeys - setOf("package", "deviceType", "device"), o.keys - setOf("package"))
+        assertEquals("2026-11-28T06:50:00Z", o["end"]!!.jsonPrimitive.content)
+        assertEquals(t, RecordEncoder.startOf(session))
+        assertTrue(kind("MindfulnessSessionRecord").feature != null)
+    }
+
+    @Test
+    fun `a meal is a span with name, meal type and only the nutrients it has`() {
+        val meal = NutritionRecord(
+            startTime = t, startZoneOffset = plusOne, endTime = t.plusSeconds(900), endZoneOffset = plusOne,
+            metadata = Metadata.manualEntryWithId(uuid),
+            name = "  Porridge with berries ",
+            mealType = MealType.MEAL_TYPE_BREAKFAST,
+            energy = Energy.kilocalories(420.0),
+            protein = Mass.grams(14.0),
+            totalCarbohydrate = Mass.grams(62.5),
+            totalFat = Mass.grams(9.0),
+            sodium = Mass.milligrams(120.0),
+            vitaminC = Mass.milligrams(30.0),
+        )
+        val o = json(RecordEncoder.encode(kind("NutritionRecord"), meal)!!)
+
+        assertEquals(spanKeys - setOf("package", "deviceType", "device") + setOf("name", "mealType", "fields"), o.keys - setOf("package"))
+        assertEquals("Porridge with berries", o["name"]!!.jsonPrimitive.content)
+        assertEquals(MealType.MEAL_TYPE_BREAKFAST, o["mealType"]!!.jsonPrimitive.int)
+        val f = o["fields"]!!.jsonObject
+        assertEquals(setOf("energy", "protein", "total_carbohydrate", "total_fat", "sodium", "vitamin_c"), f.keys)
+        // Small calories and grams, as the export has them.
+        assertEquals(420_000.0, f["energy"]!!.jsonPrimitive.double, 0.001)
+        assertEquals(62.5, f["total_carbohydrate"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals(0.12, f["sodium"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals(0.03, f["vitamin_c"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals(t, RecordEncoder.startOf(meal))
+    }
+
+    @Test
+    fun `a meal with every nutrient stays inside the server's field limit and its name inside 400 characters`() {
+        val g = Mass.grams(1.0)
+        val meal = NutritionRecord(
+            startTime = t, startZoneOffset = null, endTime = t.plusSeconds(60), endZoneOffset = null,
+            metadata = Metadata.manualEntryWithId(uuid),
+            name = "n".repeat(1000),
+            energy = Energy.kilocalories(1.0), energyFromFat = Energy.kilocalories(1.0),
+            biotin = g, caffeine = g, calcium = g, chloride = g, cholesterol = g, chromium = g, copper = g,
+            dietaryFiber = g, folate = g, folicAcid = g, iodine = g, iron = g, magnesium = g, manganese = g,
+            molybdenum = g, monounsaturatedFat = g, niacin = g, pantothenicAcid = g, phosphorus = g,
+            polyunsaturatedFat = g, potassium = g, protein = g, riboflavin = g, saturatedFat = g, selenium = g,
+            sodium = g, sugar = g, thiamin = g, totalCarbohydrate = g, totalFat = g, transFat = g,
+            unsaturatedFat = g, vitaminA = g, vitaminB12 = g, vitaminB6 = g, vitaminC = g, vitaminD = g,
+            vitaminE = g, vitaminK = g, zinc = g,
+        )
+        val wire = RecordEncoder.encode(kind("NutritionRecord"), meal)!!
+        val expected = setOf(
+            "energy", "protein", "total_carbohydrate", "total_fat", "saturated_fat", "monounsaturated_fat",
+            "polyunsaturated_fat", "trans_fat", "unsaturated_fat", "sugar", "dietary_fiber", "cholesterol", "sodium",
+            "potassium", "caffeine", "calcium", "iron", "magnesium", "phosphorus", "zinc", "copper", "manganese",
+            "selenium", "chromium", "molybdenum", "iodine", "vitamin_a", "vitamin_b6", "vitamin_b12", "vitamin_c",
+            "vitamin_d", "vitamin_e", "vitamin_k", "thiamin", "riboflavin", "niacin", "pantothenic_acid", "biotin",
+            "folate",
+        )
+        assertEquals(expected, wire.fields!!.keys)
+        assertTrue(wire.fields!!.size <= 64)
+        assertEquals(400, wire.name!!.length)
+        assertNull(wire.mealType?.takeIf { it != MealType.MEAL_TYPE_UNKNOWN })
+    }
+
+    @Test
+    fun `floors climbed are a day total, never a record`() {
+        val floors = kind("FloorsClimbedRecord")
+        assertTrue(floors.summed)
+        val (name, metric) = HealthConnectSource.dailyMetric(floors)!!
+        assertEquals("FLOORS_CLIMBED_TOTAL", name)
+        assertEquals(FloorsClimbedRecord.FLOORS_CLIMBED_TOTAL, metric)
+        assertEquals(12.0, HealthConnectSource.toNumber(12.0), 0.0)
+        assertFalse(RecordEncoder.supports(floors))
     }
 
     @Test
@@ -262,6 +373,41 @@ class RecordEncoderTest {
         assertFalse(RecordKinds.wanted(kind("DistanceRecord"), state))
         assertFalse(RecordKinds.wanted(kind("FloorsClimbedRecord"), state))
         assertFalse(RecordKinds.wanted(kind("BloodPressureRecord"), state))
+        // Types the app can encode but this server doesn't list yet.
+        listOf("BodyWaterMassRecord", "BoneMassRecord", "MindfulnessSessionRecord", "NutritionRecord")
+            .forEach { assertFalse(it, RecordKinds.wanted(kind(it), state)) }
+    }
+
+    private val newTypes = listOf("BodyWaterMassRecord", "BoneMassRecord", "MindfulnessSessionRecord", "NutritionRecord")
+    private val serverWithNewTypes = StateResponse(
+        wantedTypes = listOf("WeightRecord") + newTypes,
+        wantedAggregates = listOf(WireAggregate.STEPS, WireAggregate.FLOORS),
+    )
+
+    @Test
+    fun `the new types are read once the server lists them`() {
+        val names = RecordKinds.select(RecordKinds.permissions(), serverWithNewTypes).kinds.map { it.name }
+        assertEquals((newTypes + listOf("FloorsClimbedRecord", "StepsRecord", "WeightRecord")).sorted(), names.sorted())
+    }
+
+    @Test
+    fun `a new type the user has not allowed is left out and named once, the rest syncs`() {
+        val denied = listOf("NutritionRecord", "BoneMassRecord", "FloorsClimbedRecord").map { kind(it).readPermission }.toSet()
+        val s = RecordKinds.select(RecordKinds.permissions() - denied, serverWithNewTypes)
+        val names = s.kinds.map { it.name }
+
+        assertEquals(listOf("BodyWaterMassRecord", "MindfulnessSessionRecord", "StepsRecord", "WeightRecord"), names.sorted())
+        assertEquals(setOf("NutritionRecord", "BoneMassRecord", "FloorsClimbedRecord"), s.missing)
+        // The notice goes out for types not named before, and never twice.
+        assertEquals(s.missing, SyncError.untold(s.missing, told = emptySet()))
+        assertTrue(SyncError.untold(s.missing, told = s.missing).isEmpty())
+    }
+
+    @Test
+    fun `a phone without mindfulness neither reads it nor counts it as missing`() {
+        val s = RecordKinds.select(emptySet(), serverWithNewTypes) { it.feature == null }
+        assertFalse("MindfulnessSessionRecord" in s.missing)
+        assertTrue("NutritionRecord" in s.missing)
     }
 
     @Test

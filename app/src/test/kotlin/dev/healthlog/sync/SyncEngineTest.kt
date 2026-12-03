@@ -3,6 +3,7 @@ package dev.healthlog.sync
 import dev.healthlog.sync.api.Limits
 import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireAggregate
+import dev.healthlog.sync.api.WireDevice
 import dev.healthlog.sync.api.WireRecord
 import dev.healthlog.sync.api.WireSample
 import dev.healthlog.sync.health.ChangesPage
@@ -420,5 +421,31 @@ class SyncEngineTest {
         assertEquals(day.map { it.wire.id }, sent.flatMap { it.records }.map { it.id })
         assertEquals(288 * 60, sent.flatMap { it.records }.sumOf { it.samples!!.size })
         assertEquals(day.flatMap { it.wire.samples!! }, sent.flatMap { it.records }.flatMap { it.samples!! })
+    }
+
+    // ------------------------------------------------------------ origin
+
+    private fun withDevice(id: String) = SourceRecord(
+        WireRecord(
+            type = "WeightRecord", id = id, dataOrigin = "com.example", deviceType = 2,
+            device = WireDevice("Withings", "Body+"), time = now.minus(Duration.ofDays(1)).toString(),
+        ),
+    )
+
+    @Test
+    fun `maker and model go out only to a server that announces record-origin`() = runTest {
+        val old = Server()
+        engine(FakeSource().apply { records["WeightRecord"] = mutableListOf(withDevice("a")) }, InMemorySyncStore(), old)
+            .run(listOf(weight), StateResponse(), far)
+        val plain = old.batches.flatMap { it.records }.single()
+        assertNull(plain.device)
+        // Package and device class were always part of the contract.
+        assertEquals("com.example", plain.dataOrigin)
+        assertEquals(2, plain.deviceType)
+
+        val new = Server()
+        engine(FakeSource().apply { records["WeightRecord"] = mutableListOf(withDevice("a")) }, InMemorySyncStore(), new)
+            .run(listOf(weight), StateResponse(capabilities = listOf("record-origin")), far)
+        assertEquals(WireDevice("Withings", "Body+"), new.batches.flatMap { it.records }.single().device)
     }
 }

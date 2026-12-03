@@ -91,7 +91,20 @@ data class StateResponse(
     val historyFrom: String? = null,
     val tokenExpiresAt: String? = null,
     val limits: Limits = Limits(),
-)
+    /**
+     * What this server understands beyond the first contract. Requests are
+     * strict, so a field an older server doesn't know is only sent when its
+     * capability is listed here.
+     */
+    val capabilities: List<String> = emptyList(),
+) {
+    /** Records may carry `device`. */
+    val takesOrigin: Boolean get() = RECORD_ORIGIN in capabilities
+
+    companion object {
+        const val RECORD_ORIGIN = "record-origin"
+    }
+}
 
 /** Defaults are the server's own limits. */
 @Serializable
@@ -141,6 +154,8 @@ data class WireRecord(
     val type: String,
     @SerialName("package") val dataOrigin: String? = null,
     val deviceType: Int? = null,
+    /** Maker and model of the device that measured. Only for a server with [StateResponse.RECORD_ORIGIN]. */
+    val device: WireDevice? = null,
     val lastModified: String? = null,
     val time: String? = null,
     val zoneOffsetSeconds: Int? = null,
@@ -155,6 +170,9 @@ data class WireRecord(
     /** `MenstruationFlowRecord.flow`: 0 unknown, 1 light, 2 medium, 3 heavy. */
     val flow: Int? = null,
 )
+
+@Serializable
+data class WireDevice(val manufacturer: String? = null, val model: String? = null)
 
 @Serializable
 data class WireSample(val time: String, val bpm: Double)

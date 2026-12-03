@@ -23,9 +23,12 @@ import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
+import androidx.health.connect.client.records.metadata.Device
+import dev.healthlog.sync.api.WireDevice
 import dev.healthlog.sync.api.WireRecord
 import dev.healthlog.sync.api.WireSample
 import dev.healthlog.sync.api.WireStage
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.time.Instant
@@ -42,6 +45,9 @@ import java.time.ZoneOffset
  * A menstruation flow record is an instant with `flow` as Health Connect
  * codes it (0 unknown, 1 light, 2 medium, 3 heavy); a menstruation period is
  * a span. The server turns both into cycle days.
+ *
+ * Every record carries where it came from: the writing app's package, the
+ * device class, and the device's maker and model when Health Connect has them.
  *
  * Only the record types the server takes are encoded ([SUPPORTED]); a type
  * the server lists later needs its shape here first.
@@ -66,6 +72,7 @@ object RecordEncoder {
             type = kind.name,
             dataOrigin = m.dataOrigin.packageName.takeIf { it.isNotEmpty() },
             deviceType = m.device?.type,
+            device = origin(m.device),
             lastModified = m.lastModifiedTime.iso(),
         )
         return when (record) {
@@ -122,7 +129,18 @@ object RecordEncoder {
         }
     }
 
-    private fun WireRecord.spot(time: Instant, offset: ZoneOffset?, fields: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) =
+    /** Maker and model, trimmed and capped; null when Health Connect has neither. */
+    private fun origin(device: Device?): WireDevice? {
+        fun clean(s: String?) = s?.trim()?.take(MAX_DEVICE_TEXT)?.takeIf { it.isNotEmpty() }
+        val manufacturer = clean(device?.manufacturer)
+        val model = clean(device?.model)
+        return if (manufacturer == null && model == null) null else WireDevice(manufacturer, model)
+    }
+
+    /** The server's cap on a device's maker or model. */
+    private const val MAX_DEVICE_TEXT = 64
+
+    private fun WireRecord.spot(time: Instant, offset: ZoneOffset?, fields: JsonObjectBuilder.() -> Unit) =
         copy(time = time.iso(), zoneOffsetSeconds = offset?.totalSeconds, fields = buildJsonObject(fields))
 
     private fun WireRecord.span(start: Instant, startOffset: ZoneOffset?, end: Instant, endOffset: ZoneOffset?) =

@@ -16,6 +16,10 @@ data class Batch(
     val phase: String = Phase.LIVE,
 )
 
+/** The same batch without the devices' maker and model, for a server that doesn't take them. */
+fun Batch.withoutOrigin(): Batch =
+    if (records.none { it.device != null }) this else copy(records = records.map { it.copy(device = null) })
+
 /**
  * Collects items and sends them in batches that stay inside the server's
  * limits: item count, heart-rate samples and body size. One batch is in flight

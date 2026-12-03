@@ -20,6 +20,7 @@ import dev.healthlog.sync.api.Phase
 import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.api.WireJson
+import dev.healthlog.sync.api.WireDevice
 import dev.healthlog.sync.api.WireRecord
 import dev.healthlog.sync.health.RecordEncoder
 import dev.healthlog.sync.health.RecordKinds
@@ -46,7 +47,7 @@ class RecordEncoderTest {
     private val uuid = "0b7f3c2a-1d4e-4f5a-9b8c-7d6e5f4a3b2c"
     private fun kind(name: String) = RecordKinds.byName(name)!!
 
-    private val common = setOf("id", "type", "package", "deviceType", "lastModified")
+    private val common = setOf("id", "type", "package", "deviceType", "device", "lastModified")
     private val spotKeys = common + setOf("time", "zoneOffsetSeconds", "fields")
     private val spanKeys = common + setOf("start", "end", "startZoneOffsetSeconds", "endZoneOffsetSeconds")
 
@@ -70,6 +71,33 @@ class RecordEncoderTest {
         assertEquals(3600, o["zoneOffsetSeconds"]!!.jsonPrimitive.int)
         assertEquals(Device.TYPE_SCALE, o["deviceType"]!!.jsonPrimitive.int)
         assertEquals(82_350.0, o["fields"]!!.jsonObject["weight"]!!.jsonPrimitive.double, 0.001)
+        // Where it came from: the scale's maker and model next to its class.
+        assertEquals(setOf("manufacturer", "model"), o["device"]!!.jsonObject.keys)
+        assertEquals("Withings", o["device"]!!.jsonObject["manufacturer"]!!.jsonPrimitive.content)
+        assertEquals("Body+", o["device"]!!.jsonObject["model"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `maker and model are trimmed, capped and left out when Health Connect has neither`() {
+        fun device(d: Device?) = RecordEncoder.encode(
+            kind("WeightRecord"),
+            WeightRecord(
+                time = t, zoneOffset = plusOne, weight = Mass.kilograms(80.0),
+                metadata = if (d == null) Metadata.manualEntryWithId(uuid) else Metadata.autoRecordedWithId(uuid, d),
+            ),
+        )!!
+
+        assertNull(device(null).device)
+        // A device class alone is no origin; the class already goes out as deviceType.
+        assertNull(device(Device(type = Device.TYPE_WATCH)).device)
+        assertNull(device(Device(type = Device.TYPE_WATCH, manufacturer = "  ", model = "")).device)
+        assertEquals(WireDevice(model = "Galaxy Watch6"), device(Device(type = Device.TYPE_WATCH, manufacturer = " ", model = " Galaxy Watch6 ")).device)
+        val long = device(Device(type = Device.TYPE_WATCH, manufacturer = "m".repeat(200), model = "x".repeat(65))).device!!
+        assertEquals(64, long.manufacturer!!.length)
+        assertEquals(64, long.model!!.length)
+        // Only the model: the other key is left out, not sent as null.
+        val o = json(device(Device(type = Device.TYPE_WATCH, model = "Galaxy Watch6")))
+        assertEquals(setOf("model"), o["device"]!!.jsonObject.keys)
     }
 
     @Test
@@ -124,6 +152,8 @@ class RecordEncoderTest {
         val o = json(RecordEncoder.encode(kind("HeartRateRecord"), record)!!)
 
         assertTrue(o.keys.toString(), o.keys.all { it in spanKeys + "samples" })
+        // A watch without maker or model: no device object at all.
+        assertFalse("device" in o)
         assertEquals("2026-11-28T06:40:00Z", o["start"]!!.jsonPrimitive.content)
         assertEquals("2026-11-28T06:42:00Z", o["end"]!!.jsonPrimitive.content)
         val samples = o["samples"]!!.jsonArray
@@ -232,6 +262,17 @@ class RecordEncoderTest {
         assertFalse(RecordKinds.wanted(kind("DistanceRecord"), state))
         assertFalse(RecordKinds.wanted(kind("FloorsClimbedRecord"), state))
         assertFalse(RecordKinds.wanted(kind("BloodPressureRecord"), state))
+    }
+
+    @Test
+    fun `the state's capabilities decide whether records may carry their device`() {
+        assertFalse(StateResponse().takesOrigin)
+        val state = WireJson.decodeFromString(
+            StateResponse.serializer(),
+            """{"wantedTypes":["WeightRecord"],"capabilities":["record-origin","something-newer"]}""",
+        )
+        assertTrue(state.takesOrigin)
+        assertFalse(StateResponse(capabilities = listOf("something-else")).takesOrigin)
     }
 
     @Test

@@ -55,7 +55,9 @@ class SyncEngine(
         sentRecords = 0; sentAggregates = 0; sentDeletes = 0
         val skip = server.skipPackages.toSet()
         val brake = RefusalBrake({ batch ->
-            send(batch)
+            // The one place that decides whether maker and model go out: a
+            // server that does not announce them refuses the unknown key.
+            send(if (server.takesOrigin) batch else batch.withoutOrigin())
             sentRecords += batch.records.size
             sentAggregates += batch.aggregates.size
             sentDeletes += batch.deletes.size

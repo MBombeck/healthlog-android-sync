@@ -59,7 +59,7 @@ class MainActivity : ComponentActivity() {
                     permissions = permissions,
                     onPair = { server, code -> app.pair(server, code) },
                     actions = MainActions(
-                        onSyncNow = { SyncWorker.syncNow(this) },
+                        onSyncNow = { lifecycleScope.launch { SyncWorker.syncNow(this@MainActivity) } },
                         // One contract for both: on Android 9 to 13 it opens the Play Store
                         // app's permission screen, on 14 and later the system's.
                         onPermissions = { requestPermissions.launch(RecordKinds.permissions()) },
@@ -112,7 +112,7 @@ class MainActivity : ComponentActivity() {
             // and use the moment in front for a sync.
             SyncWorker.schedulePeriodic(this@MainActivity)
             // Behind the Health Connect gate the screen already says what is wrong.
-            if (permissions.value.readiness == Readiness.READY) SyncWorker.syncNow(this@MainActivity)
+            if (permissions.value.readiness == Readiness.READY) SyncWorker.syncOnOpen(this@MainActivity)
             askForNotificationsOnce()
         }
     }

@@ -263,7 +263,27 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 .enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, request)
         }
 
-        fun syncNow(context: Context) = enqueue(context, TRIGGER_MANUAL, delaySeconds = 0)
+        /**
+         * The user asked for a sync. A manual run that is still waiting is
+         * replaced; one that is running is left alone.
+         */
+        suspend fun syncNow(context: Context) {
+            val running = WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(ONE_TIME).first()
+                .any { it.state == WorkInfo.State.RUNNING }
+            enqueue(context, TRIGGER_MANUAL, delaySeconds = 0, manual = manualPolicy(tapped = true, running = running))
+        }
+
+        /**
+         * The app came to the front. A run that is already waiting or running
+         * stays as it is: opening the app must never cancel a first import
+         * that is at work in its foreground service.
+         */
+        fun syncOnOpen(context: Context) =
+            enqueue(context, TRIGGER_MANUAL, delaySeconds = 0, manual = manualPolicy(tapped = false, running = false))
+
+        /** REPLACE only for a tap while no manual run is running; everything else keeps what is there. */
+        fun manualPolicy(tapped: Boolean, running: Boolean): ExistingWorkPolicy =
+            if (tapped && !running) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
 
         /**
          * True while a sync is actually running, whichever request started it.
@@ -277,18 +297,23 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 .distinctUntilChanged()
         }
 
-        private fun enqueue(context: Context, trigger: String, delaySeconds: Long) {
+        private fun enqueue(
+            context: Context,
+            trigger: String,
+            delaySeconds: Long,
+            manual: ExistingWorkPolicy = ExistingWorkPolicy.KEEP,
+        ) {
             val request = OneTimeWorkRequestBuilder<SyncWorker>()
                 .setConstraints(networkConstraint)
                 .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
                 .setInputData(workDataOf(KEY_TRIGGER to trigger))
                 .build()
-            // A tap replaces a waiting manual run. Follow-up runs (backfill,
+            // Manual runs follow [manualPolicy]. Follow-up runs (backfill,
             // Retry-After) queue behind the one that scheduled them.
             val wm = WorkManager.getInstance(context)
             if (trigger == TRIGGER_MANUAL) {
-                wm.enqueueUniqueWork(ONE_TIME, ExistingWorkPolicy.REPLACE, request)
+                wm.enqueueUniqueWork(ONE_TIME, manual, request)
             } else {
                 wm.enqueueUniqueWork(CONTINUE, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
             }

@@ -148,6 +148,17 @@ class BackgroundHardeningTest {
     }
 
     @Test
+    fun `opening the app never replaces a run, a tap only one that is not running`() {
+        val keep = androidx.work.ExistingWorkPolicy.KEEP
+        val replace = androidx.work.ExistingWorkPolicy.REPLACE
+        // REPLACE cancels the work it replaces, a running first import included.
+        assertEquals(keep, dev.healthlog.sync.sync.SyncWorker.manualPolicy(tapped = false, running = false))
+        assertEquals(keep, dev.healthlog.sync.sync.SyncWorker.manualPolicy(tapped = false, running = true))
+        assertEquals(keep, dev.healthlog.sync.sync.SyncWorker.manualPolicy(tapped = true, running = true))
+        assertEquals(replace, dev.healthlog.sync.sync.SyncWorker.manualPolicy(tapped = true, running = false))
+    }
+
+    @Test
     fun `a restored pairing without its key is orphaned, an unanswered keystore decides nothing`() {
         assertTrue(SyncError.isOrphaned("sealed", keyPresent = false))
         assertFalse(SyncError.isOrphaned("sealed", keyPresent = true))

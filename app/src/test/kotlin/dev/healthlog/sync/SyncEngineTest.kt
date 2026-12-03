@@ -158,6 +158,35 @@ class SyncEngineTest {
     }
 
     @Test
+    fun `backfill counts what it sent per type, also across a run that resumes`() = runTest {
+        val source = FakeSource(pageSize = 1)
+        source.records["WeightRecord"] = mutableListOf(
+            rec("a", now.minus(Duration.ofHours(30))),
+            rec("b", now.minus(Duration.ofDays(10))),
+            rec("c", now.minus(Duration.ofDays(20))),
+        )
+        val store = InMemorySyncStore()
+        val server = Server(failAt = 2)
+        runCatching { engine(source, store, server).run(listOf(weight), StateResponse(), far) }
+        assertEquals(1L, store.load("WeightRecord").backfillSent)
+
+        engine(source, store, server).run(listOf(weight), StateResponse(), far)
+        assertEquals(3L, store.load("WeightRecord").backfillSent)
+        assertEquals(server.recordIds.size.toLong(), store.load("WeightRecord").backfillSent)
+    }
+
+    @Test
+    fun `day totals count toward the backfill of a summed type`() = runTest {
+        val source = FakeSource().apply { records["StepsRecord"] = mutableListOf(rec("s", now.minus(Duration.ofDays(2)), kind = steps)) }
+        val store = InMemorySyncStore()
+        val server = Server()
+        engine(source, store, server).run(listOf(steps), StateResponse(), far)
+        val totals = server.batches.flatMap { it.aggregates }.size.toLong()
+        assertTrue(totals > 0)
+        assertEquals(totals, store.load("StepsRecord").backfillSent)
+    }
+
+    @Test
     fun `history limit from the server stops the backfill early`() = runTest {
         val source = FakeSource()
         source.records["WeightRecord"] = mutableListOf(rec("recent", now.minus(Duration.ofDays(3))), rec("ancient", now.minus(Duration.ofDays(400))))

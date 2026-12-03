@@ -147,7 +147,7 @@ A tag `vX.Y.Z` on `main` starts the [release workflow](.github/workflows/release
 | One bad record never blocks the rest | [`sync/RefusalBrake.kt`](app/src/main/kotlin/dev/healthlog/sync/sync/RefusalBrake.kt) |
 | Background run (WorkManager) | [`sync/SyncWorker.kt`](app/src/main/kotlin/dev/healthlog/sync/sync/SyncWorker.kt) |
 
-Each run first drains the change log of every allowed type, then continues the history backfill for a few minutes. A change token only moves forward after the server confirmed the batch, so an interrupted run simply repeats, and the server dedupes by the Health Connect record id. Sync progress belongs to one pairing: a run that is still going when you disconnect or pair with another account can't send under the new one. If the server refuses a batch as malformed, the app splits it until the one bad record is alone and skips only that record; the status screen says how many were skipped.
+Each run first drains the change log of every allowed type, then continues the history backfill for a few minutes. A change token only moves forward after the server confirmed the batch, so an interrupted run simply repeats, and the server dedupes by the Health Connect record id. Sync progress belongs to one pairing: a run that is still going when you disconnect or pair with another account can't send under the new one. If the server refuses a batch as malformed, the app splits it until the one bad record is alone and skips only that record; the status screen says how many were skipped. While the first import runs, the status screen lists each data type with a tick once its history is in, or the number of entries sent so far; the list goes away when every type is done.
 
 ## Feedback and contributing
 

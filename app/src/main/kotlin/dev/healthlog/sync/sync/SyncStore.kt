@@ -5,7 +5,9 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.healthlog.sync.api.WireJson
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 
 /**
@@ -14,7 +16,8 @@ import kotlinx.serialization.Serializable
  * The change token moves only after the server answered 2xx for everything
  * read with the previous one. The backfill walks backwards from [backfillCursor]
  * to [backfillFloor] in weekly windows; [backfillPageToken] resumes a window
- * that a run left half done.
+ * that a run left half done. [backfillSent] counts what the backfill handed
+ * to the server, for the progress list of the first import.
  */
 @Serializable
 data class TypeState(
@@ -25,6 +28,7 @@ data class TypeState(
     val backfillPageToken: String? = null,
     val backfillWindowStart: Long? = null,
     val backfillDone: Boolean = false,
+    val backfillSent: Long = 0,
 )
 
 interface SyncStore {
@@ -57,11 +61,15 @@ class DataStoreSyncStore(private val context: Context) : SyncStore {
         context.syncDataStore.edit { it[key(type)] = WireJson.encodeToString(TypeState.serializer(), state) }
     }
 
-    override suspend fun all(): Map<String, TypeState> =
-        context.syncDataStore.data.first().asMap().mapNotNull { (k, v) ->
+    override suspend fun all(): Map<String, TypeState> = states().first()
+
+    /** What [all] returns, as it changes. */
+    fun states(): Flow<Map<String, TypeState>> = context.syncDataStore.data.map { p ->
+        p.asMap().mapNotNull { (k, v) ->
             val name = k.name.removePrefix("type:")
             runCatching { name to WireJson.decodeFromString(TypeState.serializer(), v as String) }.getOrNull()
         }.toMap()
+    }
 
     override suspend fun clear() {
         context.syncDataStore.edit { it.clear() }
@@ -75,10 +83,14 @@ class DataStoreSyncStore(private val context: Context) : SyncStore {
  * removes every scope.
  */
 class ScopedSyncStore(private val inner: SyncStore, private val scope: String) : SyncStore {
-    private val prefix = "$scope/"
-    override suspend fun load(type: String) = inner.load(prefix + type)
-    override suspend fun save(type: String, state: TypeState) = inner.save(prefix + type, state)
-    override suspend fun all(): Map<String, TypeState> =
-        inner.all().filterKeys { it.startsWith(prefix) }.mapKeys { it.key.removePrefix(prefix) }
+    override suspend fun load(type: String) = inner.load("$scope/$type")
+    override suspend fun save(type: String, state: TypeState) = inner.save("$scope/$type", state)
+    override suspend fun all(): Map<String, TypeState> = of(inner.all(), scope)
     override suspend fun clear() = inner.clear()
+
+    companion object {
+        /** The states of [scope] among [states] of every scope, keyed by type. */
+        fun of(states: Map<String, TypeState>, scope: String): Map<String, TypeState> =
+            states.filterKeys { it.startsWith("$scope/") }.mapKeys { it.key.removePrefix("$scope/") }
+    }
 }

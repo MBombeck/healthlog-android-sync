@@ -236,25 +236,37 @@ class SyncEngine(
             // A half-read window resumes with the bounds its page token belongs to.
             if (st.backfillPageToken != null) st.backfillWindowStart?.let { start = Instant.ofEpochMilli(it) }
 
-            when {
+            // Raw pages count as they go; totals and hourly means with the window.
+            val windowSent = when {
                 kind.summed -> sendDays(kind, ctx, start, cursor)
                 kind.isHeartRate && cursor <= rawHeartRateFrom ->
-                    source.hourlyHeartRate(start, cursor).forEach { ctx.batcher.add(it) }
+                    source.hourlyHeartRate(start, cursor).onEach { ctx.batcher.add(it) }.size
                 else -> {
                     var pageToken = st.backfillPageToken
                     do {
                         val page = source.read(kind, start, cursor, pageToken)
-                        page.records.filter { it.wire.dataOrigin !in ctx.skip }.forEach { ctx.batcher.add(it) }
+                        val records = page.records.filter { it.wire.dataOrigin !in ctx.skip }
+                        records.forEach { ctx.batcher.add(it) }
                         ctx.batcher.flush()
                         pageToken = page.nextPageToken
-                        st = st.copy(backfillPageToken = pageToken, backfillWindowStart = start.toEpochMilli())
+                        st = st.copy(
+                            backfillPageToken = pageToken,
+                            backfillWindowStart = start.toEpochMilli(),
+                            backfillSent = st.backfillSent + records.size,
+                        )
                         store.save(kind.name, st)
                         if (pageToken != null && clock() >= ctx.deadline) return Step.OUT_OF_TIME
                     } while (pageToken != null)
+                    0
                 }
             }
             ctx.batcher.flush()
-            st = st.copy(backfillCursor = start.toEpochMilli(), backfillPageToken = null, backfillWindowStart = null)
+            st = st.copy(
+                backfillCursor = start.toEpochMilli(),
+                backfillPageToken = null,
+                backfillWindowStart = null,
+                backfillSent = st.backfillSent + windowSent,
+            )
             store.save(kind.name, st)
             if (start > floor) return Step.MORE
         }
@@ -276,11 +288,12 @@ class SyncEngine(
         } while (pageToken != null)
     }
 
-    private suspend fun sendDays(kind: RecordKind, ctx: Ctx, start: Instant, end: Instant, clearEmpty: Boolean = false) {
+    /** @return how many day totals went to the batcher. */
+    private suspend fun sendDays(kind: RecordKind, ctx: Ctx, start: Instant, end: Instant, clearEmpty: Boolean = false): Int {
         val from = start.atZone(zone).toLocalDate()
         val to = end.minusMillis(1).atZone(zone).toLocalDate()
-        if (to < from) return
-        dayTotals(kind, from, to, clearEmpty).forEach { ctx.batcher.add(it) }
+        if (to < from) return 0
+        return dayTotals(kind, from, to, clearEmpty).onEach { ctx.batcher.add(it) }.size
     }
 
     /**

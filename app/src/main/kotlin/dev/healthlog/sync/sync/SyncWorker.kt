@@ -81,6 +81,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             // leave "No data allowed" on the screen through a whole first import.
             state.clearError()
             Notifier.clearProblem(applicationContext)
+            state.recordImportTypes(kinds.map { it.name }.toSet())
 
             // A first import the user started gets a foreground service, so it
             // keeps going when the app is closed and isn't cut at ten minutes.

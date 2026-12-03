@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
                     status = app.appState.status,
                     running = SyncWorker.running(this),
                     online = Connectivity.online(this),
+                    importProgress = app.importProgress,
                     pairingLink = link,
                     permissions = permissions,
                     onPair = { server, code -> app.pair(server, code) },

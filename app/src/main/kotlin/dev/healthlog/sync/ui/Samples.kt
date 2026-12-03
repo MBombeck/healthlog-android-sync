@@ -7,6 +7,7 @@ import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.health.Readiness
 import dev.healthlog.sync.health.RecordKinds
+import dev.healthlog.sync.sync.TypeProgress
 import dev.healthlog.sync.ui.theme.HealthLogTheme
 
 /**
@@ -42,13 +43,28 @@ object Samples {
         batteryUnrestricted = true,
     )
 
+    /** A first import part way through: some types in, the rest counting. */
+    private val importing = listOf(
+        TypeProgress("BloodPressureRecord", done = true, sent = 1_284),
+        TypeProgress("HeartRateRecord", done = false, sent = 48_210),
+        TypeProgress("SleepSessionRecord", done = false, sent = 412),
+        TypeProgress("StepsRecord", done = true, sent = 1_906),
+        TypeProgress("WeightRecord", done = true, sent = 731),
+        TypeProgress("OxygenSaturationRecord", done = false, sent = 0),
+    )
+
     @Composable
     private fun Pairing(server: String = "", code: String = "", problem: SyncApp.PairResult? = null, notice: String? = null) =
         PairingContent(server, code, {}, {}, busy = false, problem = problem, notice = notice, onConnect = {}, onPrivacy = {})
 
     @Composable
-    private fun Paired(s: Status = synced, p: PermissionSummary = granted, confirm: Boolean = false, online: Boolean = true) =
-        StatusContent(s, p, MainActions(), online = online, now = NOW, confirmDisconnect = confirm)
+    private fun Paired(
+        s: Status = synced,
+        p: PermissionSummary = granted,
+        confirm: Boolean = false,
+        online: Boolean = true,
+        rows: List<TypeProgress> = emptyList(),
+    ) = StatusContent(s, p, MainActions(), online = online, importRows = rows, now = NOW, confirmDisconnect = confirm)
 
     val all = listOf(
         ScreenSample("01-pair-scan") { Pairing() },
@@ -57,7 +73,7 @@ object Samples {
         ScreenSample("04-pair-not-offered") { Pairing(SERVER, CODE, problem = SyncApp.PairResult.NotSupported) },
         ScreenSample("05-status-synced") { Paired() },
         ScreenSample("06-status-first-import") {
-            Paired(synced.copy(backfillPending = true, backfillDone = total * 3 / 8, backfillTotal = total))
+            Paired(synced.copy(backfillPending = true, backfillDone = 3, backfillTotal = importing.size), rows = importing)
         },
         ScreenSample("07-status-offline") { Paired(synced.copy(lastError = SyncError.OFFLINE), online = false) },
         ScreenSample("08-status-battery") { Paired(p = granted.copy(batteryUnrestricted = false)) },
@@ -72,8 +88,8 @@ object Samples {
         ScreenSample("17-error-health-connect-unsupported") { HealthConnectGateContent(Readiness.UNSUPPORTED, paired = false, MainActions()) },
         ScreenSample("18-status-syncing") {
             StatusContent(
-                synced.copy(lastSuccessAt = null, backfillPending = true, backfillDone = total / 8, backfillTotal = total),
-                granted, MainActions(), running = true, now = NOW,
+                synced.copy(lastSuccessAt = null, backfillPending = true, backfillDone = 3, backfillTotal = importing.size),
+                granted, MainActions(), running = true, importRows = importing, now = NOW,
             )
         },
     )

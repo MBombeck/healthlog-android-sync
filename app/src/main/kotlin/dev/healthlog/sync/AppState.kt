@@ -80,6 +80,13 @@ object SyncError {
     fun isOrphaned(sealedToken: String?, keyPresent: Boolean?): Boolean =
         sealedToken != null && keyPresent == false
 
+    /**
+     * The code for a read Health Connect refused in the middle of a run. With
+     * background reading off that is the reason (the app left the foreground);
+     * otherwise a data type was revoked.
+     */
+    fun forRefusedRead(backgroundGranted: Boolean): String = if (backgroundGranted) NO_PERMISSION else NO_BACKGROUND
+
     /** Types in [missing] the user was not told about yet. */
     fun untold(missing: Set<String>, told: Set<String>): Set<String> = missing - told
 }

@@ -131,6 +131,12 @@ class BackgroundHardeningTest {
     }
 
     @Test
+    fun `a refused read is put down to background reading when that is what is missing`() {
+        assertEquals(SyncError.NO_BACKGROUND, SyncError.forRefusedRead(backgroundGranted = false))
+        assertEquals(SyncError.NO_PERMISSION, SyncError.forRefusedRead(backgroundGranted = true))
+    }
+
+    @Test
     fun `a restored pairing without its key is orphaned, an unanswered keystore decides nothing`() {
         assertTrue(SyncError.isOrphaned("sealed", keyPresent = false))
         assertFalse(SyncError.isOrphaned("sealed", keyPresent = true))

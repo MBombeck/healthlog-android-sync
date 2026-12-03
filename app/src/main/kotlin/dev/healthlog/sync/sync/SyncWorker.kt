@@ -152,9 +152,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 else -> { state.recordError(SyncError.SERVER); Result.failure() }
             }
         } catch (e: SecurityException) {
-            // A permission was revoked while running. Progress up to the last
+            // A permission was revoked while running, or the app left the
+            // foreground without background reading. Progress up to the last
             // accepted batch is stored; the next run reads what is still allowed.
-            fail(state, SyncError.NO_PERMISSION, Result.success())
+            fail(state, SyncError.forRefusedRead(backgroundGranted(client)), Result.success())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -177,6 +178,15 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         state.recordError(code)
         if (state.claimNotification(code)) Notifier.problem(applicationContext, code)
         return result
+    }
+
+    /** Asked again after a refused read, because the grant may have changed during the run. */
+    private suspend fun backgroundGranted(client: HealthConnectClient): Boolean = try {
+        RecordKinds.BACKGROUND in client.permissionController.getGrantedPermissions()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        true
     }
 
     private suspend fun runInForeground(): Boolean = try {

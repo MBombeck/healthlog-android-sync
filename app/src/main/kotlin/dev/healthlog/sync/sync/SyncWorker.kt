@@ -105,7 +105,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     if (!response.settled()) throw ApiException.RetryLater(200, null)
                 },
             )
-            val result = engine.run(kinds, serverState, deadline = Instant.now().plus(budget))
+            val result = engine.run(
+                kinds, serverState,
+                deadline = Instant.now().plus(budget),
+                history = RecordKinds.HISTORY in granted,
+            )
             if (state.pairingId() != pairing.id) return Result.success()
             state.recordSuccess(
                 at = System.currentTimeMillis(),
@@ -121,7 +125,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             if (state.claimMissingNotice(selection.missing)) {
                 Notifier.problem(applicationContext, SyncError.SOME_NOT_ALLOWED)
             }
-            if (result.backfillPending) enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = 60)
+            if (result.pending) enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = 60)
             Result.success()
         } catch (e: PairingChanged) {
             Result.success()

@@ -522,4 +522,77 @@ class SyncEngineTest {
             .run(listOf(weight), StateResponse(capabilities = listOf("record-origin")), far)
         assertEquals(WireDevice("Withings", "Body+"), new.batches.flatMap { it.records }.single().device)
     }
+
+    // ------------------------------------------------------------ change log edge cases
+
+    @Test
+    fun `an expired token without the history permission re-reads no further back than Health Connect allows`() = runTest {
+        for (kind in listOf(weight, steps)) {
+            val source = FakeSource()
+            val store = InMemorySyncStore()
+            store.save(kind.name, TypeState(changesToken = "old", lastSyncedAt = now.minus(Duration.ofDays(45)).toEpochMilli(), backfillDone = true))
+            source.expire += "old"
+            source.readFloor = now.minus(Duration.ofDays(30))
+            source.records[kind.name] = mutableListOf(
+                rec("lost", now.minus(Duration.ofDays(40)), kind),
+                rec("recent", now.minus(Duration.ofDays(5)), kind),
+            )
+            val server = Server()
+            engine(source, store, server).run(listOf(kind), StateResponse(), far, history = false)
+
+            // The read went through, so the fresh token is stored and the type moves on.
+            assertEquals("t1", store.load(kind.name).changesToken)
+            assertEquals(now.toEpochMilli(), store.load(kind.name).lastSyncedAt)
+            if (kind == weight) {
+                assertEquals(listOf("recent"), server.recordIds)
+                assertTrue(source.calls.any { it.startsWith("read:WeightRecord:${now.minus(Duration.ofDays(30))}:") })
+            } else {
+                // Day totals start with the first whole day inside the 30 days.
+                assertEquals("2026-10-30", server.batches.flatMap { it.aggregates }.mapNotNull { it.day }.min())
+            }
+        }
+    }
+
+    @Test
+    fun `with the history permission an expired token still re-reads everything since the last sync`() = runTest {
+        val source = FakeSource()
+        val store = InMemorySyncStore()
+        val lastSync = now.minus(Duration.ofDays(45))
+        store.save("WeightRecord", TypeState(changesToken = "old", lastSyncedAt = lastSync.toEpochMilli(), backfillDone = true))
+        source.expire += "old"
+        engine(source, store, Server()).run(listOf(weight), StateResponse(), far, history = true)
+        assertTrue(source.calls.any { it.startsWith("read:WeightRecord:${lastSync.minus(Duration.ofHours(1))}:") })
+    }
+
+    @Test
+    fun `a long change log stops at the deadline, keeps its token and is finished by the next run`() = runTest {
+        val source = FakeSource()
+        val store = InMemorySyncStore()
+        store.save("WeightRecord", TypeState(changesToken = "c0", lastSyncedAt = now.toEpochMilli(), backfillDone = true))
+        store.save("StepsRecord", TypeState(changesToken = "s0", lastSyncedAt = now.toEpochMilli(), backfillDone = true))
+        source.changes["WeightRecord"] = ArrayDeque(
+            listOf(
+                ChangesPage(listOf(rec("one", now)), emptyList(), "c1", hasMore = true),
+                ChangesPage(listOf(rec("two", now)), emptyList(), "c2", hasMore = true),
+                ChangesPage(listOf(rec("three", now)), emptyList(), "c3", hasMore = false),
+            ),
+        )
+        val server = Server()
+        var time = now
+        // Time is up once the first page is on the server.
+        val send: suspend (Batch) -> Unit = { server.send(it); time = far.plusSeconds(1) }
+        val first = SyncEngine(source, store, send, { time }, zone).run(listOf(weight, steps), StateResponse(), far)
+
+        assertTrue(first.changesPending)
+        assertTrue(first.pending)
+        assertEquals(listOf("one"), server.recordIds)
+        assertEquals("c1", store.load("WeightRecord").changesToken)
+        // The type behind was not touched.
+        assertFalse(source.calls.any { it.startsWith("changes:StepsRecord") })
+
+        val second = engine(source, store, server).run(listOf(weight, steps), StateResponse(), far)
+        assertFalse(second.pending)
+        assertEquals(listOf("one", "two", "three"), server.recordIds)
+        assertEquals("c3", store.load("WeightRecord").changesToken)
+    }
 }

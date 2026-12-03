@@ -21,7 +21,12 @@ data class RunResult(
     val backfillPending: Boolean,
     /** Items the server refused one by one and that were dropped, see [RefusalBrake]. */
     val dropped: Int = 0,
-)
+    /** A change log was not read to its end because the run hit its deadline. */
+    val changesPending: Boolean = false,
+) {
+    /** Work is left that a follow-up run should pick up soon. */
+    val pending: Boolean get() = backfillPending || changesPending
+}
 
 /**
  * One sync run over the given types:
@@ -57,7 +62,11 @@ class SyncEngine(
     private var sentAggregates = 0
     private var sentDeletes = 0
 
-    suspend fun run(kinds: List<RecordKind>, server: StateResponse, deadline: Instant): RunResult {
+    /**
+     * [history] says whether the user allowed reading further back than 30
+     * days; without it a read that reaches further is refused by Health Connect.
+     */
+    suspend fun run(kinds: List<RecordKind>, server: StateResponse, deadline: Instant, history: Boolean = true): RunResult {
         sentRecords = 0; sentAggregates = 0; sentDeletes = 0
         val skip = server.skipPackages.toSet()
         val brake = RefusalBrake({ batch ->
@@ -69,17 +78,27 @@ class SyncEngine(
             sentDeletes += batch.deletes.size
         })
         val batcher = Batcher(server.limits, brake::send)
-        val ctx = Ctx(batcher, skip, server, deadline)
+        val ctx = Ctx(batcher, skip, server, deadline, history)
         // Change logs first for every type, so recent data is never stuck
         // behind a long backfill.
+        var changesPending = false
         for (kind in kinds) {
             ensureToken(kind)
-            drainChanges(kind, ctx)
+            if (!drainChanges(kind, ctx)) {
+                changesPending = true
+                break
+            }
         }
         ctx.batcher.flush()
         ctx.batcher.phase = Phase.BACKFILL
-        val backfillPending = backfill(kinds, ctx)
-        return RunResult(sentRecords, sentAggregates, sentDeletes, backfillPending, brake.dropped)
+        // Out of time in the change logs: the types behind have no token yet,
+        // and history is never read before the token is taken.
+        val backfillPending = if (changesPending) {
+            kinds.any { !store.load(it.name).backfillDone }
+        } else {
+            backfill(kinds, ctx)
+        }
+        return RunResult(sentRecords, sentAggregates, sentDeletes, backfillPending, brake.dropped, changesPending)
     }
 
     private class Ctx(
@@ -87,6 +106,7 @@ class SyncEngine(
         val skip: Set<String>,
         val server: StateResponse,
         val deadline: Instant,
+        val history: Boolean,
     )
 
     private suspend fun ensureToken(kind: RecordKind) {
@@ -104,19 +124,29 @@ class SyncEngine(
         )
     }
 
-    private suspend fun drainChanges(kind: RecordKind, ctx: Ctx) {
+    /** @return false when the run's time was up before the change log was read to its end. */
+    private suspend fun drainChanges(kind: RecordKind, ctx: Ctx): Boolean {
         var st = store.load(kind.name)
-        var token = st.changesToken ?: return
+        var token = st.changesToken ?: return true
         while (true) {
             val page = source.changes(kind, token)
             val now = clock()
             if (page.expired) {
                 val fresh = source.changesToken(kind)
-                val since = Instant.ofEpochMilli(st.lastSyncedAt ?: now.toEpochMilli()).minus(Duration.ofHours(1))
+                var since = Instant.ofEpochMilli(st.lastSyncedAt ?: now.toEpochMilli()).minus(Duration.ofHours(1))
+                // Without the history permission Health Connect refuses a read
+                // that reaches further back than 30 days. The fresh token would
+                // then never be stored and the type would stay stuck for good.
+                if (!ctx.history) {
+                    val reach = now.minus(REACH_WITHOUT_HISTORY)
+                    // Day totals are asked from the start of a local day, so
+                    // they begin with the first day that lies inside the reach.
+                    if (since < reach) since = if (kind.summed) startOfDay(reach.plus(Duration.ofDays(1))) else reach
+                }
                 readRange(kind, ctx, since, now)
                 ctx.batcher.flush()
                 store.save(kind.name, st.copy(changesToken = fresh, lastSyncedAt = now.toEpochMilli()))
-                return
+                return true
             }
             if (kind.summed) {
                 val days = page.upserts.flatMap { localDays(it.wire, zone) }.toMutableSet()
@@ -140,7 +170,11 @@ class SyncEngine(
             )
             store.save(kind.name, st)
             token = page.nextToken
-            if (!page.hasMore) return
+            if (!page.hasMore) return true
+            // A long change log (weeks without a run) must not run into
+            // WorkManager's ten minutes. The token is stored per page, so the
+            // next run carries on from here.
+            if (clock() >= ctx.deadline) return false
         }
     }
 
@@ -265,6 +299,9 @@ class SyncEngine(
         instant.atZone(zone).toLocalDate().atStartOfDay(zone).toInstant()
 
     companion object {
+        /** How far back Health Connect lets the app read without the history permission. */
+        val REACH_WITHOUT_HISTORY: Duration = Duration.ofDays(30)
+
         /**
          * Local days a record touches, in the record's own offset when it has
          * one, else in [zone]. A span that ends exactly at midnight touches the

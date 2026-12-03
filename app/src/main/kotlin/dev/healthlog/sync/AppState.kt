@@ -80,6 +80,23 @@ object SyncError {
     fun isOrphaned(sealedToken: String?, keyPresent: Boolean?): Boolean =
         sealedToken != null && keyPresent == false
 
+    /** Problems the app waits out by itself; a later run gets past them without the user. */
+    val transient = setOf(OFFLINE, SERVER, RATE_LIMITED)
+
+    /**
+     * The error the status card shows for the stored [code], or null. The
+     * stored code is what the last failed run met, not how things stand: a run
+     * at work has got past a transient problem, and "waiting for the network"
+     * is only true while the phone has no network the sync may use, which is
+     * the one thing that holds the queued run back.
+     */
+    fun shown(code: String?, running: Boolean, online: Boolean): String? = when {
+        code == null -> null
+        running && code in transient -> null
+        code == OFFLINE && online -> null
+        else -> code
+    }
+
     /**
      * The code for a read Health Connect refused in the middle of a run. With
      * background reading off that is the reason (the app left the foreground);

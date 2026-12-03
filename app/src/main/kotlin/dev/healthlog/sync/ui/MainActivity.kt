@@ -23,6 +23,7 @@ import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.api.PairingLink
 import dev.healthlog.sync.health.RecordKinds
+import dev.healthlog.sync.sync.Connectivity
 import dev.healthlog.sync.sync.Notifier
 import dev.healthlog.sync.sync.SyncWorker
 import dev.healthlog.sync.ui.theme.HealthLogTheme
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
                 MainScreen(
                     status = app.appState.status,
                     running = SyncWorker.running(this),
+                    online = Connectivity.online(this),
                     pairingLink = link,
                     permissions = permissions,
                     onPair = { server, code -> app.pair(server, code) },

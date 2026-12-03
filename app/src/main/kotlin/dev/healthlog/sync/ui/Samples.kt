@@ -47,8 +47,8 @@ object Samples {
         PairingContent(server, code, {}, {}, busy = false, problem = problem, notice = notice, onConnect = {}, onPrivacy = {})
 
     @Composable
-    private fun Paired(s: Status = synced, p: PermissionSummary = granted, confirm: Boolean = false) =
-        StatusContent(s, p, MainActions(), now = NOW, confirmDisconnect = confirm)
+    private fun Paired(s: Status = synced, p: PermissionSummary = granted, confirm: Boolean = false, online: Boolean = true) =
+        StatusContent(s, p, MainActions(), online = online, now = NOW, confirmDisconnect = confirm)
 
     val all = listOf(
         ScreenSample("01-pair-scan") { Pairing() },
@@ -59,7 +59,7 @@ object Samples {
         ScreenSample("06-status-first-import") {
             Paired(synced.copy(backfillPending = true, backfillDone = total * 3 / 8, backfillTotal = total))
         },
-        ScreenSample("07-status-offline") { Paired(synced.copy(lastError = SyncError.OFFLINE)) },
+        ScreenSample("07-status-offline") { Paired(synced.copy(lastError = SyncError.OFFLINE), online = false) },
         ScreenSample("08-status-battery") { Paired(p = granted.copy(batteryUnrestricted = false)) },
         ScreenSample("09-access-partial") { Paired(p = granted.copy(grantedTypes = total * 2 / 3)) },
         ScreenSample("10-access-background-history-off") { Paired(p = granted.copy(background = false, history = false)) },

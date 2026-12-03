@@ -73,6 +73,7 @@ data class MainActions(
 fun MainScreen(
     status: Flow<Status>,
     running: Flow<Boolean>,
+    online: Flow<Boolean>,
     pairingLink: StateFlow<PairingLink?>,
     permissions: StateFlow<PermissionSummary>,
     onPair: suspend (String, String) -> SyncApp.PairResult,
@@ -81,13 +82,14 @@ fun MainScreen(
     val current by status.collectAsState(initial = null)
     val perms by permissions.collectAsState()
     val syncing by running.collectAsState(initial = false)
+    val connected by online.collectAsState(initial = true)
     val s = current
     when {
         s == null -> Page {}
         // Without a Health Connect that can read in the background and the
         // full history, the app does nothing else, paired or not.
         perms.readiness != Readiness.READY -> HealthConnectGateContent(perms.readiness, s.paired, actions)
-        s.paired -> StatusContent(s, perms, actions, running = syncing)
+        s.paired -> StatusContent(s, perms, actions, running = syncing, online = connected)
         else -> PairingRoute(s.lastError, pairingLink, onPair, actions)
     }
 }
@@ -229,7 +231,8 @@ fun HealthConnectGateContent(
 
 /**
  * The paired phone: how the sync stands, what it may read, and the settings.
- * [running] is whether a sync is at work right now. [now] and
+ * [running] is whether a sync is at work right now, [online] whether the
+ * phone has a network the sync may use. [now] and
  * [confirmDisconnect] are there for previews and screenshots.
  */
 @Composable
@@ -238,13 +241,14 @@ fun StatusContent(
     perms: PermissionSummary,
     actions: MainActions,
     running: Boolean = false,
+    online: Boolean = true,
     now: Long = System.currentTimeMillis(),
     confirmDisconnect: Boolean = false,
 ) {
     var confirm by rememberSaveable { mutableStateOf(confirmDisconnect) }
     Page {
         PageHeader(stringResource(R.string.app_name), s.server?.let(::hostOf))
-        StatusCard(s, running, actions, now)
+        StatusCard(s, running, online, actions, now)
         AccessCard(perms, actions)
         if (!perms.batteryUnrestricted) {
             HLCard {
@@ -268,8 +272,8 @@ fun StatusContent(
 }
 
 @Composable
-private fun StatusCard(s: Status, running: Boolean, actions: MainActions, now: Long) {
-    val error = s.lastError
+private fun StatusCard(s: Status, running: Boolean, online: Boolean, actions: MainActions, now: Long) {
+    val error = SyncError.shown(s.lastError, running, online)
     HLCard {
         when {
             error != null -> CardTitle(stringResource(errorTitle(error)), stringResource(errorText(error)), errorTone(error))

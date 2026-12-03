@@ -20,8 +20,10 @@ import dev.healthlog.sync.health.HealthConnectGate
 import dev.healthlog.sync.health.Readiness
 import androidx.lifecycle.lifecycleScope
 import dev.healthlog.sync.SyncApp
+import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.api.PairingLink
 import dev.healthlog.sync.health.RecordKinds
+import dev.healthlog.sync.sync.Notifier
 import dev.healthlog.sync.sync.SyncWorker
 import dev.healthlog.sync.ui.theme.HealthLogTheme
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,6 +54,7 @@ class MainActivity : ComponentActivity() {
             HealthLogTheme {
                 MainScreen(
                     status = app.appState.status,
+                    running = SyncWorker.running(this),
                     pairingLink = link,
                     permissions = permissions,
                     onPair = { server, code -> app.pair(server, code) },
@@ -136,16 +139,27 @@ class MainActivity : ComponentActivity() {
         // The gate opens at once; the permission counts follow.
         permissions.value = permissions.value.copy(readiness = Readiness.READY, batteryUnrestricted = unrestricted)
         lifecycleScope.launch {
-            val granted = HealthConnectClient.getOrCreate(this@MainActivity)
-                .permissionController.getGrantedPermissions()
-            permissions.value = PermissionSummary(
+            val client = HealthConnectClient.getOrCreate(this@MainActivity)
+            val granted = client.permissionController.getGrantedPermissions()
+            // Only the types this phone's Health Connect has, so the count can
+            // reach its total on a phone without mindfulness or skin temperature.
+            val kinds = RecordKinds.all.filter { RecordKinds.isAvailable(it, client.features) }
+            val summary = PermissionSummary(
                 readiness = Readiness.READY,
-                grantedTypes = RecordKinds.all.count { it.readPermission in granted },
-                totalTypes = RecordKinds.all.size,
+                grantedTypes = kinds.count { it.readPermission in granted },
+                totalTypes = kinds.size,
                 background = RecordKinds.BACKGROUND in granted,
                 history = RecordKinds.HISTORY in granted,
                 batteryUnrestricted = unrestricted,
             )
+            permissions.value = summary
+            // An error about permissions that are granted by now goes at once,
+            // not when the next run gets round to it.
+            val appState = app.appState
+            if (SyncError.settledByPermissions(appState.lastError(), summary.grantedTypes > 0, summary.background)) {
+                appState.clearError()
+                Notifier.clearProblem(this@MainActivity)
+            }
         }
     }
 }

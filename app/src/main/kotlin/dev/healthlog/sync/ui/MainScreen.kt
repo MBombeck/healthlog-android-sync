@@ -72,6 +72,7 @@ data class MainActions(
 @Composable
 fun MainScreen(
     status: Flow<Status>,
+    running: Flow<Boolean>,
     pairingLink: StateFlow<PairingLink?>,
     permissions: StateFlow<PermissionSummary>,
     onPair: suspend (String, String) -> SyncApp.PairResult,
@@ -79,13 +80,14 @@ fun MainScreen(
 ) {
     val current by status.collectAsState(initial = null)
     val perms by permissions.collectAsState()
+    val syncing by running.collectAsState(initial = false)
     val s = current
     when {
         s == null -> Page {}
         // Without a Health Connect that can read in the background and the
         // full history, the app does nothing else, paired or not.
         perms.readiness != Readiness.READY -> HealthConnectGateContent(perms.readiness, s.paired, actions)
-        s.paired -> StatusContent(s, perms, actions)
+        s.paired -> StatusContent(s, perms, actions, running = syncing)
         else -> PairingRoute(s.lastError, pairingLink, onPair, actions)
     }
 }
@@ -227,20 +229,22 @@ fun HealthConnectGateContent(
 
 /**
  * The paired phone: how the sync stands, what it may read, and the settings.
- * [now] and [confirmDisconnect] are there for previews and screenshots.
+ * [running] is whether a sync is at work right now. [now] and
+ * [confirmDisconnect] are there for previews and screenshots.
  */
 @Composable
 fun StatusContent(
     s: Status,
     perms: PermissionSummary,
     actions: MainActions,
+    running: Boolean = false,
     now: Long = System.currentTimeMillis(),
     confirmDisconnect: Boolean = false,
 ) {
     var confirm by rememberSaveable { mutableStateOf(confirmDisconnect) }
     Page {
         PageHeader(stringResource(R.string.app_name), s.server?.let(::hostOf))
-        StatusCard(s, actions, now)
+        StatusCard(s, running, actions, now)
         AccessCard(perms, actions)
         if (!perms.batteryUnrestricted) {
             HLCard {
@@ -264,11 +268,15 @@ fun StatusContent(
 }
 
 @Composable
-private fun StatusCard(s: Status, actions: MainActions, now: Long) {
+private fun StatusCard(s: Status, running: Boolean, actions: MainActions, now: Long) {
     val error = s.lastError
     HLCard {
         when {
             error != null -> CardTitle(stringResource(errorTitle(error)), stringResource(errorText(error)), errorTone(error))
+            running -> CardTitle(
+                stringResource(R.string.status_running),
+                stringResource(if (s.backfillPending) R.string.status_backfill_text else R.string.status_running_text),
+            )
             s.lastSuccessAt == null -> CardTitle(stringResource(R.string.status_never), stringResource(R.string.status_never_text))
             s.backfillPending -> CardTitle(stringResource(R.string.status_backfill), stringResource(R.string.status_backfill_text))
             else -> CardTitle(
@@ -276,7 +284,9 @@ private fun StatusCard(s: Status, actions: MainActions, now: Long) {
                 DateUtils.getRelativeTimeSpanString(s.lastSuccessAt, now, DateUtils.MINUTE_IN_MILLIS).toString(),
             )
         }
-        if (s.lastSuccessAt != null && s.backfillPending && s.backfillTotal > 0) {
+        // The total is only known once a run has been through the types, also
+        // during the very first one, which has no last success yet.
+        if (s.backfillPending && s.backfillTotal > 0) {
             Progress(s.backfillDone.toFloat() / s.backfillTotal)
             Text(
                 stringResource(R.string.status_backfill_progress, s.backfillDone, s.backfillTotal),
@@ -297,7 +307,7 @@ private fun StatusCard(s: Status, actions: MainActions, now: Long) {
             SyncError.HEALTH_CONNECT_OUTDATED -> PrimaryButton(stringResource(R.string.hc_update), actions.onInstallHealthConnect)
             SyncError.HEALTH_CONNECT_UNSUPPORTED -> Unit
             SyncError.APP_TOO_OLD -> Unit
-            else -> PrimaryButton(stringResource(R.string.sync_now), actions.onSyncNow)
+            else -> PrimaryButton(stringResource(R.string.sync_now), actions.onSyncNow, enabled = !running)
         }
     }
 }

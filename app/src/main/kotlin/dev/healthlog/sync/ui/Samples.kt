@@ -70,6 +70,12 @@ object Samples {
         ScreenSample("15-privacy") { PrivacyContent() },
         ScreenSample("16-error-health-connect-outdated") { HealthConnectGateContent(Readiness.FEATURES_MISSING, paired = true, MainActions()) },
         ScreenSample("17-error-health-connect-unsupported") { HealthConnectGateContent(Readiness.UNSUPPORTED, paired = false, MainActions()) },
+        ScreenSample("18-status-syncing") {
+            StatusContent(
+                synced.copy(lastSuccessAt = null, backfillPending = true, backfillDone = total / 8, backfillTotal = total),
+                granted, MainActions(), running = true, now = NOW,
+            )
+        },
     )
 }
 
@@ -93,3 +99,4 @@ private fun Show(i: Int) = HealthLogTheme { Samples.all[i].content() }
 @PreviewLightDark @Composable private fun Privacy() = Show(14)
 @PreviewLightDark @Composable private fun ErrorHealthConnectOutdated() = Show(15)
 @PreviewLightDark @Composable private fun ErrorHealthConnectUnsupported() = Show(16)
+@PreviewLightDark @Composable private fun StatusSyncing() = Show(17)

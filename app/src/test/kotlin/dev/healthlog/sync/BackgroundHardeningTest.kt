@@ -137,6 +137,17 @@ class BackgroundHardeningTest {
     }
 
     @Test
+    fun `a permission error goes as soon as the permission is there, other errors wait for a run`() {
+        assertTrue(SyncError.settledByPermissions(SyncError.NO_PERMISSION, anyTypeGranted = true, backgroundGranted = false))
+        assertFalse(SyncError.settledByPermissions(SyncError.NO_PERMISSION, anyTypeGranted = false, backgroundGranted = true))
+        assertTrue(SyncError.settledByPermissions(SyncError.NO_BACKGROUND, anyTypeGranted = false, backgroundGranted = true))
+        assertFalse(SyncError.settledByPermissions(SyncError.NO_BACKGROUND, anyTypeGranted = true, backgroundGranted = false))
+        assertFalse(SyncError.settledByPermissions(SyncError.UNAUTHORIZED, anyTypeGranted = true, backgroundGranted = true))
+        assertFalse(SyncError.settledByPermissions(SyncError.OFFLINE, anyTypeGranted = true, backgroundGranted = true))
+        assertFalse(SyncError.settledByPermissions(null, anyTypeGranted = true, backgroundGranted = true))
+    }
+
+    @Test
     fun `a restored pairing without its key is orphaned, an unanswered keystore decides nothing`() {
         assertTrue(SyncError.isOrphaned("sealed", keyPresent = false))
         assertFalse(SyncError.isOrphaned("sealed", keyPresent = true))

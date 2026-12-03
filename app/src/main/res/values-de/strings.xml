@@ -18,6 +18,8 @@
     <string name="status_synced">Synchronisiert</string>
     <string name="status_never">Noch nicht synchronisiert</string>
     <string name="status_never_text">Der erste Abgleich startet gleich.</string>
+    <string name="status_running">Synchronisierung läuft</string>
+    <string name="status_running_text">Sucht nach neuen Daten.</string>
     <string name="status_backfill">Erstimport läuft</string>
     <string name="status_backfill_text">Frühere Daten kommen im Hintergrund nach.</string>
     <string name="status_backfill_progress">%1$d von %2$d Datentypen fertig</string>

@@ -22,6 +22,8 @@
     <string name="status_synced">Synced</string>
     <string name="status_never">Not synced yet</string>
     <string name="status_never_text">The first sync starts in a moment.</string>
+    <string name="status_running">Syncing</string>
+    <string name="status_running_text">Checking for new data.</string>
     <string name="status_backfill">First import running</string>
     <string name="status_backfill_text">Earlier data moves over in the background.</string>
     <string name="status_backfill_progress">%1$d of %2$d data types done</string>

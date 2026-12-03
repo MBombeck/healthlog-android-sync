@@ -130,6 +130,15 @@ object RecordKinds {
     fun byName(name: String): RecordKind? = all.firstOrNull { it.name == name }
 
     /**
+     * Whether this phone's Health Connect has the type. Mindfulness and skin
+     * temperature came later and are missing on an older Health Connect, where
+     * their permission can never be granted.
+     */
+    fun isAvailable(kind: RecordKind, features: HealthConnectFeatures): Boolean =
+        kind.feature == null ||
+            features.getFeatureStatus(kind.feature) == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+
+    /**
      * Whether a run reads this type for the server: a summed type when the
      * server takes its day total, any other when the server lists the type and
      * the app knows its shape.

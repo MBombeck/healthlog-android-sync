@@ -87,6 +87,16 @@ object SyncError {
      */
     fun forRefusedRead(backgroundGranted: Boolean): String = if (backgroundGranted) NO_PERMISSION else NO_BACKGROUND
 
+    /**
+     * Whether the permissions as they are now settle the stored error [code],
+     * so the status need not wait for the next run to stop showing it.
+     */
+    fun settledByPermissions(code: String?, anyTypeGranted: Boolean, backgroundGranted: Boolean): Boolean = when (code) {
+        NO_PERMISSION -> anyTypeGranted
+        NO_BACKGROUND -> backgroundGranted
+        else -> false
+    }
+
     /** Types in [missing] the user was not told about yet. */
     fun untold(missing: Set<String>, told: Set<String>): Set<String> = missing - told
 }
@@ -242,6 +252,28 @@ class AppState(private val context: Context) {
 
     suspend fun recordError(code: String) {
         context.appDataStore.edit { it[Keys.lastError] = code }
+    }
+
+    suspend fun lastError(): String? = context.appDataStore.data.first()[Keys.lastError]
+
+    /**
+     * Forgets the stored error and that it was notified. Called as soon as a
+     * run is past its checks, not only when it ends: a first import takes long,
+     * and the status would show a problem that is already solved all that time.
+     */
+    suspend fun clearError() {
+        context.appDataStore.edit {
+            it.remove(Keys.lastError)
+            it.remove(Keys.lastNotified)
+        }
+    }
+
+    /** How far the first import is, written while it runs. */
+    suspend fun recordBackfillProgress(done: Int, total: Int) {
+        context.appDataStore.edit {
+            it[Keys.backfillDone] = done
+            it[Keys.backfillTotal] = total
+        }
     }
 
     /** Forget token, server and sync progress. Data on the server stays. */

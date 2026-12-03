@@ -39,7 +39,24 @@ class Batcher(
     private val byteBudget get() = (limits.maxBytes * 0.9).toInt()
     private val count get() = records.size + aggregates.size + deletes.size
 
+    /**
+     * A heart-rate series with more samples than one batch takes (a workout
+     * with a reading every second) goes out in parts: records with the same
+     * id, times and origin, each with at most `maxSamples` samples. The server
+     * keys its rows by record id and sample time, so the parts join up there.
+     * Sent whole, the server would refuse it as too large every time.
+     */
     suspend fun add(record: SourceRecord) {
+        val series = record.wire.samples
+        val max = limits.maxSamples.coerceAtLeast(1)
+        if (series != null && series.size > max) {
+            for (part in series.chunked(max)) addOne(SourceRecord(record.wire.copy(samples = part), part.size))
+        } else {
+            addOne(record)
+        }
+    }
+
+    private suspend fun addOne(record: SourceRecord) {
         val size = WireJson.encodeToString(WireRecord.serializer(), record.wire).length + 1
         makeRoom(size, record.samples)
         records += record.wire

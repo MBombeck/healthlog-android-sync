@@ -4,6 +4,7 @@ import dev.healthlog.sync.api.Limits
 import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.api.WireRecord
+import dev.healthlog.sync.api.WireSample
 import dev.healthlog.sync.health.ChangesPage
 import dev.healthlog.sync.health.HealthSource
 import dev.healthlog.sync.health.RecordKind
@@ -14,6 +15,7 @@ import dev.healthlog.sync.sync.Batch
 import dev.healthlog.sync.sync.Batcher
 import dev.healthlog.sync.sync.InMemorySyncStore
 import dev.healthlog.sync.sync.SyncEngine
+import dev.healthlog.sync.sync.TypeState
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,6 +46,9 @@ class SyncEngineTest {
         var tokens = 0
         var expire = mutableSetOf<String>()
 
+        /** Health Connect without the history permission: a read that starts before this is refused. */
+        var readFloor: Instant? = null
+
         override suspend fun changesToken(kind: RecordKind): String {
             calls += "token:${kind.name}"
             return "t${++tokens}"
@@ -57,6 +62,7 @@ class SyncEngineTest {
 
         override suspend fun read(kind: RecordKind, start: Instant, end: Instant, pageToken: String?): RecordsPage {
             calls += "read:${kind.name}:$start:$end:$pageToken"
+            readFloor?.let { if (start < it) throw SecurityException("history not granted") }
             val inWindow = records[kind.name].orEmpty()
                 .filter { val t = Instant.parse(it.wire.time); t >= start && t < end }
                 .sortedByDescending { it.wire.time }
@@ -71,6 +77,7 @@ class SyncEngineTest {
 
         override suspend fun dailyTotals(kind: RecordKind, from: LocalDate, to: LocalDate): List<WireAggregate> {
             calls += "daily:${kind.name}:$from:$to"
+            readFloor?.let { if (from.atStartOfDay().toInstant(ZoneOffset.UTC) < it) throw SecurityException("history not granted") }
             return generateSequence(from) { it.plusDays(1) }.takeWhile { it <= to }
                 .map { WireAggregate.dayTotal(WireAggregate.STEPS, it, 1000.0, null) }.toList()
         }
@@ -94,6 +101,19 @@ class SyncEngineTest {
 
     private fun engine(source: HealthSource, store: InMemorySyncStore, server: Server, clock: () -> Instant = { now }) =
         SyncEngine(source, store, server::send, clock, zone)
+
+    /** A heart-rate series of [count] samples, one a second from [start]. */
+    private fun series(id: String, start: Instant, count: Int): SourceRecord {
+        val samples = (0 until count).map { WireSample(start.plusSeconds(it.toLong()).toString(), 60.0 + it % 40) }
+        return SourceRecord(
+            WireRecord(
+                type = "HeartRateRecord", id = id, dataOrigin = "com.example", deviceType = 1,
+                time = start.toString(), startTime = start.toString(), endTime = start.plusSeconds(count.toLong()).toString(),
+                samples = samples,
+            ),
+            samples = count,
+        )
+    }
 
     @Test
     fun `first run takes the change token before reading any history`() = runTest {
@@ -343,5 +363,62 @@ class SyncEngineTest {
             // Nothing was accepted in this run, so nothing may be dropped.
         }
         assertEquals("t1", store.load("WeightRecord").changesToken)
+    }
+    // ------------------------------------------------------------ long heart-rate series
+
+    @Test
+    fun `a heart-rate series larger than a batch goes out in parts under the same id`() = runTest {
+        val sent = mutableListOf<Batch>()
+        val limits = Limits()
+        val batcher = Batcher(limits) { sent += it }
+        val record = series("workout", now.minus(Duration.ofHours(5)), 12_000)
+        batcher.add(record)
+        batcher.flush()
+
+        val parts = sent.flatMap { it.records }
+        assertEquals(listOf(5_000, 5_000, 2_000), parts.map { it.samples!!.size })
+        assertTrue(sent.all { b -> b.records.sumOf { it.samples!!.size } <= limits.maxSamples })
+        // Same record apart from the samples, so the server joins the parts.
+        assertEquals(setOf(record.wire.copy(samples = null)), parts.map { it.copy(samples = null) }.toSet())
+        // Every sample exactly once, in order.
+        assertEquals(record.wire.samples, parts.flatMap { it.samples!! })
+    }
+
+    @Test
+    fun `a long series from the change log reaches the server whole and nothing is dropped`() = runTest {
+        val source = FakeSource()
+        val store = InMemorySyncStore()
+        store.save("HeartRateRecord", TypeState(changesToken = "h1", lastSyncedAt = now.toEpochMilli(), backfillDone = true))
+        val record = series("workout", now.minus(Duration.ofHours(5)), 12_000)
+        source.changes["HeartRateRecord"] = ArrayDeque(listOf(ChangesPage(listOf(record), emptyList(), "h2", hasMore = false)))
+        // The server's own rule: more than maxSamples in one batch is refused as too large.
+        val accepted = mutableListOf<Batch>()
+        val send: suspend (Batch) -> Unit = { b ->
+            if (b.records.sumOf { it.samples?.size ?: 0 } > 5_000) throw dev.healthlog.sync.api.ApiException.Failed(422, "too_large")
+            accepted += b
+        }
+        val result = SyncEngine(source, store, send, { now }, zone).run(listOf(heartRate), StateResponse(), far)
+
+        assertEquals(0, result.dropped)
+        assertEquals(record.wire.samples, accepted.flatMap { it.records }.flatMap { it.samples!! })
+        assertTrue(accepted.flatMap { it.records }.all { it.id == "workout" })
+        assertEquals("h2", store.load("HeartRateRecord").changesToken)
+    }
+
+    @Test
+    fun `a day of five-minute heart-rate records fits the sample limit batch by batch`() = runTest {
+        val sent = mutableListOf<Batch>()
+        val limits = Limits()
+        val batcher = Batcher(limits) { sent += it }
+        val midnight = Instant.parse("2026-11-27T00:00:00Z")
+        val day = (0 until 288).map { series("r$it", midnight.plus(Duration.ofMinutes(5L * it)), 60) }
+        day.forEach { batcher.add(it) }
+        batcher.flush()
+
+        assertTrue(sent.size > 1)
+        assertTrue(sent.all { b -> b.records.sumOf { it.samples!!.size } <= limits.maxSamples && b.records.size <= limits.maxItems })
+        assertEquals(day.map { it.wire.id }, sent.flatMap { it.records }.map { it.id })
+        assertEquals(288 * 60, sent.flatMap { it.records }.sumOf { it.samples!!.size })
+        assertEquals(day.flatMap { it.wire.samples!! }, sent.flatMap { it.records }.flatMap { it.samples!! })
     }
 }

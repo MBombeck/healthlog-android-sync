@@ -130,6 +130,9 @@ data class BatchRequest(
  * offsets. A menstruation flow record sets `time`, `zoneOffsetSeconds` and
  * `flow`, a menstruation period `start`/`end` and their offsets. Fields a type
  * doesn't have stay null and are left out.
+ *
+ * A heart-rate series with more samples than a batch takes goes out as several
+ * records with the same `id`; the server keys its rows by id and sample time.
  */
 @Serializable
 data class WireRecord(

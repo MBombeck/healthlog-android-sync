@@ -7,14 +7,29 @@ import dev.healthlog.sync.api.HealthLogApi
 import dev.healthlog.sync.api.VersionInfo
 import dev.healthlog.sync.api.PairRequest
 import dev.healthlog.sync.sync.DataStoreSyncStore
+import dev.healthlog.sync.sync.ImportProgress
+import dev.healthlog.sync.sync.ScopedSyncStore
+import dev.healthlog.sync.sync.TypeProgress
 import dev.healthlog.sync.sync.SyncStore
 import dev.healthlog.sync.sync.SyncWorker
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** The few shared objects, created once. No DI framework needed at this size. */
 class SyncApp : Application() {
     val appState by lazy { AppState(this) }
-    val syncStore: SyncStore by lazy { DataStoreSyncStore(this) }
+    private val dataStoreSyncStore by lazy { DataStoreSyncStore(this) }
+    val syncStore: SyncStore get() = dataStoreSyncStore
+
+    /** The first-import list for the status screen; empty when there is nothing to show. */
+    val importProgress: Flow<List<TypeProgress>> by lazy {
+        combine(appState.importScope, dataStoreSyncStore.states()) { scope, states ->
+            val id = scope.pairingId ?: return@combine emptyList()
+            ImportProgress.rows(scope.types, ScopedSyncStore.of(states, id))
+        }.distinctUntilChanged()
+    }
     val api by lazy { HealthLogApi() }
 
     sealed interface PairResult {

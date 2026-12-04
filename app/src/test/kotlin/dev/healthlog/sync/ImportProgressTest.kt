@@ -1,0 +1,57 @@
+package dev.healthlog.sync
+
+import dev.healthlog.sync.sync.ImportProgress
+import dev.healthlog.sync.sync.ScopedSyncStore
+import dev.healthlog.sync.sync.TypeProgress
+import dev.healthlog.sync.sync.TypeState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ImportProgressTest {
+    @Test
+    fun `one row per type of the run, from its stored state`() {
+        val rows = ImportProgress.rows(
+            setOf("WeightRecord", "HeartRateRecord", "StepsRecord"),
+            mapOf(
+                "WeightRecord" to TypeState(backfillDone = true, backfillSent = 731),
+                "HeartRateRecord" to TypeState(backfillSent = 48_210),
+            ),
+        )
+        assertEquals(
+            listOf(
+                TypeProgress("HeartRateRecord", done = false, sent = 48_210),
+                // Not started yet: no state, nothing sent.
+                TypeProgress("StepsRecord", done = false, sent = 0),
+                TypeProgress("WeightRecord", done = true, sent = 731),
+            ),
+            rows,
+        )
+    }
+
+    @Test
+    fun `types the run no longer reads are left out`() {
+        val rows = ImportProgress.rows(
+            setOf("WeightRecord"),
+            mapOf("WeightRecord" to TypeState(), "SleepSessionRecord" to TypeState(backfillSent = 5)),
+        )
+        assertEquals(listOf("WeightRecord"), rows.map { it.type })
+    }
+
+    @Test
+    fun `the list is empty once every type is done`() {
+        val states = mapOf("WeightRecord" to TypeState(backfillDone = true), "StepsRecord" to TypeState(backfillDone = true))
+        assertTrue(ImportProgress.rows(states.keys, states).isEmpty())
+        assertTrue(ImportProgress.rows(emptySet(), emptyMap()).isEmpty())
+    }
+
+    @Test
+    fun `only the current pairing's states count`() {
+        val all = mapOf(
+            "old/WeightRecord" to TypeState(backfillDone = true, backfillSent = 9),
+            "new/WeightRecord" to TypeState(backfillSent = 2),
+        )
+        val rows = ImportProgress.rows(setOf("WeightRecord"), ScopedSyncStore.of(all, "new"))
+        assertEquals(listOf(TypeProgress("WeightRecord", done = false, sent = 2)), rows)
+    }
+}

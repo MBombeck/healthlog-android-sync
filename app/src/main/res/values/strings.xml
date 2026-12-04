@@ -109,4 +109,54 @@
     <string name="privacy_disconnect">Removes token and sync progress from the phone; data on your server you manage in HealthLog.</string>
     <string name="privacy_source_title">Open source</string>
     <string name="privacy_source" translatable="false">github.com/MBombeck/healthlog-android-sync</string>
+
+    <!-- First import, per data type -->
+    <string name="import_title">First import</string>
+    <string name="import_done">done</string>
+    <plurals name="import_sent">
+        <item quantity="one">%1$s entry so far</item>
+        <item quantity="other">%1$s entries so far</item>
+    </plurals>
+
+    <!-- Health Connect data types -->
+    <string name="type_active_calories">Active energy</string>
+    <string name="type_basal_body_temperature">Basal body temperature</string>
+    <string name="type_basal_metabolic_rate">Basal metabolic rate</string>
+    <string name="type_blood_glucose">Blood glucose</string>
+    <string name="type_blood_pressure">Blood pressure</string>
+    <string name="type_body_fat">Body fat</string>
+    <string name="type_body_temperature">Body temperature</string>
+    <string name="type_body_water">Body water</string>
+    <string name="type_bone_mass">Bone mass</string>
+    <string name="type_cervical_mucus">Cervical mucus</string>
+    <string name="type_cycling_cadence">Cycling cadence</string>
+    <string name="type_distance">Distance</string>
+    <string name="type_elevation_gained">Elevation gained</string>
+    <string name="type_exercise">Workouts</string>
+    <string name="type_floors_climbed">Floors climbed</string>
+    <string name="type_heart_rate">Heart rate</string>
+    <string name="type_hrv">Heart rate variability</string>
+    <string name="type_height">Height</string>
+    <string name="type_hydration">Hydration</string>
+    <string name="type_intermenstrual_bleeding">Spotting</string>
+    <string name="type_lean_body_mass">Lean body mass</string>
+    <string name="type_menstruation_flow">Menstruation</string>
+    <string name="type_menstruation_period">Menstrual periods</string>
+    <string name="type_mindfulness">Mindfulness</string>
+    <string name="type_nutrition">Nutrition</string>
+    <string name="type_ovulation_test">Ovulation tests</string>
+    <string name="type_oxygen_saturation">Blood oxygen</string>
+    <string name="type_power">Power</string>
+    <string name="type_respiratory_rate">Respiratory rate</string>
+    <string name="type_resting_heart_rate">Resting heart rate</string>
+    <string name="type_sexual_activity">Sexual activity</string>
+    <string name="type_skin_temperature">Skin temperature</string>
+    <string name="type_sleep">Sleep</string>
+    <string name="type_speed">Speed</string>
+    <string name="type_steps_cadence">Step cadence</string>
+    <string name="type_steps">Steps</string>
+    <string name="type_total_calories">Total energy</string>
+    <string name="type_vo2_max">VO2 max</string>
+    <string name="type_weight">Weight</string>
+    <string name="type_wheelchair_pushes">Wheelchair pushes</string>
 </resources>

@@ -29,6 +29,9 @@ data class Status(
     val backfillTotal: Int = 0,
 )
 
+/** See [AppState.importScope]. */
+data class ImportScope(val pairingId: String?, val types: Set<String>)
+
 /** What a worker needs to talk to the server, bound to one pairing. */
 data class Pairing(val server: String, val token: String, val id: String)
 
@@ -137,6 +140,7 @@ class AppState(private val context: Context) {
         val lastNotified = stringPreferencesKey("last_notified")
         val askedNotifications = intPreferencesKey("asked_notifications")
         val toldMissing = stringSetPreferencesKey("told_missing")
+        val importTypes = stringSetPreferencesKey("import_types")
     }
 
     val status: Flow<Status> = context.appDataStore.data.map(::toStatus)
@@ -152,6 +156,15 @@ class AppState(private val context: Context) {
         backfillDone = p[Keys.backfillDone] ?: 0,
         backfillTotal = p[Keys.backfillTotal] ?: 0,
     )
+
+    /**
+     * The pairing that scopes the per-type progress, and the types the last
+     * run read, which are the rows of the first-import list. A type the user
+     * revoked since drops out of it with the next run.
+     */
+    val importScope: Flow<ImportScope> = context.appDataStore.data.map {
+        ImportScope(it[Keys.pairingId], it[Keys.importTypes].orEmpty())
+    }
 
     suspend fun installId(): String {
         context.appDataStore.data.first()[Keys.installId]?.let { return it }
@@ -291,6 +304,11 @@ class AppState(private val context: Context) {
             it[Keys.backfillDone] = done
             it[Keys.backfillTotal] = total
         }
+    }
+
+    /** The types a run reads, written when it starts; see [importScope]. */
+    suspend fun recordImportTypes(types: Set<String>) {
+        context.appDataStore.edit { it[Keys.importTypes] = types }
     }
 
     /** Forget token, server and sync progress. Data on the server stays. */

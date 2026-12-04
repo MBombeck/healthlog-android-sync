@@ -289,6 +289,18 @@ fun Chevron(color: Color) {
     }
 }
 
+/** A drawn check mark, for something that is done. Decorative: the row it sits in says "done". */
+@Composable
+fun Tick(color: Color) {
+    Canvas(Modifier.size(width = 14.dp, height = 11.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.8.dp.toPx()
+        drawLine(color, Offset(stroke, h * 0.55f), Offset(w * 0.38f, h - stroke), stroke, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.38f, h - stroke), Offset(w - stroke, stroke), stroke, StrokeCap.Round)
+    }
+}
+
 /** A drawn QR code, as a hint to scan the one HealthLog shows. Not a real code. */
 @Composable
 fun QrGlyph(modifier: Modifier = Modifier) {

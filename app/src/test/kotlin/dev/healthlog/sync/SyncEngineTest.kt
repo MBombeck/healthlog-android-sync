@@ -3,7 +3,9 @@ package dev.healthlog.sync
 import dev.healthlog.sync.api.Limits
 import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireAggregate
+import dev.healthlog.sync.api.WireDevice
 import dev.healthlog.sync.api.WireRecord
+import dev.healthlog.sync.api.WireSample
 import dev.healthlog.sync.health.ChangesPage
 import dev.healthlog.sync.health.HealthSource
 import dev.healthlog.sync.health.RecordKind
@@ -14,6 +16,7 @@ import dev.healthlog.sync.sync.Batch
 import dev.healthlog.sync.sync.Batcher
 import dev.healthlog.sync.sync.InMemorySyncStore
 import dev.healthlog.sync.sync.SyncEngine
+import dev.healthlog.sync.sync.TypeState
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,6 +47,9 @@ class SyncEngineTest {
         var tokens = 0
         var expire = mutableSetOf<String>()
 
+        /** Health Connect without the history permission: a read that starts before this is refused. */
+        var readFloor: Instant? = null
+
         override suspend fun changesToken(kind: RecordKind): String {
             calls += "token:${kind.name}"
             return "t${++tokens}"
@@ -57,6 +63,7 @@ class SyncEngineTest {
 
         override suspend fun read(kind: RecordKind, start: Instant, end: Instant, pageToken: String?): RecordsPage {
             calls += "read:${kind.name}:$start:$end:$pageToken"
+            readFloor?.let { if (start < it) throw SecurityException("history not granted") }
             val inWindow = records[kind.name].orEmpty()
                 .filter { val t = Instant.parse(it.wire.time); t >= start && t < end }
                 .sortedByDescending { it.wire.time }
@@ -71,6 +78,7 @@ class SyncEngineTest {
 
         override suspend fun dailyTotals(kind: RecordKind, from: LocalDate, to: LocalDate): List<WireAggregate> {
             calls += "daily:${kind.name}:$from:$to"
+            readFloor?.let { if (from.atStartOfDay().toInstant(ZoneOffset.UTC) < it) throw SecurityException("history not granted") }
             return generateSequence(from) { it.plusDays(1) }.takeWhile { it <= to }
                 .map { WireAggregate.dayTotal(WireAggregate.STEPS, it, 1000.0, null) }.toList()
         }
@@ -92,8 +100,26 @@ class SyncEngineTest {
         val recordIds get() = batches.flatMap { it.records }.map { it.id }
     }
 
-    private fun engine(source: HealthSource, store: InMemorySyncStore, server: Server, clock: () -> Instant = { now }) =
-        SyncEngine(source, store, server::send, clock, zone)
+    private fun engine(
+        source: HealthSource,
+        store: InMemorySyncStore,
+        server: Server,
+        clock: () -> Instant = { now },
+        onPass: suspend (Int, Int) -> Unit = { _, _ -> },
+    ) = SyncEngine(source, store, server::send, clock, zone, onPass)
+
+    /** A heart-rate series of [count] samples, one a second from [start]. */
+    private fun series(id: String, start: Instant, count: Int): SourceRecord {
+        val samples = (0 until count).map { WireSample(start.plusSeconds(it.toLong()).toString(), 60.0 + it % 40) }
+        return SourceRecord(
+            WireRecord(
+                type = "HeartRateRecord", id = id, dataOrigin = "com.example", deviceType = 1,
+                time = start.toString(), startTime = start.toString(), endTime = start.plusSeconds(count.toLong()).toString(),
+                samples = samples,
+            ),
+            samples = count,
+        )
+    }
 
     @Test
     fun `first run takes the change token before reading any history`() = runTest {
@@ -129,6 +155,35 @@ class SyncEngineTest {
             val (start, end) = it.destructured
             assertTrue(Duration.between(Instant.parse(start), Instant.parse(end)) <= Duration.ofDays(7))
         }
+    }
+
+    @Test
+    fun `backfill counts what it sent per type, also across a run that resumes`() = runTest {
+        val source = FakeSource(pageSize = 1)
+        source.records["WeightRecord"] = mutableListOf(
+            rec("a", now.minus(Duration.ofHours(30))),
+            rec("b", now.minus(Duration.ofDays(10))),
+            rec("c", now.minus(Duration.ofDays(20))),
+        )
+        val store = InMemorySyncStore()
+        val server = Server(failAt = 2)
+        runCatching { engine(source, store, server).run(listOf(weight), StateResponse(), far) }
+        assertEquals(1L, store.load("WeightRecord").backfillSent)
+
+        engine(source, store, server).run(listOf(weight), StateResponse(), far)
+        assertEquals(3L, store.load("WeightRecord").backfillSent)
+        assertEquals(server.recordIds.size.toLong(), store.load("WeightRecord").backfillSent)
+    }
+
+    @Test
+    fun `day totals count toward the backfill of a summed type`() = runTest {
+        val source = FakeSource().apply { records["StepsRecord"] = mutableListOf(rec("s", now.minus(Duration.ofDays(2)), kind = steps)) }
+        val store = InMemorySyncStore()
+        val server = Server()
+        engine(source, store, server).run(listOf(steps), StateResponse(), far)
+        val totals = server.batches.flatMap { it.aggregates }.size.toLong()
+        assertTrue(totals > 0)
+        assertEquals(totals, store.load("StepsRecord").backfillSent)
     }
 
     @Test
@@ -343,5 +398,230 @@ class SyncEngineTest {
             // Nothing was accepted in this run, so nothing may be dropped.
         }
         assertEquals("t1", store.load("WeightRecord").changesToken)
+    }
+    // ------------------------------------------------------------ long heart-rate series
+
+    @Test
+    fun `a heart-rate series larger than a batch goes out in parts under the same id`() = runTest {
+        val sent = mutableListOf<Batch>()
+        val limits = Limits()
+        val batcher = Batcher(limits) { sent += it }
+        val record = series("workout", now.minus(Duration.ofHours(5)), 12_000)
+        batcher.add(record)
+        batcher.flush()
+
+        val parts = sent.flatMap { it.records }
+        assertEquals(listOf(5_000, 5_000, 2_000), parts.map { it.samples!!.size })
+        assertTrue(sent.all { b -> b.records.sumOf { it.samples!!.size } <= limits.maxSamples })
+        // Same record apart from the samples, so the server joins the parts.
+        assertEquals(setOf(record.wire.copy(samples = null)), parts.map { it.copy(samples = null) }.toSet())
+        // Every sample exactly once, in order.
+        assertEquals(record.wire.samples, parts.flatMap { it.samples!! })
+    }
+
+    @Test
+    fun `a long series from the change log reaches the server whole and nothing is dropped`() = runTest {
+        val source = FakeSource()
+        val store = InMemorySyncStore()
+        store.save("HeartRateRecord", TypeState(changesToken = "h1", lastSyncedAt = now.toEpochMilli(), backfillDone = true))
+        val record = series("workout", now.minus(Duration.ofHours(5)), 12_000)
+        source.changes["HeartRateRecord"] = ArrayDeque(listOf(ChangesPage(listOf(record), emptyList(), "h2", hasMore = false)))
+        // The server's own rule: more than maxSamples in one batch is refused as too large.
+        val accepted = mutableListOf<Batch>()
+        val send: suspend (Batch) -> Unit = { b ->
+            if (b.records.sumOf { it.samples?.size ?: 0 } > 5_000) throw dev.healthlog.sync.api.ApiException.Failed(422, "too_large")
+            accepted += b
+        }
+        val result = SyncEngine(source, store, send, { now }, zone).run(listOf(heartRate), StateResponse(), far)
+
+        assertEquals(0, result.dropped)
+        assertEquals(record.wire.samples, accepted.flatMap { it.records }.flatMap { it.samples!! })
+        assertTrue(accepted.flatMap { it.records }.all { it.id == "workout" })
+        assertEquals("h2", store.load("HeartRateRecord").changesToken)
+    }
+
+    @Test
+    fun `a day of five-minute heart-rate records fits the sample limit batch by batch`() = runTest {
+        val sent = mutableListOf<Batch>()
+        val limits = Limits()
+        val batcher = Batcher(limits) { sent += it }
+        val midnight = Instant.parse("2026-11-27T00:00:00Z")
+        val day = (0 until 288).map { series("r$it", midnight.plus(Duration.ofMinutes(5L * it)), 60) }
+        day.forEach { batcher.add(it) }
+        batcher.flush()
+
+        assertTrue(sent.size > 1)
+        assertTrue(sent.all { b -> b.records.sumOf { it.samples!!.size } <= limits.maxSamples && b.records.size <= limits.maxItems })
+        assertEquals(day.map { it.wire.id }, sent.flatMap { it.records }.map { it.id })
+        assertEquals(288 * 60, sent.flatMap { it.records }.sumOf { it.samples!!.size })
+        assertEquals(day.flatMap { it.wire.samples!! }, sent.flatMap { it.records }.flatMap { it.samples!! })
+    }
+
+    // ------------------------------------------------------------ first-import order
+
+    private fun twoTypesWithHistory() = FakeSource().apply {
+        records["WeightRecord"] = mutableListOf(rec("w-new", now.minus(Duration.ofDays(1))), rec("w-old", now.minus(Duration.ofDays(20))))
+        records["HeartRateRecord"] = mutableListOf(
+            rec("h-new", now.minus(Duration.ofDays(2)), kind = heartRate),
+            rec("h-old", now.minus(Duration.ofDays(15)), kind = heartRate),
+        )
+        // Steps since three weeks ago; the fake has a total for every day asked.
+        records["StepsRecord"] = mutableListOf(rec("s", now.minus(Duration.ofDays(20)), kind = steps))
+    }
+
+    @Test
+    fun `the first pass sends the newest week of every type before any type goes further back`() = runTest {
+        val source = twoTypesWithHistory()
+        val server = Server()
+        val afterPass = mutableListOf<Pair<List<String>, List<String>>>()
+        val progress = mutableListOf<Pair<Int, Int>>()
+        val kinds = listOf(weight, heartRate, steps)
+        val result = engine(source, InMemorySyncStore(), server, onPass = { done, total ->
+            afterPass += server.recordIds.toList() to server.batches.flatMap { it.aggregates }.mapNotNull { it.day }
+            progress += done to total
+        }).run(kinds, StateResponse(), far)
+
+        val (records, days) = afterPass.first()
+        assertEquals(listOf("w-new", "h-new"), records)
+        // The same week of steps, up to today.
+        assertEquals("2026-11-22", days.min())
+        assertEquals("2026-11-28", days.max())
+        assertFalse(result.backfillPending)
+        assertEquals(listOf("w-new", "h-new", "w-old", "h-old"), server.recordIds)
+        // Progress moves while the run goes and ends with every type done.
+        assertEquals(0 to 3, progress.first())
+        assertEquals(3 to 3, progress.last())
+        assertEquals(progress.map { it.first }.sorted(), progress.map { it.first })
+    }
+
+    @Test
+    fun `a run that stops after a pass resumes where it was and sends nothing twice`() = runTest {
+        val source = twoTypesWithHistory()
+        val store = InMemorySyncStore()
+        val server = Server()
+        val kinds = listOf(weight, heartRate, steps)
+        var time = now
+        val first = engine(source, store, server, clock = { time }, onPass = { _, _ -> time = far.plusSeconds(1) })
+            .run(kinds, StateResponse(), far)
+
+        assertTrue(first.backfillPending)
+        assertEquals(listOf("w-new", "h-new"), server.recordIds)
+        val cursor = Instant.parse("2026-11-22T00:00:00Z").toEpochMilli()
+        kinds.forEach {
+            val st = store.load(it.name)
+            assertFalse(st.backfillDone)
+            assertEquals(cursor, st.backfillCursor)
+        }
+
+        val readsBefore = source.calls.size
+        val second = engine(source, store, server).run(kinds, StateResponse(), far)
+
+        assertFalse(second.backfillPending)
+        assertEquals(listOf("w-new", "h-new", "w-old", "h-old"), server.recordIds)
+        val days = server.batches.flatMap { it.aggregates }.mapNotNull { it.day }
+        assertEquals(days.size, days.toSet().size)
+        // The second run never reads the week the first one finished.
+        val reread = source.calls.drop(readsBefore).filter { it.startsWith("read:") && it.contains(":2026-11-29T00:00:00Z:") }
+        assertTrue(reread.toString(), reread.isEmpty())
+        kinds.forEach { assertTrue(store.load(it.name).backfillDone) }
+    }
+
+    // ------------------------------------------------------------ origin
+
+    private fun withDevice(id: String) = SourceRecord(
+        WireRecord(
+            type = "WeightRecord", id = id, dataOrigin = "com.example", deviceType = 2,
+            device = WireDevice("Withings", "Body+"), time = now.minus(Duration.ofDays(1)).toString(),
+        ),
+    )
+
+    @Test
+    fun `maker and model go out only to a server that announces record-origin`() = runTest {
+        val old = Server()
+        engine(FakeSource().apply { records["WeightRecord"] = mutableListOf(withDevice("a")) }, InMemorySyncStore(), old)
+            .run(listOf(weight), StateResponse(), far)
+        val plain = old.batches.flatMap { it.records }.single()
+        assertNull(plain.device)
+        // Package and device class were always part of the contract.
+        assertEquals("com.example", plain.dataOrigin)
+        assertEquals(2, plain.deviceType)
+
+        val new = Server()
+        engine(FakeSource().apply { records["WeightRecord"] = mutableListOf(withDevice("a")) }, InMemorySyncStore(), new)
+            .run(listOf(weight), StateResponse(capabilities = listOf("record-origin")), far)
+        assertEquals(WireDevice("Withings", "Body+"), new.batches.flatMap { it.records }.single().device)
+    }
+
+    // ------------------------------------------------------------ change log edge cases
+
+    @Test
+    fun `an expired token without the history permission re-reads no further back than Health Connect allows`() = runTest {
+        for (kind in listOf(weight, steps)) {
+            val source = FakeSource()
+            val store = InMemorySyncStore()
+            store.save(kind.name, TypeState(changesToken = "old", lastSyncedAt = now.minus(Duration.ofDays(45)).toEpochMilli(), backfillDone = true))
+            source.expire += "old"
+            source.readFloor = now.minus(Duration.ofDays(30))
+            source.records[kind.name] = mutableListOf(
+                rec("lost", now.minus(Duration.ofDays(40)), kind),
+                rec("recent", now.minus(Duration.ofDays(5)), kind),
+            )
+            val server = Server()
+            engine(source, store, server).run(listOf(kind), StateResponse(), far, history = false)
+
+            // The read went through, so the fresh token is stored and the type moves on.
+            assertEquals("t1", store.load(kind.name).changesToken)
+            assertEquals(now.toEpochMilli(), store.load(kind.name).lastSyncedAt)
+            if (kind == weight) {
+                assertEquals(listOf("recent"), server.recordIds)
+                assertTrue(source.calls.any { it.startsWith("read:WeightRecord:${now.minus(Duration.ofDays(30))}:") })
+            } else {
+                // Day totals start with the first whole day inside the 30 days.
+                assertEquals("2026-10-30", server.batches.flatMap { it.aggregates }.mapNotNull { it.day }.min())
+            }
+        }
+    }
+
+    @Test
+    fun `with the history permission an expired token still re-reads everything since the last sync`() = runTest {
+        val source = FakeSource()
+        val store = InMemorySyncStore()
+        val lastSync = now.minus(Duration.ofDays(45))
+        store.save("WeightRecord", TypeState(changesToken = "old", lastSyncedAt = lastSync.toEpochMilli(), backfillDone = true))
+        source.expire += "old"
+        engine(source, store, Server()).run(listOf(weight), StateResponse(), far, history = true)
+        assertTrue(source.calls.any { it.startsWith("read:WeightRecord:${lastSync.minus(Duration.ofHours(1))}:") })
+    }
+
+    @Test
+    fun `a long change log stops at the deadline, keeps its token and is finished by the next run`() = runTest {
+        val source = FakeSource()
+        val store = InMemorySyncStore()
+        store.save("WeightRecord", TypeState(changesToken = "c0", lastSyncedAt = now.toEpochMilli(), backfillDone = true))
+        store.save("StepsRecord", TypeState(changesToken = "s0", lastSyncedAt = now.toEpochMilli(), backfillDone = true))
+        source.changes["WeightRecord"] = ArrayDeque(
+            listOf(
+                ChangesPage(listOf(rec("one", now)), emptyList(), "c1", hasMore = true),
+                ChangesPage(listOf(rec("two", now)), emptyList(), "c2", hasMore = true),
+                ChangesPage(listOf(rec("three", now)), emptyList(), "c3", hasMore = false),
+            ),
+        )
+        val server = Server()
+        var time = now
+        // Time is up once the first page is on the server.
+        val send: suspend (Batch) -> Unit = { server.send(it); time = far.plusSeconds(1) }
+        val first = SyncEngine(source, store, send, { time }, zone).run(listOf(weight, steps), StateResponse(), far)
+
+        assertTrue(first.changesPending)
+        assertTrue(first.pending)
+        assertEquals(listOf("one"), server.recordIds)
+        assertEquals("c1", store.load("WeightRecord").changesToken)
+        // The type behind was not touched.
+        assertFalse(source.calls.any { it.startsWith("changes:StepsRecord") })
+
+        val second = engine(source, store, server).run(listOf(weight, steps), StateResponse(), far)
+        assertFalse(second.pending)
+        assertEquals(listOf("one", "two", "three"), server.recordIds)
+        assertEquals("c3", store.load("WeightRecord").changesToken)
     }
 }

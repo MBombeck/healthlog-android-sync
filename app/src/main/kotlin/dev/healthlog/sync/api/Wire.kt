@@ -91,7 +91,20 @@ data class StateResponse(
     val historyFrom: String? = null,
     val tokenExpiresAt: String? = null,
     val limits: Limits = Limits(),
-)
+    /**
+     * What this server understands beyond the first contract. Requests are
+     * strict, so a field an older server doesn't know is only sent when its
+     * capability is listed here.
+     */
+    val capabilities: List<String> = emptyList(),
+) {
+    /** Records may carry `device`. */
+    val takesOrigin: Boolean get() = RECORD_ORIGIN in capabilities
+
+    companion object {
+        const val RECORD_ORIGIN = "record-origin"
+    }
+}
 
 /** Defaults are the server's own limits. */
 @Serializable
@@ -128,8 +141,13 @@ data class BatchRequest(
  * (the export's column names and units); heart rate sets `samples`, sleep
  * `stages`, exercise `exerciseType`, all three with `start`/`end` and their
  * offsets. A menstruation flow record sets `time`, `zoneOffsetSeconds` and
- * `flow`, a menstruation period `start`/`end` and their offsets. Fields a type
- * doesn't have stay null and are left out.
+ * `flow`, a menstruation period `start`/`end` and their offsets. A meal sets
+ * `start`/`end`, `name`, `mealType` and its nutrients in `fields`; a
+ * mindfulness session only `start`/`end`. Fields a type doesn't have stay null
+ * and are left out.
+ *
+ * A heart-rate series with more samples than a batch takes goes out as several
+ * records with the same `id`; the server keys its rows by id and sample time.
  */
 @Serializable
 data class WireRecord(
@@ -138,6 +156,8 @@ data class WireRecord(
     val type: String,
     @SerialName("package") val dataOrigin: String? = null,
     val deviceType: Int? = null,
+    /** Maker and model of the device that measured. Only for a server with [StateResponse.RECORD_ORIGIN]. */
+    val device: WireDevice? = null,
     val lastModified: String? = null,
     val time: String? = null,
     val zoneOffsetSeconds: Int? = null,
@@ -151,7 +171,14 @@ data class WireRecord(
     val exerciseType: Int? = null,
     /** `MenstruationFlowRecord.flow`: 0 unknown, 1 light, 2 medium, 3 heavy. */
     val flow: Int? = null,
+    /** `NutritionRecord.name`, what was eaten. */
+    val name: String? = null,
+    /** `NutritionRecord.mealType` as Health Connect codes it. */
+    val mealType: Int? = null,
 )
+
+@Serializable
+data class WireDevice(val manufacturer: String? = null, val model: String? = null)
 
 @Serializable
 data class WireSample(val time: String, val bpm: Double)
@@ -161,7 +188,7 @@ data class WireStage(val start: String, val end: String, val stage: Int)
 
 /**
  * A day total (`STEPS_COUNT_TOTAL`, `ACTIVE_CALORIES_TOTAL`, `DISTANCE_TOTAL`,
- * `HYDRATION_VOLUME_TOTAL`: `day`, `value`, `computedAt`) or an hourly heart rate (`HEART_RATE_BPM`:
+ * `FLOORS_CLIMBED_TOTAL`, `HYDRATION_VOLUME_TOTAL`: `day`, `value`, `computedAt`) or an hourly heart rate (`HEART_RATE_BPM`:
  * `hour`, `zoneOffsetSeconds`, `avg`, `min`, `max`).
  */
 @Serializable
@@ -183,6 +210,7 @@ data class WireAggregate(
         const val STEPS = "STEPS_COUNT_TOTAL"
         const val ACTIVE_CALORIES = "ACTIVE_CALORIES_TOTAL"
         const val DISTANCE = "DISTANCE_TOTAL"
+        const val FLOORS = "FLOORS_CLIMBED_TOTAL"
 
         /** Litres. A total of 0 removes the day's Health Connect water figure on the server. */
         const val HYDRATION = "HYDRATION_VOLUME_TOTAL"

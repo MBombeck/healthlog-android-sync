@@ -131,6 +131,34 @@ class BackgroundHardeningTest {
     }
 
     @Test
+    fun `a refused read is put down to background reading when that is what is missing`() {
+        assertEquals(SyncError.NO_BACKGROUND, SyncError.forRefusedRead(backgroundGranted = false))
+        assertEquals(SyncError.NO_PERMISSION, SyncError.forRefusedRead(backgroundGranted = true))
+    }
+
+    @Test
+    fun `a permission error goes as soon as the permission is there, other errors wait for a run`() {
+        assertTrue(SyncError.settledByPermissions(SyncError.NO_PERMISSION, anyTypeGranted = true, backgroundGranted = false))
+        assertFalse(SyncError.settledByPermissions(SyncError.NO_PERMISSION, anyTypeGranted = false, backgroundGranted = true))
+        assertTrue(SyncError.settledByPermissions(SyncError.NO_BACKGROUND, anyTypeGranted = false, backgroundGranted = true))
+        assertFalse(SyncError.settledByPermissions(SyncError.NO_BACKGROUND, anyTypeGranted = true, backgroundGranted = false))
+        assertFalse(SyncError.settledByPermissions(SyncError.UNAUTHORIZED, anyTypeGranted = true, backgroundGranted = true))
+        assertFalse(SyncError.settledByPermissions(SyncError.OFFLINE, anyTypeGranted = true, backgroundGranted = true))
+        assertFalse(SyncError.settledByPermissions(null, anyTypeGranted = true, backgroundGranted = true))
+    }
+
+    @Test
+    fun `opening the app never replaces a run, a tap only one that is not running`() {
+        val keep = androidx.work.ExistingWorkPolicy.KEEP
+        val replace = androidx.work.ExistingWorkPolicy.REPLACE
+        // REPLACE cancels the work it replaces, a running first import included.
+        assertEquals(keep, dev.healthlog.sync.sync.SyncWorker.manualPolicy(tapped = false, running = false))
+        assertEquals(keep, dev.healthlog.sync.sync.SyncWorker.manualPolicy(tapped = false, running = true))
+        assertEquals(keep, dev.healthlog.sync.sync.SyncWorker.manualPolicy(tapped = true, running = true))
+        assertEquals(replace, dev.healthlog.sync.sync.SyncWorker.manualPolicy(tapped = true, running = false))
+    }
+
+    @Test
     fun `a restored pairing without its key is orphaned, an unanswered keystore decides nothing`() {
         assertTrue(SyncError.isOrphaned("sealed", keyPresent = false))
         assertFalse(SyncError.isOrphaned("sealed", keyPresent = true))

@@ -18,6 +18,8 @@
     <string name="status_synced">Synchronisiert</string>
     <string name="status_never">Noch nicht synchronisiert</string>
     <string name="status_never_text">Der erste Abgleich startet gleich.</string>
+    <string name="status_running">Synchronisierung läuft</string>
+    <string name="status_running_text">Sucht nach neuen Daten.</string>
     <string name="status_backfill">Erstimport läuft</string>
     <string name="status_backfill_text">Frühere Daten kommen im Hintergrund nach.</string>
     <string name="status_backfill_progress">%1$d von %2$d Datentypen fertig</string>
@@ -97,4 +99,54 @@
     <string name="privacy_disconnect_title">Trennen</string>
     <string name="privacy_disconnect">Löscht Schlüssel und Sync-Stand auf dem Handy; Daten auf dem Server verwaltest du in HealthLog.</string>
     <string name="privacy_source_title">Offener Quellcode</string>
+
+    <!-- Erstimport je Datentyp -->
+    <string name="import_title">Erstimport</string>
+    <string name="import_done">fertig</string>
+    <plurals name="import_sent">
+        <item quantity="one">%1$s Eintrag bisher</item>
+        <item quantity="other">%1$s Einträge bisher</item>
+    </plurals>
+
+    <!-- Health Connect data types -->
+    <string name="type_active_calories">Aktive Energie</string>
+    <string name="type_basal_body_temperature">Basaltemperatur</string>
+    <string name="type_basal_metabolic_rate">Grundumsatz</string>
+    <string name="type_blood_glucose">Blutzucker</string>
+    <string name="type_blood_pressure">Blutdruck</string>
+    <string name="type_body_fat">Körperfett</string>
+    <string name="type_body_temperature">Körpertemperatur</string>
+    <string name="type_body_water">Körperwasser</string>
+    <string name="type_bone_mass">Knochenmasse</string>
+    <string name="type_cervical_mucus">Zervixschleim</string>
+    <string name="type_cycling_cadence">Trittfrequenz</string>
+    <string name="type_distance">Strecke</string>
+    <string name="type_elevation_gained">Höhenmeter</string>
+    <string name="type_exercise">Trainings</string>
+    <string name="type_floors_climbed">Etagen</string>
+    <string name="type_heart_rate">Herzfrequenz</string>
+    <string name="type_hrv">Herzfrequenzvariabilität</string>
+    <string name="type_height">Größe</string>
+    <string name="type_hydration">Trinkmenge</string>
+    <string name="type_intermenstrual_bleeding">Zwischenblutung</string>
+    <string name="type_lean_body_mass">Magermasse</string>
+    <string name="type_menstruation_flow">Menstruation</string>
+    <string name="type_menstruation_period">Periodenzeiträume</string>
+    <string name="type_mindfulness">Achtsamkeit</string>
+    <string name="type_nutrition">Ernährung</string>
+    <string name="type_ovulation_test">Ovulationstests</string>
+    <string name="type_oxygen_saturation">Sauerstoffsättigung</string>
+    <string name="type_power">Leistung</string>
+    <string name="type_respiratory_rate">Atemfrequenz</string>
+    <string name="type_resting_heart_rate">Ruhepuls</string>
+    <string name="type_sexual_activity">Sexuelle Aktivität</string>
+    <string name="type_skin_temperature">Hauttemperatur</string>
+    <string name="type_sleep">Schlaf</string>
+    <string name="type_speed">Geschwindigkeit</string>
+    <string name="type_steps_cadence">Schrittfrequenz</string>
+    <string name="type_steps">Schritte</string>
+    <string name="type_total_calories">Gesamtenergie</string>
+    <string name="type_vo2_max">VO2max</string>
+    <string name="type_weight">Gewicht</string>
+    <string name="type_wheelchair_pushes">Rollstuhlschübe</string>
 </resources>

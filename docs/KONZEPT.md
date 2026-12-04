@@ -323,3 +323,18 @@ Die iOS-App gleicht HealthKit schon lange ab; mehrere ihrer Fehler wären auf An
 
 Nicht übernommen ist die Warteschlange für abgelehnte Zeilen, die iOS je Build erneut anbietet. Sie lohnt sich erst, wenn der Server sagt, welche Zeile warum fehlerhaft war; bis dahin reicht die Zahl im Status.
 
+## Nachtrag 03.12.: Herkunft, Reihenfolge des Erstimports, lange Pulsserien
+
+Aus dem ersten Bericht von einem echten Gerät (Android 13, Samsung Health als Quelle).
+
+**Herkunft.** Jeder Record trägt neben Paket und Geräteklasse jetzt Hersteller und Modell des Geräts (`device`), wenn Health Connect sie kennt. Weil der Server Anfragen streng prüft, gehen die beiden Felder nur hinaus, wenn er in `GET /state` unter `capabilities` den Eintrag `record-origin` nennt. Tagessummen haben keine Herkunft, Health Connect mischt dort die Apps.
+
+**Reihenfolge.** Der Erstimport lief Typ für Typ bis zum Anfang der Historie, alphabetisch; Puls kam als sechzehnter Typ dran, und die letzten Tage blieben stundenlang leer. Jetzt geht er reihum: je Durchgang ein Wochenfenster für jeden offenen Typ, die neueste Woche zuerst. Cursor, Seitentoken und Untergrenze je Typ sind dieselben wie vorher, ein abgebrochener Lauf setzt also genauso fort.
+
+**Lange Pulsserien.** Ein `HeartRateRecord` mit mehr Werten, als ein Paket fasst (Sekundenpuls über anderthalb Stunden), wurde vom Server als zu groß abgelehnt und dann übersprungen. Er geht jetzt in Teilen mit derselben ID hinaus; der Server schlüsselt die Zeilen über ID und Zeitpunkt des Werts.
+
+**Status.** Ein Fehler aus einem früheren Lauf verschwindet, sobald ein Lauf seine Prüfungen bestanden hat, nicht erst an dessen Ende. Ob gerade synchronisiert wird, liest die Oberfläche aus WorkManager, der Fortschritt des Erstimports rückt nach jedem Durchgang weiter.
+
+**Änderungsprotokoll.** Ein verfallenes Token liest ohne Verlaufsberechtigung höchstens 30 Tage zurück, weil Health Connect weiter zurück verweigert und der Typ sonst für immer hinge. Ein langes Protokoll hält sich an das Zeitbudget des Laufs und wird im nächsten fortgesetzt.
+
+**Neue Typen.** Körperwasser, Knochenmasse, Achtsamkeit, Mahlzeiten mit Nährstoffen und Stockwerke als Tagessumme, jeweils nur, wenn der Server sie in seinem Zustand nennt.

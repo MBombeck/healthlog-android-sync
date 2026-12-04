@@ -24,13 +24,13 @@ Run it on a real phone on Android 13 or older (or an emulator with a Google Play
 
 4. Pair with the QR code. Then tap "Choose in Health Connect". Expected: the Health Connect app's permission screen opens (not the system settings), lists every data type, and offers "Access data in the background" and "Access past data".
 5. From that screen, open the app's privacy policy link. Expected: HealthLog Sync's privacy page.
-6. Allow everything. Expected: the Access card shows all types, background on, history on.
+6. Allow everything. Expected: the Access card shows all types (the total counts only the types this phone's Health Connect has, so it is reached on Android 13 too), background on, history on. A "No data allowed" left over from the first run after pairing is gone without tapping anything.
 7. Tap "Change in Health Connect". Expected: the Health Connect app opens on its settings (Settings, Apps, Health Connect on the phone). Revoke one data type there and return. Expected: the count drops by one.
 8. Deny all twice in a row from a fresh install. Expected: Health Connect stops showing its request; "Open Health Connect" in the Access card still gets you to the settings to grant access.
 
 ### Sync
 
-9. Tap "Sync now" after allowing everything. Expected: the first import starts with its notification and works through the full history, not only the last 30 days. Check on the server that the oldest entries are older than 30 days.
+9. Tap "Sync now" after allowing everything. Expected: the first import starts with its notification and works through the full history, not only the last 30 days. While it runs, the status says "Syncing" and the count of finished data types moves. After a few minutes the last week is on the server for every type, heart rate included, while older data is still arriving. At the end, check on the server that the oldest entries are older than 30 days, and that a workout with heart rate every second is complete (no "refused" line in the status).
 10. Close the app and leave the phone for a few hours on the charger, then a day off the charger. Expected: the status shows recent syncs without opening the app. Note the maker's battery setting (on Samsung: Settings, Apps, HealthLog Sync, Battery, Unrestricted) and whether it mattered.
 11. Notifications: on 13 the app asks once for permission; on 9 to 12 it does not ask, and a problem notification (for example after revoking all access in Health Connect and waiting for a background run) still arrives.
 12. Disconnect in the app, pair again. Expected: the first import runs again from the start.

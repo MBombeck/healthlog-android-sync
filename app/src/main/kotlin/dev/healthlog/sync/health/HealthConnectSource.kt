@@ -125,16 +125,17 @@ class HealthConnectSource(
     companion object {
         const val PAGE_SIZE = 500
 
-        /** The server's day-total metrics. Total energy and floors have none yet. */
+        /** The server's day-total metrics. Total energy has none. */
         fun dailyMetric(kind: RecordKind): Pair<String, AggregateMetric<*>>? = when (kind.type) {
             StepsRecord::class -> WireAggregate.STEPS to StepsRecord.COUNT_TOTAL
             ActiveCaloriesBurnedRecord::class -> WireAggregate.ACTIVE_CALORIES to ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL
             DistanceRecord::class -> WireAggregate.DISTANCE to DistanceRecord.DISTANCE_TOTAL
+            FloorsClimbedRecord::class -> WireAggregate.FLOORS to FloorsClimbedRecord.FLOORS_CLIMBED_TOTAL
             HydrationRecord::class -> WireAggregate.HYDRATION to HydrationRecord.VOLUME_TOTAL
             else -> null
         }
 
-        /** The server's units: steps as a count, energy in small calories, distance in metres, hydration in litres. */
+        /** The server's units: steps and floors as a count, energy in small calories, distance in metres, hydration in litres. */
         fun toNumber(value: Any): Double = when (value) {
             is Energy -> value.inCalories
             is Length -> value.inMeters

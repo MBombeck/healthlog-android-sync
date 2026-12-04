@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +25,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -37,6 +41,8 @@ import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.api.PairingLink
 import dev.healthlog.sync.health.HealthConnectGate
 import dev.healthlog.sync.health.Readiness
+import dev.healthlog.sync.sync.ImportProgress
+import dev.healthlog.sync.sync.TypeProgress
 import dev.healthlog.sync.ui.theme.ButtonPair
 import dev.healthlog.sync.ui.theme.CardTitle
 import dev.healthlog.sync.ui.theme.Field
@@ -51,11 +57,14 @@ import dev.healthlog.sync.ui.theme.QrGlyph
 import dev.healthlog.sync.ui.theme.RowGroup
 import dev.healthlog.sync.ui.theme.SecondaryButton
 import dev.healthlog.sync.ui.theme.Space
+import dev.healthlog.sync.ui.theme.Tick
 import dev.healthlog.sync.ui.theme.Tone
 import dev.healthlog.sync.ui.theme.ValueRow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import java.text.Collator
+import java.text.NumberFormat
 
 /** Everything the screens can ask the activity to do. */
 data class MainActions(
@@ -72,6 +81,9 @@ data class MainActions(
 @Composable
 fun MainScreen(
     status: Flow<Status>,
+    running: Flow<Boolean>,
+    online: Flow<Boolean>,
+    importProgress: Flow<List<TypeProgress>>,
     pairingLink: StateFlow<PairingLink?>,
     permissions: StateFlow<PermissionSummary>,
     onPair: suspend (String, String) -> SyncApp.PairResult,
@@ -79,13 +91,16 @@ fun MainScreen(
 ) {
     val current by status.collectAsState(initial = null)
     val perms by permissions.collectAsState()
+    val syncing by running.collectAsState(initial = false)
+    val connected by online.collectAsState(initial = true)
+    val importRows by importProgress.collectAsState(initial = emptyList())
     val s = current
     when {
         s == null -> Page {}
         // Without a Health Connect that can read in the background and the
         // full history, the app does nothing else, paired or not.
         perms.readiness != Readiness.READY -> HealthConnectGateContent(perms.readiness, s.paired, actions)
-        s.paired -> StatusContent(s, perms, actions)
+        s.paired -> StatusContent(s, perms, actions, running = syncing, online = connected, importRows = importRows)
         else -> PairingRoute(s.lastError, pairingLink, onPair, actions)
     }
 }
@@ -227,20 +242,28 @@ fun HealthConnectGateContent(
 
 /**
  * The paired phone: how the sync stands, what it may read, and the settings.
- * [now] and [confirmDisconnect] are there for previews and screenshots.
+ * [running] is whether a sync is at work right now, [online] whether the
+ * phone has a network the sync may use. [importRows] is the per-type list
+ * of the first import, see [ImportProgress]. [now] and
+ * [confirmDisconnect] are there for previews and screenshots.
  */
 @Composable
 fun StatusContent(
     s: Status,
     perms: PermissionSummary,
     actions: MainActions,
+    running: Boolean = false,
+    online: Boolean = true,
+    importRows: List<TypeProgress> = emptyList(),
     now: Long = System.currentTimeMillis(),
     confirmDisconnect: Boolean = false,
 ) {
     var confirm by rememberSaveable { mutableStateOf(confirmDisconnect) }
     Page {
         PageHeader(stringResource(R.string.app_name), s.server?.let(::hostOf))
-        StatusCard(s, actions, now)
+        StatusCard(s, running, online, actions, now)
+        // Only while the first import runs; once every type is in, the list is empty.
+        if (s.backfillPending && importRows.isNotEmpty()) ImportCard(importRows)
         AccessCard(perms, actions)
         if (!perms.batteryUnrestricted) {
             HLCard {
@@ -264,11 +287,15 @@ fun StatusContent(
 }
 
 @Composable
-private fun StatusCard(s: Status, actions: MainActions, now: Long) {
-    val error = s.lastError
+private fun StatusCard(s: Status, running: Boolean, online: Boolean, actions: MainActions, now: Long) {
+    val error = SyncError.shown(s.lastError, running, online)
     HLCard {
         when {
             error != null -> CardTitle(stringResource(errorTitle(error)), stringResource(errorText(error)), errorTone(error))
+            running -> CardTitle(
+                stringResource(R.string.status_running),
+                stringResource(if (s.backfillPending) R.string.status_backfill_text else R.string.status_running_text),
+            )
             s.lastSuccessAt == null -> CardTitle(stringResource(R.string.status_never), stringResource(R.string.status_never_text))
             s.backfillPending -> CardTitle(stringResource(R.string.status_backfill), stringResource(R.string.status_backfill_text))
             else -> CardTitle(
@@ -276,7 +303,9 @@ private fun StatusCard(s: Status, actions: MainActions, now: Long) {
                 DateUtils.getRelativeTimeSpanString(s.lastSuccessAt, now, DateUtils.MINUTE_IN_MILLIS).toString(),
             )
         }
-        if (s.lastSuccessAt != null && s.backfillPending && s.backfillTotal > 0) {
+        // The total is only known once a run has been through the types, also
+        // during the very first one, which has no last success yet.
+        if (s.backfillPending && s.backfillTotal > 0) {
             Progress(s.backfillDone.toFloat() / s.backfillTotal)
             Text(
                 stringResource(R.string.status_backfill_progress, s.backfillDone, s.backfillTotal),
@@ -297,7 +326,44 @@ private fun StatusCard(s: Status, actions: MainActions, now: Long) {
             SyncError.HEALTH_CONNECT_OUTDATED -> PrimaryButton(stringResource(R.string.hc_update), actions.onInstallHealthConnect)
             SyncError.HEALTH_CONNECT_UNSUPPORTED -> Unit
             SyncError.APP_TOO_OLD -> Unit
-            else -> PrimaryButton(stringResource(R.string.sync_now), actions.onSyncNow)
+            else -> PrimaryButton(stringResource(R.string.sync_now), actions.onSyncNow, enabled = !running)
+        }
+    }
+}
+
+/**
+ * One line per data type: its name, and a tick once its history is in or the
+ * entries sent so far while it runs. Read out as "Heart rate, done".
+ */
+@Composable
+private fun ImportCard(rows: List<TypeProgress>) {
+    val locale = LocalConfiguration.current.locales[0]
+    val numbers = remember(locale) { NumberFormat.getIntegerInstance(locale) }
+    val collator = remember(locale) { Collator.getInstance(locale) }
+    val labelled = rows.map { (typeName(it.type)?.let { id -> stringResource(id) } ?: it.type) to it }
+        .sortedWith(compareBy(collator) { it.first })
+    val done = stringResource(R.string.import_done)
+    HLCard {
+        Text(stringResource(R.string.import_title), style = MaterialTheme.typography.titleMedium, color = HL.colors.textPrimary)
+        Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            labelled.forEach { (label, row) ->
+                val count = numbers.format(row.sent)
+                val sent = pluralStringResource(R.plurals.import_sent, row.sent.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), count)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 28.dp)
+                        .clearAndSetSemantics { contentDescription = "$label, ${if (row.done) done else sent}" },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(label, style = MaterialTheme.typography.bodyLarge, color = HL.colors.textPrimary, modifier = Modifier.weight(1f))
+                    if (row.done) {
+                        Tick(HL.colors.textSecondary)
+                    } else {
+                        Text(count, style = MaterialTheme.typography.bodyLarge, color = HL.colors.textSecondary)
+                    }
+                }
+            }
         }
     }
 }

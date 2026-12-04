@@ -5,12 +5,19 @@ import androidx.health.connect.client.records.BloodGlucoseRecord
 import androidx.health.connect.client.records.BloodPressureRecord
 import androidx.health.connect.client.records.BodyFatRecord
 import androidx.health.connect.client.records.BodyTemperatureRecord
+import androidx.health.connect.client.records.BodyWaterMassRecord
+import androidx.health.connect.client.records.BoneMassRecord
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.FloorsClimbedRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
+import androidx.health.connect.client.records.HydrationRecord
 import androidx.health.connect.client.records.LeanBodyMassRecord
+import androidx.health.connect.client.records.MenstruationFlowRecord
+import androidx.health.connect.client.records.MenstruationPeriodRecord
+import androidx.health.connect.client.records.MindfulnessSessionRecord
+import androidx.health.connect.client.records.NutritionRecord
 import androidx.health.connect.client.records.OxygenSaturationRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.RespiratoryRateRecord
@@ -20,9 +27,13 @@ import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
+import androidx.health.connect.client.records.metadata.Device
+import androidx.health.connect.client.units.Mass
+import dev.healthlog.sync.api.WireDevice
 import dev.healthlog.sync.api.WireRecord
 import dev.healthlog.sync.api.WireSample
 import dev.healthlog.sync.api.WireStage
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.time.Instant
@@ -36,6 +47,14 @@ import java.time.ZoneOffset
  * and units: `weight` and `mass` in grams, `percentage` 0-100,
  * `systolic`/`diastolic` mmHg, `level` mmol/L with `relation_to_meal`,
  * `temperature` °C. Heart rate, sleep and exercise have their own shapes.
+ * A menstruation flow record is an instant with `flow` as Health Connect
+ * codes it (0 unknown, 1 light, 2 medium, 3 heavy); a menstruation period is
+ * a span. The server turns both into cycle days. A meal is a span with its
+ * name, meal type and nutrients (`energy` in small calories, every mass in
+ * grams); a mindfulness session is a span and nothing else.
+ *
+ * Every record carries where it came from: the writing app's package, the
+ * device class, and the device's maker and model when Health Connect has them.
  *
  * Only the record types the server takes are encoded ([SUPPORTED]); a type
  * the server lists later needs its shape here first.
@@ -47,6 +66,8 @@ object RecordEncoder {
         "RestingHeartRateRecord", "HeartRateVariabilityRmssdRecord", "OxygenSaturationRecord",
         "RespiratoryRateRecord", "BloodGlucoseRecord", "BodyTemperatureRecord", "Vo2MaxRecord",
         "HeartRateRecord", "SleepSessionRecord", "ExerciseSessionRecord",
+        "MenstruationFlowRecord", "MenstruationPeriodRecord",
+        "BodyWaterMassRecord", "BoneMassRecord", "MindfulnessSessionRecord", "NutritionRecord",
     )
 
     /** Null for a record of a type the server doesn't take. */
@@ -59,12 +80,15 @@ object RecordEncoder {
             type = kind.name,
             dataOrigin = m.dataOrigin.packageName.takeIf { it.isNotEmpty() },
             deviceType = m.device?.type,
+            device = origin(m.device),
             lastModified = m.lastModifiedTime.iso(),
         )
         return when (record) {
             is WeightRecord -> base.spot(record.time, record.zoneOffset) { put("weight", record.weight.inGrams) }
             is BodyFatRecord -> base.spot(record.time, record.zoneOffset) { put("percentage", record.percentage.value) }
             is LeanBodyMassRecord -> base.spot(record.time, record.zoneOffset) { put("mass", record.mass.inGrams) }
+            is BodyWaterMassRecord -> base.spot(record.time, record.zoneOffset) { put("body_water_mass", record.mass.inGrams) }
+            is BoneMassRecord -> base.spot(record.time, record.zoneOffset) { put("mass", record.mass.inGrams) }
             is BloodPressureRecord -> base.spot(record.time, record.zoneOffset) {
                 put("systolic", record.systolic.inMillimetersOfMercury)
                 put("diastolic", record.diastolic.inMillimetersOfMercury)
@@ -97,6 +121,18 @@ object RecordEncoder {
                 .copy(stages = record.stages.map { WireStage(it.startTime.iso(), it.endTime.iso(), it.stage) })
             is ExerciseSessionRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
                 .copy(exerciseType = record.exerciseType)
+            is MenstruationFlowRecord -> base.copy(
+                time = record.time.iso(),
+                zoneOffsetSeconds = record.zoneOffset?.totalSeconds,
+                flow = record.flow,
+            )
+            is MenstruationPeriodRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+            is MindfulnessSessionRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+            is NutritionRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset).copy(
+                name = record.name?.trim()?.take(MAX_NAME)?.takeIf { it.isNotEmpty() },
+                mealType = record.mealType,
+                fields = buildJsonObject { nutrients(record) },
+            )
             // Summed types never go out as records, only as day totals; their
             // times tell the engine which days a change touched.
             is StepsRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
@@ -104,11 +140,73 @@ object RecordEncoder {
             is DistanceRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
             is TotalCaloriesBurnedRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
             is FloorsClimbedRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+            is HydrationRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
             else -> null
         }
     }
 
-    private fun WireRecord.spot(time: Instant, offset: ZoneOffset?, fields: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) =
+    /** Maker and model, trimmed and capped; null when Health Connect has neither. */
+    private fun origin(device: Device?): WireDevice? {
+        fun clean(s: String?) = s?.trim()?.take(MAX_DEVICE_TEXT)?.takeIf { it.isNotEmpty() }
+        val manufacturer = clean(device?.manufacturer)
+        val model = clean(device?.model)
+        return if (manufacturer == null && model == null) null else WireDevice(manufacturer, model)
+    }
+
+    /**
+     * The nutrients a meal has, under the export's column names. Only what the
+     * record carries; a nutrient nobody entered is left out, not sent as 0.
+     */
+    private fun JsonObjectBuilder.nutrients(r: NutritionRecord) {
+        r.energy?.let { put("energy", it.inCalories) }
+        val masses: List<Pair<String, Mass?>> = listOf(
+            "protein" to r.protein,
+            "total_carbohydrate" to r.totalCarbohydrate,
+            "total_fat" to r.totalFat,
+            "saturated_fat" to r.saturatedFat,
+            "monounsaturated_fat" to r.monounsaturatedFat,
+            "polyunsaturated_fat" to r.polyunsaturatedFat,
+            "trans_fat" to r.transFat,
+            "unsaturated_fat" to r.unsaturatedFat,
+            "sugar" to r.sugar,
+            "dietary_fiber" to r.dietaryFiber,
+            "cholesterol" to r.cholesterol,
+            "sodium" to r.sodium,
+            "potassium" to r.potassium,
+            "caffeine" to r.caffeine,
+            "calcium" to r.calcium,
+            "iron" to r.iron,
+            "magnesium" to r.magnesium,
+            "phosphorus" to r.phosphorus,
+            "zinc" to r.zinc,
+            "copper" to r.copper,
+            "manganese" to r.manganese,
+            "selenium" to r.selenium,
+            "chromium" to r.chromium,
+            "molybdenum" to r.molybdenum,
+            "iodine" to r.iodine,
+            "vitamin_a" to r.vitaminA,
+            "vitamin_b6" to r.vitaminB6,
+            "vitamin_b12" to r.vitaminB12,
+            "vitamin_c" to r.vitaminC,
+            "vitamin_d" to r.vitaminD,
+            "vitamin_e" to r.vitaminE,
+            "vitamin_k" to r.vitaminK,
+            "thiamin" to r.thiamin,
+            "riboflavin" to r.riboflavin,
+            "niacin" to r.niacin,
+            "pantothenic_acid" to r.pantothenicAcid,
+            "biotin" to r.biotin,
+            "folate" to r.folate,
+        )
+        for ((name, mass) in masses) mass?.let { put(name, it.inGrams) }
+    }
+
+    /** The server's caps on a device's maker or model and on a meal's name. */
+    private const val MAX_DEVICE_TEXT = 64
+    private const val MAX_NAME = 400
+
+    private fun WireRecord.spot(time: Instant, offset: ZoneOffset?, fields: JsonObjectBuilder.() -> Unit) =
         copy(time = time.iso(), zoneOffsetSeconds = offset?.totalSeconds, fields = buildJsonObject(fields))
 
     private fun WireRecord.span(start: Instant, startOffset: ZoneOffset?, end: Instant, endOffset: ZoneOffset?) =
@@ -127,6 +225,8 @@ object RecordEncoder {
         is WeightRecord -> r.time
         is BodyFatRecord -> r.time
         is LeanBodyMassRecord -> r.time
+        is BodyWaterMassRecord -> r.time
+        is BoneMassRecord -> r.time
         is BloodPressureRecord -> r.time
         is RestingHeartRateRecord -> r.time
         is HeartRateVariabilityRmssdRecord -> r.time
@@ -138,6 +238,11 @@ object RecordEncoder {
         is HeartRateRecord -> r.startTime
         is SleepSessionRecord -> r.startTime
         is ExerciseSessionRecord -> r.startTime
+        is MenstruationFlowRecord -> r.time
+        is MenstruationPeriodRecord -> r.startTime
+        is MindfulnessSessionRecord -> r.startTime
+        is NutritionRecord -> r.startTime
+        is HydrationRecord -> r.startTime
         is StepsRecord -> r.startTime
         is ActiveCaloriesBurnedRecord -> r.startTime
         is DistanceRecord -> r.startTime

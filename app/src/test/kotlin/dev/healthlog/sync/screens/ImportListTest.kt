@@ -1,0 +1,53 @@
+package dev.healthlog.sync.screens
+
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsDisplayed
+import dev.healthlog.sync.Status
+import dev.healthlog.sync.sync.TypeProgress
+import dev.healthlog.sync.ui.MainActions
+import dev.healthlog.sync.ui.PermissionSummary
+import dev.healthlog.sync.ui.StatusContent
+import dev.healthlog.sync.ui.theme.HealthLogTheme
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "en-w411dp-h891dp-xxhdpi")
+class ImportListTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val importing = Status(
+        paired = true, server = "https://healthlog.example.org", lastSuccessAt = null,
+        lastError = null, lastSent = 0, backfillPending = true, backfillDone = 1, backfillTotal = 2,
+    )
+    private val rows = listOf(
+        TypeProgress("HeartRateRecord", done = true, sent = 48_210),
+        TypeProgress("StepsRecord", done = false, sent = 1_906),
+    )
+
+    private fun show(status: Status, rows: List<TypeProgress>) = compose.setContent {
+        HealthLogTheme { StatusContent(status, PermissionSummary(), MainActions(), running = true, importRows = rows) }
+    }
+
+    @Test
+    fun `each type is read out with its name and how far it is`() {
+        show(importing, rows)
+        compose.onNodeWithText("First import").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Heart rate, done").assertExists()
+        compose.onNodeWithContentDescription("Steps, 1,906 entries so far").assertExists()
+    }
+
+    @Test
+    fun `the list is gone once the first import is through`() {
+        show(importing.copy(backfillPending = false), rows)
+        compose.onAllNodesWithText("First import").assertCountEquals(0)
+    }
+}

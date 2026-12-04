@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.health.connect.client.HealthConnectClient
-import androidx.health.connect.client.HealthConnectFeatures
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -13,6 +12,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
@@ -29,6 +29,9 @@ import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.RecordKinds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -68,13 +71,17 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 return fail(state, SyncError.NO_BACKGROUND, Result.success())
             }
             val serverState = app.api.state(server, pairing.token)
-            val kinds = RecordKinds.all.filter { kind ->
-                kind.readPermission in granted &&
-                    RecordKinds.wanted(kind, serverState) &&
-                    (kind.feature == null || client.features.getFeatureStatus(kind.feature) ==
-                        HealthConnectFeatures.FEATURE_STATUS_AVAILABLE)
-            }
+            // Types the user has not allowed are left out; the rest syncs.
+            val selection = RecordKinds.select(granted, serverState) { RecordKinds.isAvailable(it, client.features) }
+            val kinds = selection.kinds
             if (kinds.isEmpty()) return fail(state, SyncError.NO_PERMISSION, Result.success())
+
+            // The run can read and has something to read: whatever an earlier
+            // run reported is settled. Waiting for the end of the run would
+            // leave "No data allowed" on the screen through a whole first import.
+            state.clearError()
+            Notifier.clearProblem(applicationContext)
+            state.recordImportTypes(kinds.map { it.name }.toSet())
 
             // A first import the user started gets a foreground service, so it
             // keeps going when the app is closed and isn't cut at ten minutes.
@@ -104,8 +111,15 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     )
                     if (!response.settled()) throw ApiException.RetryLater(200, null)
                 },
+                onBackfillPass = { done, total ->
+                    if (state.pairingId() == pairing.id) state.recordBackfillProgress(done, total)
+                },
             )
-            val result = engine.run(kinds, serverState, deadline = Instant.now().plus(budget))
+            val result = engine.run(
+                kinds, serverState,
+                deadline = Instant.now().plus(budget),
+                history = RecordKinds.HISTORY in granted,
+            )
             if (state.pairingId() != pairing.id) return Result.success()
             state.recordSuccess(
                 at = System.currentTimeMillis(),
@@ -116,7 +130,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 backfillTotal = kinds.size,
             )
             Notifier.clearProblem(applicationContext)
-            if (result.backfillPending) enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = 60)
+            // Said once per type, for instance when the server starts taking
+            // hydration and the user had not allowed it; never again after that.
+            if (state.claimMissingNotice(selection.missing)) {
+                Notifier.problem(applicationContext, SyncError.SOME_NOT_ALLOWED)
+            }
+            if (result.pending) enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = 60)
             Result.success()
         } catch (e: PairingChanged) {
             Result.success()
@@ -143,9 +162,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 else -> { state.recordError(SyncError.SERVER); Result.failure() }
             }
         } catch (e: SecurityException) {
-            // A permission was revoked while running. Progress up to the last
+            // A permission was revoked while running, or the app left the
+            // foreground without background reading. Progress up to the last
             // accepted batch is stored; the next run reads what is still allowed.
-            fail(state, SyncError.NO_PERMISSION, Result.success())
+            fail(state, SyncError.forRefusedRead(backgroundGranted(client)), Result.success())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -168,6 +188,15 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         state.recordError(code)
         if (state.claimNotification(code)) Notifier.problem(applicationContext, code)
         return result
+    }
+
+    /** Asked again after a refused read, because the grant may have changed during the run. */
+    private suspend fun backgroundGranted(client: HealthConnectClient): Boolean = try {
+        RecordKinds.BACKGROUND in client.permissionController.getGrantedPermissions()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        true
     }
 
     private suspend fun runInForeground(): Boolean = try {
@@ -235,20 +264,57 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 .enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, request)
         }
 
-        fun syncNow(context: Context) = enqueue(context, TRIGGER_MANUAL, delaySeconds = 0)
+        /**
+         * The user asked for a sync. A manual run that is still waiting is
+         * replaced; one that is running is left alone.
+         */
+        suspend fun syncNow(context: Context) {
+            val running = WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(ONE_TIME).first()
+                .any { it.state == WorkInfo.State.RUNNING }
+            enqueue(context, TRIGGER_MANUAL, delaySeconds = 0, manual = manualPolicy(tapped = true, running = running))
+        }
 
-        private fun enqueue(context: Context, trigger: String, delaySeconds: Long) {
+        /**
+         * The app came to the front. A run that is already waiting or running
+         * stays as it is: opening the app must never cancel a first import
+         * that is at work in its foreground service.
+         */
+        fun syncOnOpen(context: Context) =
+            enqueue(context, TRIGGER_MANUAL, delaySeconds = 0, manual = manualPolicy(tapped = false, running = false))
+
+        /** REPLACE only for a tap while no manual run is running; everything else keeps what is there. */
+        fun manualPolicy(tapped: Boolean, running: Boolean): ExistingWorkPolicy =
+            if (tapped && !running) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+
+        /**
+         * True while a sync is actually running, whichever request started it.
+         * Read from WorkManager and not from a stored flag, which would stay
+         * set when the process is killed in the middle of a run.
+         */
+        fun running(context: Context): Flow<Boolean> {
+            val wm = WorkManager.getInstance(context)
+            val works = listOf(PERIODIC, ONE_TIME, CONTINUE).map(wm::getWorkInfosForUniqueWorkFlow)
+            return combine(works) { infos -> infos.any { list -> list.any { it.state == WorkInfo.State.RUNNING } } }
+                .distinctUntilChanged()
+        }
+
+        private fun enqueue(
+            context: Context,
+            trigger: String,
+            delaySeconds: Long,
+            manual: ExistingWorkPolicy = ExistingWorkPolicy.KEEP,
+        ) {
             val request = OneTimeWorkRequestBuilder<SyncWorker>()
                 .setConstraints(networkConstraint)
                 .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
                 .setInputData(workDataOf(KEY_TRIGGER to trigger))
                 .build()
-            // A tap replaces a waiting manual run. Follow-up runs (backfill,
+            // Manual runs follow [manualPolicy]. Follow-up runs (backfill,
             // Retry-After) queue behind the one that scheduled them.
             val wm = WorkManager.getInstance(context)
             if (trigger == TRIGGER_MANUAL) {
-                wm.enqueueUniqueWork(ONE_TIME, ExistingWorkPolicy.REPLACE, request)
+                wm.enqueueUniqueWork(ONE_TIME, manual, request)
             } else {
                 wm.enqueueUniqueWork(CONTINUE, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
             }

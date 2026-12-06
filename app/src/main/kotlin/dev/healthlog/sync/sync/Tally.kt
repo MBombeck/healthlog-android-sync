@@ -2,6 +2,7 @@ package dev.healthlog.sync.sync
 
 import dev.healthlog.sync.api.BatchResponse
 import dev.healthlog.sync.api.WireAggregate
+import dev.healthlog.sync.api.WireRecord
 
 /**
  * What the server did with the items of one type: how many it holds (new,
@@ -26,21 +27,44 @@ data class Tally(val stored: Long = 0, val skipped: Map<String, Long> = emptyMap
          */
         fun of(batch: Batch, response: BatchResponse, typeOf: (WireAggregate) -> String?): Map<String, Tally> {
             val out = mutableMapOf<String, Tally>()
-            for (r in response.results) {
-                val type = when (r.kind) {
-                    "record" -> batch.records.getOrNull(r.index)?.type
-                    "aggregate" -> batch.aggregates.getOrNull(r.index)?.let(typeOf)
+            for ((item, one) in each(batch, response)) {
+                val type = when (item) {
+                    is WireRecord -> item.type
+                    is WireAggregate -> typeOf(item)
                     else -> null
                 } ?: continue
-                val one = when (r.status) {
-                    in STORED -> Tally(stored = 1)
-                    in NOT_STORED -> Tally(skipped = mapOf((r.reason ?: r.status) to 1L))
-                    else -> continue
-                }
                 out[type] = (out[type] ?: Tally()) + one
             }
             return out
         }
+
+        /**
+         * The server's answer to each item of [batch], as the item the batch
+         * holds (the same object) and a count of one. Deletions, results the
+         * batch has no item for and statuses this app does not know are left out.
+         */
+        fun each(batch: Batch, response: BatchResponse): List<Pair<Any, Tally>> = response.results.mapNotNull { r ->
+            val item: Any = when (r.kind) {
+                "record" -> batch.records.getOrNull(r.index)
+                "aggregate" -> batch.aggregates.getOrNull(r.index)
+                else -> null
+            } ?: return@mapNotNull null
+            when (r.status) {
+                in STORED -> item to Tally(stored = 1)
+                in NOT_STORED -> item to Tally(skipped = mapOf((r.reason ?: r.status) to 1L))
+                else -> null
+            }
+        }
+
+        /**
+         * One record from the answers to its [parts] (a long heart-rate series
+         * goes out in several): stored when the server holds any part, else
+         * skipped once, for the first part's reason. Null without an answer.
+         */
+        fun once(parts: List<Tally>): Tally? =
+            if (parts.any { it.stored > 0 }) Tally(stored = 1) else parts.firstOrNull()?.let { first ->
+                Tally(skipped = first.skipped.keys.take(1).associateWith { 1L })
+            }
     }
 }
 

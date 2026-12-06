@@ -31,6 +31,10 @@ data class Status(
     val wifiOnly: Boolean = false,
     /** The standby bucket the last hourly run saw; see [dev.healthlog.sync.ui.Background]. */
     val standbyBucket: Int? = null,
+    /** The server takes screen time; the card shows only then. Written by every run. */
+    val screenTimeWanted: Boolean = false,
+    /** App names go with the screen time. Off until the user switches it on. */
+    val screenTimeApps: Boolean = false,
 )
 
 /** See [AppState.importScope]. */
@@ -147,6 +151,8 @@ class AppState(private val context: Context) {
         val importTypes = stringSetPreferencesKey("import_types")
         val wifiOnly = intPreferencesKey("wifi_only")
         val standbyBucket = intPreferencesKey("standby_bucket")
+        val screenTimeWanted = intPreferencesKey("screen_time_wanted")
+        val screenTimeApps = intPreferencesKey("screen_time_apps")
     }
 
     val status: Flow<Status> = context.appDataStore.data.map(::toStatus)
@@ -163,6 +169,8 @@ class AppState(private val context: Context) {
         backfillTotal = p[Keys.backfillTotal] ?: 0,
         wifiOnly = p[Keys.wifiOnly] == 1,
         standbyBucket = p[Keys.standbyBucket],
+        screenTimeWanted = p[Keys.screenTimeWanted] == 1,
+        screenTimeApps = p[Keys.screenTimeApps] == 1,
     )
 
     /**
@@ -326,6 +334,16 @@ class AppState(private val context: Context) {
      */
     suspend fun recordStandbyBucket(bucket: Int) {
         context.appDataStore.edit { it[Keys.standbyBucket] = bucket }
+    }
+
+    suspend fun screenTimeApps(): Boolean = context.appDataStore.data.first()[Keys.screenTimeApps] == 1
+
+    suspend fun setScreenTimeApps(on: Boolean) {
+        context.appDataStore.edit { it[Keys.screenTimeApps] = if (on) 1 else 0 }
+    }
+
+    suspend fun recordScreenTimeWanted(wanted: Boolean) {
+        context.appDataStore.edit { it[Keys.screenTimeWanted] = if (wanted) 1 else 0 }
     }
 
     /** The types a run reads, written when it starts; see [importScope]. */

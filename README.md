@@ -94,6 +94,12 @@ What the server takes, and it says so in its sync state, so the app needs no upd
 - The server decides how records map into HealthLog. When that mapping changes, the app doesn't need an update.
 - The app reads. It never writes to Health Connect. Exercise routes (GPS tracks) are not read.
 
+## Screen time
+
+When the server takes screen time (the HealthLog module is on), the app shows a "Screen time" card. It stays off until you allow usage access in Android's settings; everything else syncs without it. Once allowed, each day goes out as one total: minutes in front, minutes after 21:00, unlocks, and minutes per app category. Launchers and the system UI are left out. App names and packages go along only with "Include app names" switched on; switching it off sends the last week again without them.
+
+Android keeps its usage events for about a week, so the first sync brings over the last seven days and no more. Today is sent on every run and overwritten on the server. The figures are counted from Android's usage events and can differ a little from Digital Wellbeing, which has rules of its own.
+
 ## Background sync
 
 Android decides when background work runs. The app asks for a run about once an hour, whenever there is a network and the battery isn't low. A phone that charges overnight syncs at least once a day; during the day it depends on how often you use the app, because Android gives rarely opened apps fewer runs. Opening the app always syncs.

@@ -9,6 +9,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!--
+        Screen time. Special access the user grants in Settings > Apps > Special
+        app access > Usage access; the app works without it.
+    -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <!--
         WorkManager adds ACCESS_NETWORK_STATE, WAKE_LOCK and RECEIVE_BOOT_COMPLETED
         itself and reschedules after a reboot, so there is no boot receiver here.
         REQUEST_IGNORE_BATTERY_OPTIMIZATIONS comes with the github flavour only
@@ -64,6 +71,18 @@
         <package android:name="com.samsung.android.lool" />
         <package android:name="com.samsung.android.sm" />
         <package android:name="com.miui.securitycenter" />
+        <!--
+            Screen time: home screens are left out of it, and apps with a
+            launcher icon give their category (and name, with that switch on).
+        -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

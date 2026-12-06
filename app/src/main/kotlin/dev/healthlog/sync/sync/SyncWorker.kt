@@ -26,11 +26,13 @@ import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.api.ApiException
 import dev.healthlog.sync.api.BatchRequest
+import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.health.HealthConnectErrors
 import dev.healthlog.sync.health.HealthConnectGate
 import dev.healthlog.sync.health.HealthConnectFailure
 import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.RecordKinds
+import dev.healthlog.sync.screen.UsageStatsScreenTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -90,6 +92,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 return fail(state, SyncError.NO_BACKGROUND, Result.success())
             }
             val serverState = app.api.state(server, pairing.token)
+            state.recordScreenTimeWanted(WireAggregate.SCREEN_TIME in serverState.wantedAggregates)
             // Types the user has not allowed are left out; the rest syncs.
             val selection = RecordKinds.select(granted, serverState) { RecordKinds.isAvailable(it, client.features) }
             val kinds = selection.kinds
@@ -136,6 +139,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 onBackfillPass = { done, total ->
                     if (state.pairingId() == pairing.id) state.recordBackfillProgress(done, total)
                 },
+                screenTime = UsageStatsScreenTime(applicationContext) { state.screenTimeApps() },
             )
             val result = engine.run(
                 kinds, serverState,

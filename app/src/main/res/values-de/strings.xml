@@ -108,9 +108,20 @@
     <string name="notification_progress_title">Deine früheren Daten werden übertragen</string>
     <string name="notification_progress_text">Das passiert einmal nach dem Verbinden.</string>
 
+    <!-- Bildschirmzeit, aus dem Nutzungszugriff von Android -->
+    <string name="screen_time_title">Bildschirmzeit</string>
+    <string name="screen_time_off">Mit Nutzungszugriff gehen Minuten pro Tag, Entsperrungen und App-Kategorien an deinen Server.</string>
+    <string name="screen_time_on">Minuten pro Tag, Entsperrungen und App-Kategorien gehen an deinen Server.</string>
+    <string name="screen_time_on_apps">Minuten pro Tag, Entsperrungen, App-Kategorien und App-Namen gehen an deinen Server.</string>
+    <string name="screen_time_apps">App-Namen mitsenden</string>
+    <string name="screen_time_allow">Nutzungszugriff erlauben</string>
+    <string name="screen_time_settings">Nutzungszugriff</string>
+
     <string name="privacy_subtitle">Deine Daten gehen an deinen Server und sonst nirgendwohin.</string>
     <string name="privacy_server_title">Nur dein Server</string>
     <string name="privacy_server">Die App schickt, was du in Health Connect freigibst, an den HealthLog-Server, mit dem du sie verbunden hast.</string>
+    <string name="privacy_screen_time_title">Bildschirmzeit</string>
+    <string name="privacy_screen_time">Nur mit Nutzungszugriff: Minuten pro Tag, Entsperrungen und App-Kategorien. App-Namen nur mit ihrem Schalter.</string>
     <string name="privacy_nobody_title">Niemand sonst</string>
     <string name="privacy_nobody">Keine Analyse, keine Werbung, keine Google-Dienste, und der Entwickler bekommt nichts.</string>
     <string name="privacy_encrypted_title">Verschlüsselt</string>

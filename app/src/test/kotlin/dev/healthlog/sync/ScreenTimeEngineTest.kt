@@ -1,0 +1,158 @@
+package dev.healthlog.sync
+
+import dev.healthlog.sync.api.ApiException
+import dev.healthlog.sync.api.BatchResponse
+import dev.healthlog.sync.api.Phase
+import dev.healthlog.sync.api.StateResponse
+import dev.healthlog.sync.api.WireAggregate
+import dev.healthlog.sync.health.ChangesPage
+import dev.healthlog.sync.health.HealthSource
+import dev.healthlog.sync.health.RecordKind
+import dev.healthlog.sync.health.RecordKinds
+import dev.healthlog.sync.health.RecordsPage
+import dev.healthlog.sync.screen.ScreenTimeSource
+import dev.healthlog.sync.sync.Batch
+import dev.healthlog.sync.sync.InMemorySyncStore
+import dev.healthlog.sync.sync.SyncEngine
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
+
+class ScreenTimeEngineTest {
+    private val zone = ZoneOffset.UTC
+    private val now = Instant.parse("2026-12-06T08:00:00Z")
+    private val far = now.plus(Duration.ofDays(1))
+    private val weight = RecordKinds.byName("WeightRecord")!!
+
+    /** The state a 1.50.0 server answers: day totals, no screen time. */
+    private val server150 = StateResponse(
+        wantedTypes = listOf("WeightRecord"),
+        wantedAggregates = listOf("STEPS_COUNT_TOTAL", "ACTIVE_CALORIES_TOTAL", "DISTANCE_TOTAL", "HEART_RATE_BPM"),
+    )
+    private val server151 = server150.copy(wantedAggregates = server150.wantedAggregates + WireAggregate.SCREEN_TIME)
+
+    /** Health Connect with nothing in it. */
+    private class EmptySource : HealthSource {
+        override suspend fun changesToken(kind: RecordKind) = "t"
+        override suspend fun changes(kind: RecordKind, token: String) = ChangesPage(emptyList(), emptyList(), token, hasMore = false)
+        override suspend fun read(kind: RecordKind, start: Instant, end: Instant, pageToken: String?) = RecordsPage(emptyList(), null)
+        override suspend fun earliest(kind: RecordKind): Instant? = null
+        override suspend fun dailyTotals(kind: RecordKind, from: LocalDate, to: LocalDate) = emptyList<WireAggregate>()
+        override suspend fun hourlyHeartRate(start: Instant, end: Instant) = emptyList<WireAggregate>()
+    }
+
+    private class FakeScreenTime(var granted: Boolean = true, var apps: Boolean = false) : ScreenTimeSource {
+        val asked = mutableListOf<List<LocalDate>>()
+        override fun granted() = granted
+        override suspend fun appLevel() = apps
+        override suspend fun days(days: List<LocalDate>, zone: ZoneId, now: Instant, appLevel: Boolean): List<WireAggregate> {
+            asked += days
+            val today = now.atZone(zone).toLocalDate()
+            return days.map {
+                WireAggregate(
+                    metric = WireAggregate.SCREEN_TIME, day = it.toString(), partial = it == today, computedAt = now.toString(),
+                    totalMinutes = 60, eveningMinutes = 10, unlocks = 5, categories = mapOf("social" to 60), appLevel = appLevel,
+                )
+            }
+        }
+    }
+
+    private class Server(var refuse: Int? = null) {
+        val batches = mutableListOf<Batch>()
+        suspend fun send(b: Batch): BatchResponse? {
+            refuse?.let { if (b.aggregates.any { a -> a.metric == WireAggregate.SCREEN_TIME }) throw ApiException.Failed(it, "refused") }
+            batches += b
+            return null
+        }
+        val screenDays get() = batches.flatMap { it.aggregates }.filter { it.metric == WireAggregate.SCREEN_TIME }
+    }
+
+    private fun engine(store: InMemorySyncStore, server: Server, screen: ScreenTimeSource?, at: Instant = now) =
+        SyncEngine(EmptySource(), store, server::send, { at }, zone, screenTime = screen)
+
+    @Test
+    fun `a 1_50_0 server gets no screen time`() = runTest {
+        val server = Server()
+        val screen = FakeScreenTime()
+        engine(InMemorySyncStore(), server, screen).run(listOf(weight), server150, far)
+        assertTrue(server.screenDays.isEmpty())
+        assertTrue(server.batches.flatMap { it.aggregates }.isEmpty())
+        assertTrue(screen.asked.isEmpty())
+    }
+
+    @Test
+    fun `without usage access nothing is read or sent`() = runTest {
+        val server = Server()
+        val screen = FakeScreenTime(granted = false)
+        engine(InMemorySyncStore(), server, screen).run(listOf(weight), server151, far)
+        assertTrue(server.screenDays.isEmpty())
+        assertTrue(screen.asked.isEmpty())
+    }
+
+    @Test
+    fun `the first run sends the last seven completed days and today as partial, in the live phase`() = runTest {
+        val server = Server()
+        engine(InMemorySyncStore(), server, FakeScreenTime()).run(listOf(weight), server151, far)
+        val days = server.screenDays
+        assertEquals((7L downTo 0L).map { LocalDate.parse("2026-12-06").minusDays(it).toString() }, days.map { it.day })
+        assertEquals(listOf(true), days.filter { it.partial == true }.map { it.day == "2026-12-06" })
+        assertTrue(server.batches.filter { b -> b.aggregates.any { it.metric == WireAggregate.SCREEN_TIME } }.all { it.phase == Phase.LIVE })
+    }
+
+    @Test
+    fun `later runs send today, and on the next day yesterday and today`() = runTest {
+        val store = InMemorySyncStore()
+        val screen = FakeScreenTime()
+        engine(store, Server(), screen).run(listOf(weight), server151, far)
+
+        engine(store, Server(), screen, at = now.plus(Duration.ofHours(2))).run(listOf(weight), server151, far)
+        assertEquals(listOf(LocalDate.parse("2026-12-06")), screen.asked.last())
+
+        engine(store, Server(), screen, at = now.plus(Duration.ofDays(1))).run(listOf(weight), server151, far)
+        assertEquals(listOf(LocalDate.parse("2026-12-06"), LocalDate.parse("2026-12-07")), screen.asked.last())
+    }
+
+    @Test
+    fun `a refused send moves no day, and the rest of the run goes on`() = runTest {
+        val store = InMemorySyncStore()
+        val screen = FakeScreenTime()
+        engine(store, Server(refuse = 422), screen).run(listOf(weight), server151, far)
+        assertNull(store.load(SyncEngine.SCREEN_TIME_STATE).completeThrough)
+        assertTrue(store.load("WeightRecord").backfillDone)
+
+        engine(store, Server(), screen, at = now.plus(Duration.ofHours(1))).run(listOf(weight), server151, far)
+        assertEquals(8, screen.asked.last().size)
+    }
+
+    @Test
+    fun `switching app names off sends the whole week again without them`() = runTest {
+        val store = InMemorySyncStore()
+        val screen = FakeScreenTime(apps = true)
+        engine(store, Server(), screen).run(listOf(weight), server151, far)
+
+        screen.apps = false
+        val server = Server()
+        engine(store, server, screen, at = now.plus(Duration.ofHours(1))).run(listOf(weight), server151, far)
+        assertEquals(8, server.screenDays.size)
+        assertTrue(server.screenDays.all { it.appLevel == false && it.apps == null })
+    }
+
+    @Test
+    fun `screen time switched off in HealthLog starts over once it is on again`() = runTest {
+        val store = InMemorySyncStore()
+        val screen = FakeScreenTime()
+        engine(store, Server(), screen).run(listOf(weight), server151, far)
+        engine(store, Server(), screen, at = now.plus(Duration.ofHours(1))).run(listOf(weight), server150, far)
+        assertNull(store.load(SyncEngine.SCREEN_TIME_STATE).completeThrough)
+
+        engine(store, Server(), screen, at = now.plus(Duration.ofHours(2))).run(listOf(weight), server151, far)
+        assertEquals(8, screen.asked.last().size)
+    }
+}

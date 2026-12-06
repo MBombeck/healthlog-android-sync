@@ -25,6 +25,7 @@ import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.api.PairingLink
 import dev.healthlog.sync.health.RecordKinds
+import dev.healthlog.sync.screen.UsageAccess
 import dev.healthlog.sync.sync.Connectivity
 import dev.healthlog.sync.sync.Notifier
 import dev.healthlog.sync.sync.SyncWorker
@@ -80,6 +81,14 @@ class MainActivity : ComponentActivity() {
                                 SyncWorker.schedulePeriodic(this@MainActivity)
                             }
                         },
+                        onUsageAccess = ::openUsageAccess,
+                        onScreenTimeApps = { on ->
+                            lifecycleScope.launch {
+                                app.appState.setScreenTimeApps(on)
+                                // Sent at once, so names switched off leave the server now.
+                                SyncWorker.syncNow(this@MainActivity)
+                            }
+                        },
                         onInstallHealthConnect = ::openHealthConnectInStore,
                         onPrivacy = { open(Intent(this, PrivacyActivity::class.java)) },
                         onDisconnect = { lifecycleScope.launch { app.disconnect() } },
@@ -94,6 +103,18 @@ class MainActivity : ComponentActivity() {
             startActivity(intent)
         } catch (e: ActivityNotFoundException) {
             // Nothing on this phone handles it; the screen stays as it is.
+        }
+    }
+
+    /** This app's switch where the phone has the direct jump, else the list. */
+    private fun openUsageAccess() {
+        for (intent in UsageAccess.settingsIntents(this)) {
+            try {
+                startActivity(intent)
+                return
+            } catch (e: ActivityNotFoundException) {
+                continue
+            }
         }
     }
 
@@ -186,9 +207,11 @@ class MainActivity : ComponentActivity() {
         val restricted = getSystemService(ActivityManager::class.java).isBackgroundRestricted
         val vendorFix = VendorSettings.fix(Vendor.of(Build.MANUFACTURER), ::installed)
         val readiness = HealthConnectGate.check(this)
+        val usageAccess = UsageAccess.granted(this)
         if (readiness != Readiness.READY) {
             permissions.value = PermissionSummary(
                 readiness = readiness,
+                usageAccess = usageAccess,
                 batteryUnrestricted = unrestricted,
                 backgroundRestricted = restricted,
                 vendorFix = vendorFix,
@@ -202,6 +225,7 @@ class MainActivity : ComponentActivity() {
         // The gate opens at once; the permission counts follow.
         permissions.value = permissions.value.copy(
             readiness = Readiness.READY,
+            usageAccess = usageAccess,
             batteryUnrestricted = unrestricted,
             backgroundRestricted = restricted,
             vendorFix = vendorFix,
@@ -218,6 +242,7 @@ class MainActivity : ComponentActivity() {
                 totalTypes = kinds.size,
                 background = RecordKinds.BACKGROUND in granted,
                 history = RecordKinds.HISTORY in granted,
+                usageAccess = usageAccess,
                 batteryUnrestricted = unrestricted,
                 backgroundRestricted = restricted,
                 vendorFix = vendorFix,
@@ -247,4 +272,6 @@ data class PermissionSummary(
     val backgroundRestricted: Boolean = false,
     /** The maker's button on the background card, see [VendorSettings.fix]. */
     val vendorFix: Fix = Fix.MAKER_TIPS,
+    /** Usage access for screen time, see [UsageAccess]. */
+    val usageAccess: Boolean = false,
 )

@@ -1,5 +1,6 @@
 package dev.healthlog.sync.sync
 
+import dev.healthlog.sync.api.ApiException
 import dev.healthlog.sync.api.BatchResponse
 import dev.healthlog.sync.api.Phase
 import dev.healthlog.sync.api.StateResponse
@@ -9,6 +10,7 @@ import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.HealthSource
 import dev.healthlog.sync.health.RecordKind
 import dev.healthlog.sync.health.RecordKinds
+import dev.healthlog.sync.screen.ScreenTimeSource
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -59,6 +61,10 @@ data class RunResult(
  * [onBackfillPass] is told after every pass how many of the run's types have
  * their history complete, for the status screen.
  *
+ * Days of phone use ([screenTime]) go out after the change logs, only when
+ * the server lists `SCREEN_TIME_DAY` and the user allowed usage access; see
+ * [sendScreenTime].
+ *
  * [send] returns the server's answer, or null when there is none to read.
  * What it says about the backfill's items is counted per type ([Tally]) and
  * stored with the type's progress, so the count and the position move together.
@@ -70,6 +76,7 @@ class SyncEngine(
     private val clock: () -> Instant = Instant::now,
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val onBackfillPass: suspend (done: Int, total: Int) -> Unit = { _, _ -> },
+    private val screenTime: ScreenTimeSource? = null,
 ) {
     private var sentRecords = 0
     private var sentAggregates = 0
@@ -110,7 +117,7 @@ class SyncEngine(
             sentDeletes += batch.deletes.size
         })
         val batcher = Batcher(server.limits, brake::send)
-        val ctx = Ctx(batcher, skip, server, deadline, history)
+        val ctx = Ctx(batcher, skip, server, deadline, history, brake::send)
         // Change logs first for every type, so recent data is never stuck
         // behind a long backfill.
         var changesPending = false
@@ -122,6 +129,7 @@ class SyncEngine(
             }
         }
         ctx.batcher.flush()
+        sendScreenTime(ctx)
         ctx.batcher.phase = Phase.BACKFILL
         // Out of time in the change logs: the types behind have no token yet,
         // and history is never read before the token is taken.
@@ -139,6 +147,8 @@ class SyncEngine(
         val server: StateResponse,
         val deadline: Instant,
         val history: Boolean,
+        /** The run's way to the server, past the [RefusalBrake]. */
+        val send: suspend (Batch) -> Unit,
     )
 
     /**
@@ -156,6 +166,51 @@ class SyncEngine(
         for (kind in RecordKinds.all) {
             if (RecordKinds.wanted(kind, server)) continue
             if (store.load(kind.name) != TypeState()) store.save(kind.name, TypeState())
+        }
+        // Screen time switched off in HealthLog: once it is on again, the
+        // week Android still holds goes out again.
+        if (WireAggregate.SCREEN_TIME !in server.wantedAggregates && store.load(SCREEN_TIME_STATE) != TypeState()) {
+            store.save(SCREEN_TIME_STATE, TypeState())
+        }
+    }
+
+    /**
+     * Days of phone use: every day since the last one the server has whole,
+     * at most [SCREEN_TIME_DAYS] back, which is about what Android keeps, and
+     * today as `partial`. Today goes out on every run and the server
+     * overwrites it. The day the server has whole moves once it answered, like
+     * a change token. Switching app names on or off sends the whole week
+     * again, so no day keeps names the user took back.
+     *
+     * Nothing at all for a server that does not list `SCREEN_TIME_DAY` (1.50
+     * and older, or the module off), or without usage access.
+     *
+     * The days go in a batch of their own, so a server that refuses them
+     * holds back neither the change logs nor the first import; the next run
+     * sends them again.
+     */
+    private suspend fun sendScreenTime(ctx: Ctx) {
+        val source = screenTime ?: return
+        if (WireAggregate.SCREEN_TIME !in ctx.server.wantedAggregates || !source.granted()) return
+        val now = clock()
+        val today = now.atZone(zone).toLocalDate()
+        val appLevel = source.appLevel()
+        val st = store.load(SCREEN_TIME_STATE)
+        val whole = st.completeThrough?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.takeIf { st.appLevel == appLevel }
+        var first = today.minusDays(SCREEN_TIME_DAYS)
+        if (whole != null && whole >= first) first = whole.plusDays(1)
+        // A clock set back must still send today.
+        if (first > today) first = today
+        val days = generateSequence(first) { it.plusDays(1) }.takeWhile { it <= today }.toList()
+        val items = source.days(days, zone, now, appLevel)
+        val batcher = Batcher(ctx.server.limits, ctx.send)
+        val done = today.minusDays(1)
+        try {
+            items.forEach { batcher.add(it) }
+            batcher.afterSent { store.save(SCREEN_TIME_STATE, st.copy(completeThrough = done.toString(), appLevel = appLevel)) }
+            batcher.flush()
+        } catch (e: ApiException.Failed) {
+            if (e.code !in RefusalBrake.SPLITTABLE) throw e
         }
     }
 
@@ -384,6 +439,12 @@ class SyncEngine(
     companion object {
         /** How far back Health Connect lets the app read without the history permission. */
         val REACH_WITHOUT_HISTORY: Duration = Duration.ofDays(30)
+
+        /** Where the store keeps the screen-time position, next to the record types. */
+        const val SCREEN_TIME_STATE = "ScreenTime"
+
+        /** Completed days read back on the first run; Android keeps its usage events about a week. */
+        const val SCREEN_TIME_DAYS = 7L
 
         /**
          * Local days a record touches, in the record's own offset when it has

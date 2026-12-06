@@ -102,6 +102,10 @@ object Samples {
         ScreenSample("20-status-rarely-started") {
             Paired(synced.copy(standbyBucket = Background.BUCKET_RARE), p = granted.copy(batteryUnrestricted = false))
         },
+        ScreenSample("21-screen-time-off") { Paired(synced.copy(screenTimeWanted = true)) },
+        ScreenSample("22-screen-time-on") {
+            Paired(synced.copy(screenTimeWanted = true, screenTimeApps = true), p = granted.copy(usageAccess = true))
+        },
     )
 }
 
@@ -128,3 +132,5 @@ private fun Show(i: Int) = HealthLogTheme { Samples.all[i].content() }
 @PreviewLightDark @Composable private fun StatusSyncing() = Show(17)
 @PreviewLightDark @Composable private fun StatusPausedSamsung() = Show(18)
 @PreviewLightDark @Composable private fun StatusRarelyStarted() = Show(19)
+@PreviewLightDark @Composable private fun ScreenTimeOff() = Show(20)
+@PreviewLightDark @Composable private fun ScreenTimeOn() = Show(21)

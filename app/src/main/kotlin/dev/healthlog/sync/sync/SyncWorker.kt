@@ -131,6 +131,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                         BatchRequest(batch.phase, batch.records, batch.aggregates, batch.deletes),
                     )
                     if (!response.settled()) throw ApiException.RetryLater(200, null)
+                    response
                 },
                 onBackfillPass = { done, total ->
                     if (state.pairingId() == pairing.id) state.recordBackfillProgress(done, total)

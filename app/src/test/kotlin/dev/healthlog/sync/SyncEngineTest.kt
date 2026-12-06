@@ -1,5 +1,7 @@
 package dev.healthlog.sync
 
+import dev.healthlog.sync.api.BatchResponse
+import dev.healthlog.sync.api.ItemResult
 import dev.healthlog.sync.api.Limits
 import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireAggregate
@@ -92,10 +94,11 @@ class SyncEngineTest {
     private class Server(var failAt: Int? = null) {
         val batches = mutableListOf<Batch>()
         var attempts = 0
-        suspend fun send(b: Batch) {
+        suspend fun send(b: Batch): BatchResponse? {
             attempts++
             if (attempts == failAt) throw IllegalStateException("HTTP 503")
             batches += b
+            return null
         }
         val recordIds get() = batches.flatMap { it.records }.map { it.id }
     }
@@ -375,9 +378,10 @@ class SyncEngineTest {
         )
         val store = InMemorySyncStore()
         val accepted = mutableListOf<String>()
-        val send: suspend (Batch) -> Unit = { b ->
+        val send: suspend (Batch) -> BatchResponse? = { b ->
             if (b.records.any { it.id == "bad" }) throw dev.healthlog.sync.api.ApiException.Failed(422, "invalid")
             accepted += b.records.map { it.id }
+            null
         }
         val result = SyncEngine(source, store, send, { now }, zone).run(listOf(weight), StateResponse(), far)
 
@@ -393,7 +397,7 @@ class SyncEngineTest {
             listOf(ChangesPage(listOf(rec("bad", now)), emptyList(), "t2", hasMore = false)),
         )
         val store = InMemorySyncStore()
-        val send: suspend (Batch) -> Unit = { throw dev.healthlog.sync.api.ApiException.Failed(422, "invalid") }
+        val send: suspend (Batch) -> BatchResponse? = { throw dev.healthlog.sync.api.ApiException.Failed(422, "invalid") }
         try {
             SyncEngine(source, store, send, { now }, zone).run(listOf(weight), StateResponse(), far)
         } catch (e: dev.healthlog.sync.api.ApiException.Failed) {
@@ -430,9 +434,10 @@ class SyncEngineTest {
         source.changes["HeartRateRecord"] = ArrayDeque(listOf(ChangesPage(listOf(record), emptyList(), "h2", hasMore = false)))
         // The server's own rule: more than maxSamples in one batch is refused as too large.
         val accepted = mutableListOf<Batch>()
-        val send: suspend (Batch) -> Unit = { b ->
+        val send: suspend (Batch) -> BatchResponse? = { b ->
             if (b.records.sumOf { it.samples?.size ?: 0 } > 5_000) throw dev.healthlog.sync.api.ApiException.Failed(422, "too_large")
             accepted += b
+            null
         }
         val result = SyncEngine(source, store, send, { now }, zone).run(listOf(heartRate), StateResponse(), far)
 
@@ -650,7 +655,7 @@ class SyncEngineTest {
         val server = Server()
         var time = now
         // Time is up once the first page is on the server.
-        val send: suspend (Batch) -> Unit = { server.send(it); time = far.plusSeconds(1) }
+        val send: suspend (Batch) -> BatchResponse? = { server.send(it).also { time = far.plusSeconds(1) } }
         val first = SyncEngine(source, store, send, { time }, zone).run(listOf(weight, steps), StateResponse(), far)
 
         assertTrue(first.changesPending)
@@ -664,5 +669,87 @@ class SyncEngineTest {
         assertFalse(second.pending)
         assertEquals(listOf("one", "two", "three"), server.recordIds)
         assertEquals("c3", store.load("WeightRecord").changesToken)
+    }
+
+    /** A server that answers every item: ids starting `dup` are skipped as already there, `bad` refused, the rest new; totals updated. */
+    private class Answering(var failAt: Int? = null) {
+        val batches = mutableListOf<Batch>()
+        var attempts = 0
+        suspend fun send(b: Batch): BatchResponse {
+            attempts++
+            if (attempts == failAt) throw IllegalStateException("HTTP 503")
+            batches += b
+            val records = b.records.mapIndexed { i, r ->
+                when {
+                    r.id.startsWith("dup") -> ItemResult("record", i, "skipped", "same_reading_other_source")
+                    r.id.startsWith("bad") -> ItemResult("record", i, "rejected", "malformed")
+                    else -> ItemResult("record", i, "inserted")
+                }
+            }
+            val totals = b.aggregates.indices.map { ItemResult("aggregate", it, "updated") }
+            return BatchResponse(results = records + totals)
+        }
+    }
+
+    @Test
+    fun `the backfill stores per type what the server holds and what it skipped, refusals not counted as stored`() = runTest {
+        val source = FakeSource(pageSize = 10)
+        source.records["WeightRecord"] = mutableListOf(
+            rec("a", now.minus(Duration.ofDays(1))),
+            rec("dup1", now.minus(Duration.ofDays(2))),
+            rec("dup2", now.minus(Duration.ofDays(9))),
+            rec("bad1", now.minus(Duration.ofDays(12))),
+        )
+        source.records["StepsRecord"] = mutableListOf(rec("s", now.minus(Duration.ofDays(2)), steps))
+        val store = InMemorySyncStore()
+        SyncEngine(source, store, Answering()::send, { now }, zone).run(listOf(weight, steps), StateResponse(), far)
+
+        val w = store.load("WeightRecord")
+        assertTrue(w.counted)
+        assertEquals(1L, w.stored)
+        assertEquals(mapOf("same_reading_other_source" to 2L, "malformed" to 1L), w.skipped)
+        // Day totals count toward their own type.
+        val s = store.load("StepsRecord")
+        assertEquals(s.backfillSent, s.stored)
+        assertTrue(s.stored > 0)
+        assertTrue(s.skipped.isEmpty())
+    }
+
+    @Test
+    fun `counts survive a failed batch without counting it, and the change log is not counted`() = runTest {
+        val source = FakeSource(pageSize = 1)
+        source.records["WeightRecord"] = mutableListOf(
+            rec("a", now.minus(Duration.ofHours(30))),
+            rec("dup", now.minus(Duration.ofDays(10))),
+            rec("c", now.minus(Duration.ofDays(20))),
+        )
+        val store = InMemorySyncStore()
+        val server = Answering(failAt = 2)
+        runCatching { SyncEngine(source, store, server::send, { now }, zone).run(listOf(weight), StateResponse(), far) }
+        assertEquals(1L, store.load("WeightRecord").stored)
+
+        source.changes["WeightRecord"] = ArrayDeque(listOf(ChangesPage(listOf(rec("live", now)), emptyList(), "t9", hasMore = false)))
+        SyncEngine(source, store, server::send, { now }, zone).run(listOf(weight), StateResponse(), far)
+        val st = store.load("WeightRecord")
+        assertTrue(st.backfillDone)
+        assertEquals(2L, st.stored)
+        assertEquals(mapOf("same_reading_other_source" to 1L), st.skipped)
+    }
+
+    @Test
+    fun `an import begun before the app counted stays marked as not counted`() = runTest {
+        val source = FakeSource(pageSize = 10)
+        source.records["WeightRecord"] = mutableListOf(rec("a", now.minus(Duration.ofDays(20))))
+        val store = InMemorySyncStore()
+        store.save(
+            "WeightRecord",
+            TypeState(changesToken = "t0", backfillCursor = now.minus(Duration.ofDays(14)).toEpochMilli(),
+                backfillFloor = now.minus(Duration.ofDays(30)).toEpochMilli(), backfillSent = 40),
+        )
+        SyncEngine(source, store, Answering()::send, { now }, zone).run(listOf(weight), StateResponse(), far)
+
+        val st = store.load("WeightRecord")
+        assertTrue(st.backfillDone)
+        assertFalse(st.counted)
     }
 }

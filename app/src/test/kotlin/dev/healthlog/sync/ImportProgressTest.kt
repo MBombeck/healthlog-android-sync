@@ -54,4 +54,22 @@ class ImportProgressTest {
         val rows = ImportProgress.rows(setOf("WeightRecord"), ScopedSyncStore.of(all, "new"))
         assertEquals(listOf(TypeProgress("WeightRecord", done = false, sent = 2)), rows)
     }
+
+    @Test
+    fun `a counted type carries what the server holds and skipped, one begun before counting does not`() {
+        val rows = ImportProgress.rows(
+            setOf("WeightRecord", "StepsRecord"),
+            mapOf(
+                "WeightRecord" to TypeState(backfillDone = true, backfillSent = 731, counted = true, stored = 12, skipped = mapOf("stale" to 719L)),
+                "StepsRecord" to TypeState(backfillSent = 40, stored = 3),
+            ),
+        )
+        assertEquals(
+            listOf(
+                TypeProgress("StepsRecord", done = false, sent = 40),
+                TypeProgress("WeightRecord", done = true, sent = 731, stored = 12, skipped = mapOf("stale" to 719L)),
+            ),
+            rows,
+        )
+    }
 }

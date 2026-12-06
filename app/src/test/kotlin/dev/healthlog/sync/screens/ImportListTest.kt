@@ -50,4 +50,18 @@ class ImportListTest {
         show(importing.copy(backfillPending = false), rows)
         compose.onAllNodesWithText("First import").assertCountEquals(0)
     }
+
+    @Test
+    fun `a counted type reads out what the server stored and, only when there is any, what it skipped`() {
+        show(
+            importing,
+            listOf(
+                TypeProgress("WeightRecord", done = true, sent = 731, stored = 12, skipped = mapOf("same_reading_other_source" to 719L)),
+                TypeProgress("StepsRecord", done = false, sent = 1_906, stored = 1_906),
+            ),
+        )
+        compose.onNodeWithContentDescription("Weight, 12 stored, done, Skipped: 719 already there").assertExists()
+        // Nothing skipped: the read-out ends at the count.
+        compose.onNodeWithContentDescription("Steps, 1,906 stored").assertExists()
+    }
 }

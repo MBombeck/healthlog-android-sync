@@ -1,5 +1,6 @@
 package dev.healthlog.sync.sync
 
+import dev.healthlog.sync.api.BatchResponse
 import dev.healthlog.sync.api.Phase
 import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireAggregate
@@ -57,11 +58,15 @@ data class RunResult(
  *
  * [onBackfillPass] is told after every pass how many of the run's types have
  * their history complete, for the status screen.
+ *
+ * [send] returns the server's answer, or null when there is none to read.
+ * What it says about the backfill's items is counted per type ([Tally]) and
+ * stored with the type's progress, so the count and the position move together.
  */
 class SyncEngine(
     private val source: HealthSource,
     private val store: SyncStore,
-    private val send: suspend (Batch) -> Unit,
+    private val send: suspend (Batch) -> BatchResponse?,
     private val clock: () -> Instant = Instant::now,
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val onBackfillPass: suspend (done: Int, total: Int) -> Unit = { _, _ -> },
@@ -77,6 +82,9 @@ class SyncEngine(
      */
     private val working = mutableMapOf<String, TypeState>()
 
+    /** The run's answers to backfill items per type, added to the stored counts with the progress ([advance]). */
+    private val added = mutableMapOf<String, Tally>()
+
     /**
      * [history] says whether the user allowed reading further back than 30
      * days; without it a read that reaches further is refused by Health Connect.
@@ -84,12 +92,19 @@ class SyncEngine(
     suspend fun run(kinds: List<RecordKind>, server: StateResponse, deadline: Instant, history: Boolean = true): RunResult {
         sentRecords = 0; sentAggregates = 0; sentDeletes = 0
         working.clear()
+        added.clear()
         forgetUnlisted(server)
+        val metricTypes = metricTypes(kinds)
         val skip = server.skipPackages.toSet()
         val brake = RefusalBrake({ batch ->
             // The one place that decides whether maker and model go out: a
             // server that does not announce them refuses the unknown key.
-            send(if (server.takesOrigin) batch else batch.withoutOrigin())
+            val answer = send(if (server.takesOrigin) batch else batch.withoutOrigin())
+            if (batch.phase == Phase.BACKFILL && answer != null) {
+                Tally.of(batch, answer) { metricTypes[it.metric] }.forEach { (type, n) ->
+                    added[type] = (added[type] ?: Tally()) + n
+                }
+            }
             sentRecords += batch.records.size
             sentAggregates += batch.aggregates.size
             sentDeletes += batch.deletes.size
@@ -252,7 +267,7 @@ class SyncEngine(
     /** Moves [kind]'s position to [st] now, and in the store once the server has every record read before it. */
     private suspend fun advance(kind: RecordKind, ctx: Ctx, st: TypeState) {
         working[kind.name] = st
-        ctx.batcher.afterSent { store.save(kind.name, st) }
+        ctx.batcher.afterSent { store.save(kind.name, st.counting(added[kind.name])) }
     }
 
     /** One window of one type's history, from its stored cursor back. */
@@ -265,12 +280,13 @@ class SyncEngine(
         if (st.backfillFloor == null) {
             val earliest = source.earliest(kind)
             if (earliest == null) {
-                advance(kind, ctx, st.copy(backfillDone = true, backfillPageToken = null))
+                advance(kind, ctx, st.copy(backfillDone = true, backfillPageToken = null, counted = true))
                 return Step.DONE
             }
             val limit = ctx.server.historyFrom?.let(Instant::parse)
             val floor = startOfDay(listOfNotNull(earliest, limit).max())
-            st = st.copy(backfillFloor = floor.toEpochMilli())
+            // The backfill starts here, so its counts start here too.
+            st = st.copy(backfillFloor = floor.toEpochMilli(), counted = true)
             advance(kind, ctx, st)
         }
 
@@ -355,6 +371,12 @@ class SyncEngine(
         val metric = HealthConnectSource.dailyMetric(kind)?.first ?: return totals
         return withEmptyDays(totals, metric, from, to, clock().toString())
     }
+
+    /** The type an aggregate's metric belongs to, among [kinds]. */
+    private fun metricTypes(kinds: List<RecordKind>): Map<String, String> = kinds.mapNotNull { kind ->
+        val metric = if (kind.isHeartRate) WireAggregate.HEART_RATE else HealthConnectSource.dailyMetric(kind)?.first
+        metric?.let { it to kind.name }
+    }.toMap()
 
     private fun startOfDay(instant: Instant): Instant =
         instant.atZone(zone).toLocalDate().atStartOfDay(zone).toInstant()

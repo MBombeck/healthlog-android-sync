@@ -53,7 +53,8 @@ import kotlin.reflect.KClass
  * out instead of taken from the class, because R8 renames classes in release
  * builds.
  *
- * [summed] types (steps, energy, distance) go to the server as day
+ * [summed] types (steps, energy, distance, resting energy, wheelchair
+ * pushes) go to the server as day
  * totals from Health Connect's own aggregation, never as raw records: only
  * Health Connect knows the user's app priority and does not count phone and
  * watch twice.
@@ -81,7 +82,7 @@ object RecordKinds {
     val all: List<RecordKind> = listOf(
         RecordKind("ActiveCaloriesBurnedRecord", ActiveCaloriesBurnedRecord::class, summed = true),
         RecordKind("BasalBodyTemperatureRecord", BasalBodyTemperatureRecord::class),
-        RecordKind("BasalMetabolicRateRecord", BasalMetabolicRateRecord::class),
+        RecordKind("BasalMetabolicRateRecord", BasalMetabolicRateRecord::class, summed = true),
         RecordKind("BloodGlucoseRecord", BloodGlucoseRecord::class),
         RecordKind("BloodPressureRecord", BloodPressureRecord::class),
         RecordKind("BodyFatRecord", BodyFatRecord::class),
@@ -124,7 +125,7 @@ object RecordKinds {
         RecordKind("TotalCaloriesBurnedRecord", TotalCaloriesBurnedRecord::class, summed = true),
         RecordKind("Vo2MaxRecord", Vo2MaxRecord::class),
         RecordKind("WeightRecord", WeightRecord::class),
-        RecordKind("WheelchairPushesRecord", WheelchairPushesRecord::class),
+        RecordKind("WheelchairPushesRecord", WheelchairPushesRecord::class, summed = true),
     )
 
     fun byName(name: String): RecordKind? = all.firstOrNull { it.name == name }

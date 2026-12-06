@@ -5,7 +5,7 @@
 ## Checklist
 
 - [ ] Tests cover the change, and they fail when the rule they check is broken.
-- [ ] `./gradlew testDebugUnitTest lintDebug` passes locally.
+- [ ] `./gradlew testGithubDebugUnitTest lintGithubDebug` passes locally.
 - [ ] No new Health Connect permission, or the reason is in the description (each one needs a Play justification).
 - [ ] No new dependency, or the reason is in the description.
 - [ ] README and `docs/` are updated where behaviour changed.

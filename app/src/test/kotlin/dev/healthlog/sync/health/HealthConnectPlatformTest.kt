@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.health.connect.client.PermissionController
 import dev.healthlog.sync.ui.PrivacyActivity
+import dev.healthlog.sync.ui.VendorSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -84,7 +85,8 @@ class HealthConnectPlatformTest {
         val names = (0 until packages.length).map {
             packages.item(it).attributes.getNamedItemNS("http://schemas.android.com/apk/res/android", "name").nodeValue
         }
-        assertEquals(listOf(HealthConnectGate.PROVIDER), names)
+        // And the makers' settings apps, so the background card can tell whether its jump exists.
+        assertEquals(listOf(HealthConnectGate.PROVIDER) + VendorSettings.packages, names)
     }
 
     /**

@@ -48,6 +48,27 @@
     <string name="battery_vendor_help">Hersteller-Tipps</string>
     <string name="battery_open">Einstellungen</string>
 
+    <string name="status_last_sync">Zuletzt %1$s</string>
+    <string name="wifi_only">Nur über WLAN</string>
+    <plurals name="paused_hours">
+        <item quantity="one">%1$d Stunde kein Abgleich</item>
+        <item quantity="other">%1$d Stunden kein Abgleich</item>
+    </plurals>
+    <plurals name="paused_days">
+        <item quantity="one">%1$d Tag kein Abgleich</item>
+        <item quantity="other">%1$d Tage kein Abgleich</item>
+    </plurals>
+    <string name="hold_blocked_title">Hintergrund gesperrt</string>
+    <string name="hold_blocked">Android stoppt die App im Hintergrund.</string>
+    <string name="hold_rare_title">Selten gestartet</string>
+    <string name="hold_rare">Android startet die App nur etwa einmal am Tag.</string>
+    <string name="vendor_samsung">Samsung kann die App schlafen legen.</string>
+    <string name="vendor_xiaomi">Xiaomi startet die App nur mit Autostart.</string>
+    <string name="fix_allow">Erlauben</string>
+    <string name="fix_app_info">App-Info</string>
+    <string name="fix_device_care">Gerätewartung</string>
+    <string name="fix_autostart">Autostart</string>
+
     <string name="hc_open">Health Connect holen</string>
     <string name="hc_update">Health Connect aktualisieren</string>
     <string name="hc_settings">Health Connect öffnen</string>

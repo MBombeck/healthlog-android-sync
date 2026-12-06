@@ -11,8 +11,9 @@
     <!--
         WorkManager adds ACCESS_NETWORK_STATE, WAKE_LOCK and RECEIVE_BOOT_COMPLETED
         itself and reschedules after a reboot, so there is no boot receiver here.
-        Not requested on purpose: REQUEST_IGNORE_BATTERY_OPTIMIZATIONS (Play allows
-        it only where periodic sync is not the reason), SCHEDULE_EXACT_ALARM,
+        REQUEST_IGNORE_BATTERY_OPTIMIZATIONS comes with the github flavour only
+        (src/github/AndroidManifest.xml); Play allows it only where periodic sync
+        is not the reason. Not requested on purpose: SCHEDULE_EXACT_ALARM,
         ACTIVITY_RECOGNITION.
     -->
 
@@ -59,6 +60,10 @@
 
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
+        <!-- Where Samsung and Xiaomi keep their own background limits; see VendorSettings. -->
+        <package android:name="com.samsung.android.lool" />
+        <package android:name="com.samsung.android.sm" />
+        <package android:name="com.miui.securitycenter" />
     </queries>
 
     <application

@@ -27,6 +27,10 @@ data class Status(
     /** Data types whose first import is complete, of [backfillTotal]. */
     val backfillDone: Int = 0,
     val backfillTotal: Int = 0,
+    /** Syncs only on an unmetered network. */
+    val wifiOnly: Boolean = false,
+    /** The standby bucket the last hourly run saw; see [dev.healthlog.sync.ui.Background]. */
+    val standbyBucket: Int? = null,
 )
 
 /** See [AppState.importScope]. */
@@ -141,6 +145,8 @@ class AppState(private val context: Context) {
         val askedNotifications = intPreferencesKey("asked_notifications")
         val toldMissing = stringSetPreferencesKey("told_missing")
         val importTypes = stringSetPreferencesKey("import_types")
+        val wifiOnly = intPreferencesKey("wifi_only")
+        val standbyBucket = intPreferencesKey("standby_bucket")
     }
 
     val status: Flow<Status> = context.appDataStore.data.map(::toStatus)
@@ -155,6 +161,8 @@ class AppState(private val context: Context) {
         lastDropped = p[Keys.lastDropped] ?: 0,
         backfillDone = p[Keys.backfillDone] ?: 0,
         backfillTotal = p[Keys.backfillTotal] ?: 0,
+        wifiOnly = p[Keys.wifiOnly] == 1,
+        standbyBucket = p[Keys.standbyBucket],
     )
 
     /**
@@ -304,6 +312,20 @@ class AppState(private val context: Context) {
             it[Keys.backfillDone] = done
             it[Keys.backfillTotal] = total
         }
+    }
+
+    suspend fun wifiOnly(): Boolean = context.appDataStore.data.first()[Keys.wifiOnly] == 1
+
+    suspend fun setWifiOnly(on: Boolean) {
+        context.appDataStore.edit { it[Keys.wifiOnly] = if (on) 1 else 0 }
+    }
+
+    /**
+     * Written by hourly runs only. Opening the app moves it to the active
+     * bucket, so the app itself, in front, would always read the best one.
+     */
+    suspend fun recordStandbyBucket(bucket: Int) {
+        context.appDataStore.edit { it[Keys.standbyBucket] = bucket }
     }
 
     /** The types a run reads, written when it starts; see [importScope]. */

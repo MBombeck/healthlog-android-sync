@@ -31,13 +31,13 @@ jobs:
       # Also renders every screen, light and dark, with Robolectric (see the screenshots artifact).
       # The release variant runs too, because the release workflow runs it before building.
       - name: Unit tests
-        run: ./gradlew --no-daemon testDebugUnitTest testReleaseUnitTest
+        run: ./gradlew --no-daemon testGithubDebugUnitTest testGithubReleaseUnitTest
 
       - name: Lint
-        run: ./gradlew --no-daemon lintDebug
+        run: ./gradlew --no-daemon lintGithubDebug
 
       - name: Build debug and release APKs
-        run: ./gradlew --no-daemon assembleDebug assembleRelease
+        run: ./gradlew --no-daemon assembleGithubDebug assembleGithubRelease
 
       - name: Test summary
         if: always()
@@ -45,7 +45,7 @@ jobs:
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import glob, xml.etree.ElementTree as ET
           t = f = s = 0
-          for p in glob.glob("app/build/test-results/testDebugUnitTest/*.xml"):
+          for p in glob.glob("app/build/test-results/testGithubDebugUnitTest/*.xml"):
               r = ET.parse(p).getroot()
               t += int(r.get("tests")); f += int(r.get("failures")) + int(r.get("errors")); s += int(r.get("skipped"))
           print(f"Unit tests: {t} run, {f} failed, {s} skipped")
@@ -73,5 +73,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: healthlog-sync-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/github/debug/*.apk
           retention-days: 14

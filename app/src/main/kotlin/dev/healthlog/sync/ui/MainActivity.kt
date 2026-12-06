@@ -1,7 +1,9 @@
 package dev.healthlog.sync.ui
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -36,6 +38,9 @@ class MainActivity : ComponentActivity() {
     private val app get() = application as SyncApp
     private val link = MutableStateFlow<PairingLink?>(null)
     private val permissions = MutableStateFlow(PermissionSummary())
+
+    /** How long the app had not synced when it was last brought to the front; see [Background.pausedHours]. */
+    private val pausedHours = MutableStateFlow<Int?>(null)
     private lateinit var requestPermissions: ActivityResultLauncher<Set<String>>
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
@@ -60,6 +65,7 @@ class MainActivity : ComponentActivity() {
                     importProgress = app.importProgress,
                     pairingLink = link,
                     permissions = permissions,
+                    pausedHours = pausedHours,
                     onPair = { server, code -> app.pair(server, code) },
                     actions = MainActions(
                         onSyncNow = { lifecycleScope.launch { SyncWorker.syncNow(this@MainActivity) } },
@@ -67,8 +73,13 @@ class MainActivity : ComponentActivity() {
                         // app's permission screen, on 14 and later the system's.
                         onPermissions = { requestPermissions.launch(RecordKinds.permissions()) },
                         onHealthConnectSettings = { open(HealthConnectGate.settingsIntent()) },
-                        onBattery = { open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) },
-                        onBatteryHelp = { open(Intent(Intent.ACTION_VIEW, Uri.parse(DontKillMyApp.url(Build.MANUFACTURER)))) },
+                        onFix = ::fix,
+                        onWifiOnly = { on ->
+                            lifecycleScope.launch {
+                                app.appState.setWifiOnly(on)
+                                SyncWorker.schedulePeriodic(this@MainActivity)
+                            }
+                        },
                         onInstallHealthConnect = ::openHealthConnectInStore,
                         onPrivacy = { open(Intent(this, PrivacyActivity::class.java)) },
                         onDisconnect = { lifecycleScope.launch { app.disconnect() } },
@@ -84,6 +95,45 @@ class MainActivity : ComponentActivity() {
         } catch (e: ActivityNotFoundException) {
             // Nothing on this phone handles it; the screen stays as it is.
         }
+    }
+
+    private fun fix(fix: Fix) {
+        when (fix) {
+            Fix.ALLOW -> open(BatteryExemption.dialog(packageName))
+            Fix.BATTERY_SETTINGS -> open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            Fix.APP_INFO -> openAppInfo()
+            Fix.DEVICE_CARE, Fix.AUTOSTART -> openVendorSettings()
+            Fix.MAKER_TIPS -> open(Intent(Intent.ACTION_VIEW, Uri.parse(DontKillMyApp.url(Build.MANUFACTURER))))
+        }
+    }
+
+    private fun openAppInfo() =
+        open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+
+    /** The maker's screens in order; they move between versions, so the app info catches the rest. */
+    private fun openVendorSettings() {
+        for (target in VendorSettings.targets(Vendor.of(Build.MANUFACTURER))) {
+            val intent = (target.action?.let { Intent(it) } ?: Intent()).apply {
+                if (target.cls != null) component = ComponentName(target.pkg, target.cls) else setPackage(target.pkg)
+            }
+            try {
+                startActivity(intent)
+                return
+            } catch (e: ActivityNotFoundException) {
+                continue
+            } catch (e: SecurityException) {
+                // Not exported on this version.
+                continue
+            }
+        }
+        openAppInfo()
+    }
+
+    private fun installed(pkg: String): Boolean = try {
+        packageManager.getPackageInfo(pkg, 0)
+        true
+    } catch (e: PackageManager.NameNotFoundException) {
+        false
     }
 
     /** Health Connect is installed and updated through the Play Store, as Google documents for a missing or old provider. */
@@ -110,7 +160,10 @@ class MainActivity : ComponentActivity() {
         refreshPermissions()
         lifecycleScope.launch {
             app.appState.dropOrphanedPairing()
-            if (!app.appState.status.first().paired) return@launch
+            val status = app.appState.status.first()
+            if (!status.paired) return@launch
+            // Read before the sync on opening can move it.
+            pausedHours.value = Background.pausedHours(status.lastSuccessAt, System.currentTimeMillis())
             // Re-enqueue in case an update or a force stop dropped the schedule,
             // and use the moment in front for a sync.
             SyncWorker.schedulePeriodic(this@MainActivity)
@@ -130,9 +183,16 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshPermissions() {
         val unrestricted = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        val restricted = getSystemService(ActivityManager::class.java).isBackgroundRestricted
+        val vendorFix = VendorSettings.fix(Vendor.of(Build.MANUFACTURER), ::installed)
         val readiness = HealthConnectGate.check(this)
         if (readiness != Readiness.READY) {
-            permissions.value = PermissionSummary(readiness = readiness, batteryUnrestricted = unrestricted)
+            permissions.value = PermissionSummary(
+                readiness = readiness,
+                batteryUnrestricted = unrestricted,
+                backgroundRestricted = restricted,
+                vendorFix = vendorFix,
+            )
             if (HealthConnectGate.storeCanFix(readiness) && !storeOffered) {
                 storeOffered = true
                 openHealthConnectInStore()
@@ -140,7 +200,12 @@ class MainActivity : ComponentActivity() {
             return
         }
         // The gate opens at once; the permission counts follow.
-        permissions.value = permissions.value.copy(readiness = Readiness.READY, batteryUnrestricted = unrestricted)
+        permissions.value = permissions.value.copy(
+            readiness = Readiness.READY,
+            batteryUnrestricted = unrestricted,
+            backgroundRestricted = restricted,
+            vendorFix = vendorFix,
+        )
         lifecycleScope.launch {
             val client = HealthConnectClient.getOrCreate(this@MainActivity)
             val granted = client.permissionController.getGrantedPermissions()
@@ -154,6 +219,8 @@ class MainActivity : ComponentActivity() {
                 background = RecordKinds.BACKGROUND in granted,
                 history = RecordKinds.HISTORY in granted,
                 batteryUnrestricted = unrestricted,
+                backgroundRestricted = restricted,
+                vendorFix = vendorFix,
             )
             permissions.value = summary
             // An error about permissions that are granted by now goes at once,
@@ -176,4 +243,8 @@ data class PermissionSummary(
     val background: Boolean = false,
     val history: Boolean = false,
     val batteryUnrestricted: Boolean = false,
+    /** The user set the app's battery use to "Restricted". */
+    val backgroundRestricted: Boolean = false,
+    /** The maker's button on the background card, see [VendorSettings.fix]. */
+    val vendorFix: Fix = Fix.MAKER_TIPS,
 )

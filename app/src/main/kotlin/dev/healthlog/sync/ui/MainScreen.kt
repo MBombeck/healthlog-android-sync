@@ -57,6 +57,7 @@ import dev.healthlog.sync.ui.theme.QrGlyph
 import dev.healthlog.sync.ui.theme.RowGroup
 import dev.healthlog.sync.ui.theme.SecondaryButton
 import dev.healthlog.sync.ui.theme.Space
+import dev.healthlog.sync.ui.theme.SwitchRow
 import dev.healthlog.sync.ui.theme.Tick
 import dev.healthlog.sync.ui.theme.Tone
 import dev.healthlog.sync.ui.theme.ValueRow
@@ -70,8 +71,9 @@ import java.text.NumberFormat
 data class MainActions(
     val onSyncNow: () -> Unit = {},
     val onPermissions: () -> Unit = {},
-    val onBattery: () -> Unit = {},
-    val onBatteryHelp: () -> Unit = {},
+    /** A button on the background card. */
+    val onFix: (Fix) -> Unit = {},
+    val onWifiOnly: (Boolean) -> Unit = {},
     val onInstallHealthConnect: () -> Unit = {},
     val onHealthConnectSettings: () -> Unit = {},
     val onPrivacy: () -> Unit = {},
@@ -86,6 +88,7 @@ fun MainScreen(
     importProgress: Flow<List<TypeProgress>>,
     pairingLink: StateFlow<PairingLink?>,
     permissions: StateFlow<PermissionSummary>,
+    pausedHours: StateFlow<Int?>,
     onPair: suspend (String, String) -> SyncApp.PairResult,
     actions: MainActions,
 ) {
@@ -94,13 +97,17 @@ fun MainScreen(
     val syncing by running.collectAsState(initial = false)
     val connected by online.collectAsState(initial = true)
     val importRows by importProgress.collectAsState(initial = emptyList())
+    val paused by pausedHours.collectAsState()
     val s = current
     when {
         s == null -> Page {}
         // Without a Health Connect that can read in the background and the
         // full history, the app does nothing else, paired or not.
         perms.readiness != Readiness.READY -> HealthConnectGateContent(perms.readiness, s.paired, actions)
-        s.paired -> StatusContent(s, perms, actions, running = syncing, online = connected, importRows = importRows)
+        s.paired -> StatusContent(
+            s, perms, actions,
+            running = syncing, online = connected, importRows = importRows, pausedHours = paused,
+        )
         else -> PairingRoute(s.lastError, pairingLink, onPair, actions)
     }
 }
@@ -244,7 +251,8 @@ fun HealthConnectGateContent(
  * The paired phone: how the sync stands, what it may read, and the settings.
  * [running] is whether a sync is at work right now, [online] whether the
  * phone has a network the sync may use. [importRows] is the per-type list
- * of the first import, see [ImportProgress]. [now] and
+ * of the first import, see [ImportProgress]. [pausedHours] is how long the
+ * app had not synced when it was opened, see [Background.pausedHours]. [now] and
  * [confirmDisconnect] are there for previews and screenshots.
  */
 @Composable
@@ -255,28 +263,30 @@ fun StatusContent(
     running: Boolean = false,
     online: Boolean = true,
     importRows: List<TypeProgress> = emptyList(),
+    pausedHours: Int? = null,
     now: Long = System.currentTimeMillis(),
     confirmDisconnect: Boolean = false,
 ) {
     var confirm by rememberSaveable { mutableStateOf(confirmDisconnect) }
+    // A pause the shown error already explains needs no second card.
+    val error = SyncError.shown(s.lastError, running, online)
+    val background = Background.card(
+        exempt = perms.batteryUnrestricted,
+        bucket = s.standbyBucket,
+        restricted = perms.backgroundRestricted,
+        pausedHours = pausedHours.takeIf { error == null },
+        directDialog = BatteryExemption.DIRECT_DIALOG,
+        vendor = perms.vendorFix,
+    )
     Page {
         PageHeader(stringResource(R.string.app_name), s.server?.let(::hostOf))
         StatusCard(s, running, online, actions, now)
+        background?.let { BackgroundCardView(it, actions) }
         // Only while the first import runs; once every type is in, the list is empty.
         if (s.backfillPending && importRows.isNotEmpty()) ImportCard(importRows)
         AccessCard(perms, actions)
-        if (!perms.batteryUnrestricted) {
-            HLCard {
-                CardTitle(stringResource(R.string.battery_title), stringResource(R.string.battery_hint))
-                ButtonPair(
-                    secondary = stringResource(R.string.battery_vendor_help),
-                    onSecondary = actions.onBatteryHelp,
-                    primary = stringResource(R.string.battery_open),
-                    onPrimary = actions.onBattery,
-                )
-            }
-        }
         RowGroup(
+            { SwitchRow(stringResource(R.string.wifi_only), s.wifiOnly, actions.onWifiOnly) },
             { NavRow(stringResource(R.string.privacy), actions.onPrivacy) },
             { NavRow(stringResource(R.string.disconnect), { confirm = true }) },
         )
@@ -313,6 +323,18 @@ private fun StatusCard(s: Status, running: Boolean, online: Boolean, actions: Ma
                 color = HL.colors.textSecondary,
             )
         }
+        // How old the data on the server is, where the title doesn't say it.
+        val lastSync = s.lastSuccessAt
+        if (lastSync != null && !running && (if (error == null) s.backfillPending else error in SyncError.transient)) {
+            Text(
+                stringResource(
+                    R.string.status_last_sync,
+                    DateUtils.getRelativeTimeSpanString(lastSync, now, DateUtils.MINUTE_IN_MILLIS).toString(),
+                ),
+                style = MaterialTheme.typography.bodyLarge,
+                color = HL.colors.textSecondary,
+            )
+        }
         if (error == null && s.lastDropped > 0) {
             Text(
                 pluralStringResource(R.plurals.dropped, s.lastDropped, s.lastDropped),
@@ -329,6 +351,62 @@ private fun StatusCard(s: Status, running: Boolean, online: Boolean, actions: Ma
             else -> PrimaryButton(stringResource(R.string.sync_now), actions.onSyncNow, enabled = !running)
         }
     }
+}
+
+/** Why Android may keep the app from running, and the one or two ways out. */
+@Composable
+private fun BackgroundCardView(card: BackgroundCard, actions: MainActions) {
+    val hours = card.pausedHours
+    val title = when {
+        hours == null -> stringResource(holdTitle(card.hold))
+        hours < 48 -> pluralStringResource(R.plurals.paused_hours, hours, hours)
+        else -> pluralStringResource(R.plurals.paused_days, hours / 24, hours / 24)
+    }
+    val text = holdText(card.hold) ?: vendorText(card.primary)
+    val tone = if (hours != null || card.hold >= Hold.RARE) Tone.Warning else Tone.Neutral
+    HLCard {
+        CardTitle(title, text?.let { stringResource(it) }, tone)
+        val secondary = card.secondary
+        if (secondary == null) {
+            PrimaryButton(stringResource(fixLabel(card.primary)), { actions.onFix(card.primary) })
+        } else {
+            ButtonPair(
+                secondary = stringResource(fixLabel(secondary)),
+                onSecondary = { actions.onFix(secondary) },
+                primary = stringResource(fixLabel(card.primary)),
+                onPrimary = { actions.onFix(card.primary) },
+            )
+        }
+    }
+}
+
+private fun holdTitle(hold: Hold): Int = when (hold) {
+    Hold.BLOCKED -> R.string.hold_blocked_title
+    Hold.RARE -> R.string.hold_rare_title
+    else -> R.string.battery_title
+}
+
+private fun holdText(hold: Hold): Int? = when (hold) {
+    Hold.BLOCKED -> R.string.hold_blocked
+    Hold.RARE -> R.string.hold_rare
+    Hold.OPTIMISED -> R.string.battery_hint
+    Hold.NONE -> null
+}
+
+/** Only when Android lets the app run and the maker's limits are the likely cause. */
+private fun vendorText(primary: Fix): Int? = when (primary) {
+    Fix.DEVICE_CARE -> R.string.vendor_samsung
+    Fix.AUTOSTART -> R.string.vendor_xiaomi
+    else -> null
+}
+
+private fun fixLabel(fix: Fix): Int = when (fix) {
+    Fix.ALLOW -> R.string.fix_allow
+    Fix.BATTERY_SETTINGS -> R.string.battery_open
+    Fix.APP_INFO -> R.string.fix_app_info
+    Fix.DEVICE_CARE -> R.string.fix_device_care
+    Fix.AUTOSTART -> R.string.fix_autostart
+    Fix.MAKER_TIPS -> R.string.battery_vendor_help
 }
 
 /**

@@ -56,7 +56,7 @@ class ImportProgressTest {
     }
 
     @Test
-    fun `a counted type carries what the server holds and skipped; one begun before counting does not`() {
+    fun `a counted type carries what the server holds and skipped, one begun before counting does not`() {
         val rows = ImportProgress.rows(
             setOf("WeightRecord", "StepsRecord"),
             mapOf(

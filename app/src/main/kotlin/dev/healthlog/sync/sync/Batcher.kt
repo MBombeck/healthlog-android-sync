@@ -25,6 +25,10 @@ fun Batch.withoutOrigin(): Batch =
  * limits: item count, heart-rate samples and body size. One batch is in flight
  * at a time; [send] throws on failure, and nothing collected after that is
  * sent.
+ *
+ * Items of several types share a batch. What has to wait for the server's
+ * answer (a type's stored progress) goes in [afterSent] and runs once every
+ * item added before it has been accepted.
  */
 class Batcher(
     private val limits: Limits,
@@ -38,6 +42,7 @@ class Batcher(
     private val deletes = mutableListOf<String>()
     private var samples = 0
     private var bytes = 0
+    private val waiting = mutableListOf<suspend () -> Unit>()
 
     // Leave room for the envelope and the keys around the items.
     private val byteBudget get() = (limits.maxBytes * 0.9).toInt()
@@ -82,12 +87,27 @@ class Batcher(
         bytes += size
     }
 
+    /**
+     * Runs [action] once the server has accepted every item added so far: at
+     * once when none is waiting, else after the flush that sends the last of
+     * them. A failed send drops it, so progress never moves past items the
+     * server did not take. Actions run in the order they were given.
+     */
+    suspend fun afterSent(action: suspend () -> Unit) {
+        if (count == 0) action() else waiting += action
+    }
+
     suspend fun flush() {
         if (count == 0) return
         val batch = Batch(records.toList(), aggregates.toList(), deletes.toList(), phase)
         send(batch)
         records.clear(); aggregates.clear(); deletes.clear()
         samples = 0; bytes = 0
+        // Every waiting action was given after items this batch carried, or
+        // after items of an earlier batch: all of them are on the server now.
+        val ready = waiting.toList()
+        waiting.clear()
+        ready.forEach { it() }
     }
 
     private suspend fun makeRoom(size: Int, newSamples: Int) {

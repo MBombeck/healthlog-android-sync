@@ -143,8 +143,15 @@ data class BatchRequest(
  * offsets. A menstruation flow record sets `time`, `zoneOffsetSeconds` and
  * `flow`, a menstruation period `start`/`end` and their offsets. A meal sets
  * `start`/`end`, `name`, `mealType` and its nutrients in `fields`; a
- * mindfulness session only `start`/`end`. Fields a type doesn't have stay null
- * and are left out.
+ * mindfulness session only `start`/`end`. The cycle details are instants:
+ * intermenstrual bleeding with nothing else, basal body temperature with
+ * `temperature`, an ovulation test with `result`, cervical mucus with
+ * `appearance`, sexual activity with `protectionUsed`. A skin-temperature
+ * session is a span with `deltas`; a height an instant with `height`. Fields a
+ * type doesn't have stay null and are left out.
+ *
+ * Those types go out only to a server that lists them in `wantedTypes`
+ * (1.51 on); an older server never sees them.
  *
  * A heart-rate series with more samples than a batch takes goes out as several
  * records with the same `id`; the server keys its rows by id and sample time.
@@ -175,7 +182,22 @@ data class WireRecord(
     val name: String? = null,
     /** `NutritionRecord.mealType` as Health Connect codes it. */
     val mealType: Int? = null,
+    /** `BasalBodyTemperatureRecord.temperature` in °C. */
+    val temperature: Double? = null,
+    /** `OvulationTestRecord.result`: 1 positive, 2 high, 3 negative, 0 inconclusive. */
+    val result: Int? = null,
+    /** `CervicalMucusRecord.appearance` as Health Connect codes it. */
+    val appearance: Int? = null,
+    /** `SexualActivityRecord.protectionUsed`: 1 protected, 2 unprotected, 0 unknown. */
+    val protectionUsed: Int? = null,
+    /** `HeightRecord.height` in metres. */
+    val height: Double? = null,
+    /** A skin-temperature session's deviations from the wearable's baseline. */
+    val deltas: List<WireDelta>? = null,
 )
+
+@Serializable
+data class WireDelta(val time: String, val delta: Double)
 
 @Serializable
 data class WireDevice(val manufacturer: String? = null, val model: String? = null)
@@ -188,7 +210,8 @@ data class WireStage(val start: String, val end: String, val stage: Int)
 
 /**
  * A day total (`STEPS_COUNT_TOTAL`, `ACTIVE_CALORIES_TOTAL`, `DISTANCE_TOTAL`,
- * `FLOORS_CLIMBED_TOTAL`, `HYDRATION_VOLUME_TOTAL`: `day`, `value`, `computedAt`) or an hourly heart rate (`HEART_RATE_BPM`:
+ * `FLOORS_CLIMBED_TOTAL`, `HYDRATION_VOLUME_TOTAL`, `BASAL_CALORIES_TOTAL`,
+ * `WHEELCHAIR_PUSHES_COUNT_TOTAL`: `day`, `value`, `computedAt`) or an hourly heart rate (`HEART_RATE_BPM`:
  * `hour`, `zoneOffsetSeconds`, `avg`, `min`, `max`).
  */
 @Serializable
@@ -211,6 +234,12 @@ data class WireAggregate(
         const val ACTIVE_CALORIES = "ACTIVE_CALORIES_TOTAL"
         const val DISTANCE = "DISTANCE_TOTAL"
         const val FLOORS = "FLOORS_CLIMBED_TOTAL"
+
+        /** Resting energy in small calories, integrated by Health Connect from the basal metabolic rate. */
+        const val BASAL_CALORIES = "BASAL_CALORIES_TOTAL"
+
+        /** Wheelchair pushes, a count. */
+        const val WHEELCHAIR_PUSHES = "WHEELCHAIR_PUSHES_COUNT_TOTAL"
 
         /** Litres. A total of 0 removes the day's Health Connect water figure on the server. */
         const val HYDRATION = "HYDRATION_VOLUME_TOTAL"

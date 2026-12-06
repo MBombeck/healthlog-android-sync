@@ -4,10 +4,10 @@ import androidx.health.connect.client.records.BloodGlucoseRecord
 import androidx.health.connect.client.records.BloodPressureRecord
 import androidx.health.connect.client.records.BodyWaterMassRecord
 import androidx.health.connect.client.records.BoneMassRecord
+import androidx.health.connect.client.records.ElevationGainedRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.FloorsClimbedRecord
 import androidx.health.connect.client.records.HeartRateRecord
-import androidx.health.connect.client.records.IntermenstrualBleedingRecord
 import androidx.health.connect.client.records.MealType
 import androidx.health.connect.client.records.MindfulnessSessionRecord
 import androidx.health.connect.client.records.NutritionRecord
@@ -18,6 +18,7 @@ import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.units.BloodGlucose
 import androidx.health.connect.client.units.Energy
+import androidx.health.connect.client.units.Length
 import androidx.health.connect.client.units.Mass
 import androidx.health.connect.client.units.Pressure
 import dev.healthlog.sync.api.BatchRequest
@@ -309,8 +310,11 @@ class RecordEncoderTest {
 
     @Test
     fun `a type the server doesn't take is not encoded`() {
-        val bleeding = IntermenstrualBleedingRecord(time = t, zoneOffset = plusOne, metadata = Metadata.manualEntryWithId(uuid))
-        assertNull(RecordEncoder.encode(kind("IntermenstrualBleedingRecord"), bleeding))
+        val climb = ElevationGainedRecord(
+            startTime = t, startZoneOffset = plusOne, endTime = t.plusSeconds(600), endZoneOffset = plusOne,
+            elevation = Length.meters(42.0), metadata = Metadata.manualEntryWithId(uuid),
+        )
+        assertNull(RecordEncoder.encode(kind("ElevationGainedRecord"), climb))
     }
 
     @Test
@@ -361,13 +365,13 @@ class RecordEncoderTest {
     @Test
     fun `only what the server lists is read`() {
         val state = StateResponse(
-            wantedTypes = listOf("WeightRecord", "IntermenstrualBleedingRecord"),
+            wantedTypes = listOf("WeightRecord", "ElevationGainedRecord"),
             wantedAggregates = listOf(WireAggregate.STEPS),
         )
         assertTrue(RecordKinds.wanted(kind("WeightRecord"), state))
         assertTrue(RecordKinds.wanted(kind("StepsRecord"), state))
         // Listed, but the app has no shape for it yet.
-        assertFalse(RecordKinds.wanted(kind("IntermenstrualBleedingRecord"), state))
+        assertFalse(RecordKinds.wanted(kind("ElevationGainedRecord"), state))
         // A day total the server doesn't list.
         assertFalse(RecordKinds.wanted(kind("HydrationRecord"), state))
         assertFalse(RecordKinds.wanted(kind("DistanceRecord"), state))

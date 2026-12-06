@@ -1,34 +1,44 @@
 package dev.healthlog.sync.health
 
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
+import androidx.health.connect.client.records.BasalBodyTemperatureRecord
+import androidx.health.connect.client.records.BasalMetabolicRateRecord
 import androidx.health.connect.client.records.BloodGlucoseRecord
 import androidx.health.connect.client.records.BloodPressureRecord
 import androidx.health.connect.client.records.BodyFatRecord
 import androidx.health.connect.client.records.BodyTemperatureRecord
 import androidx.health.connect.client.records.BodyWaterMassRecord
 import androidx.health.connect.client.records.BoneMassRecord
+import androidx.health.connect.client.records.CervicalMucusRecord
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.FloorsClimbedRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
+import androidx.health.connect.client.records.HeightRecord
 import androidx.health.connect.client.records.HydrationRecord
+import androidx.health.connect.client.records.IntermenstrualBleedingRecord
 import androidx.health.connect.client.records.LeanBodyMassRecord
 import androidx.health.connect.client.records.MenstruationFlowRecord
 import androidx.health.connect.client.records.MenstruationPeriodRecord
 import androidx.health.connect.client.records.MindfulnessSessionRecord
 import androidx.health.connect.client.records.NutritionRecord
+import androidx.health.connect.client.records.OvulationTestRecord
 import androidx.health.connect.client.records.OxygenSaturationRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.RespiratoryRateRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
+import androidx.health.connect.client.records.SexualActivityRecord
+import androidx.health.connect.client.records.SkinTemperatureRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
+import androidx.health.connect.client.records.WheelchairPushesRecord
 import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.units.Mass
+import dev.healthlog.sync.api.WireDelta
 import dev.healthlog.sync.api.WireDevice
 import dev.healthlog.sync.api.WireRecord
 import dev.healthlog.sync.api.WireSample
@@ -51,7 +61,10 @@ import java.time.ZoneOffset
  * codes it (0 unknown, 1 light, 2 medium, 3 heavy); a menstruation period is
  * a span. The server turns both into cycle days. A meal is a span with its
  * name, meal type and nutrients (`energy` in small calories, every mass in
- * grams); a mindfulness session is a span and nothing else.
+ * grams); a mindfulness session is a span and nothing else. The cycle
+ * details are instants with the code or value Health Connect has; the server
+ * puts each on the day's cycle log. A skin-temperature session is a span with
+ * its deltas in °C; a height an instant in metres.
  *
  * Every record carries where it came from: the writing app's package, the
  * device class, and the device's maker and model when Health Connect has them.
@@ -68,6 +81,9 @@ object RecordEncoder {
         "HeartRateRecord", "SleepSessionRecord", "ExerciseSessionRecord",
         "MenstruationFlowRecord", "MenstruationPeriodRecord",
         "BodyWaterMassRecord", "BoneMassRecord", "MindfulnessSessionRecord", "NutritionRecord",
+        // 1.51: the cycle details, skin temperature and height.
+        "IntermenstrualBleedingRecord", "BasalBodyTemperatureRecord", "OvulationTestRecord",
+        "CervicalMucusRecord", "SexualActivityRecord", "SkinTemperatureRecord", "HeightRecord",
     )
 
     /** Null for a record of a type the server doesn't take. */
@@ -133,6 +149,15 @@ object RecordEncoder {
                 mealType = record.mealType,
                 fields = buildJsonObject { nutrients(record) },
             )
+            is IntermenstrualBleedingRecord -> base.instant(record.time, record.zoneOffset)
+            is BasalBodyTemperatureRecord -> base.instant(record.time, record.zoneOffset)
+                .copy(temperature = record.temperature.inCelsius)
+            is OvulationTestRecord -> base.instant(record.time, record.zoneOffset).copy(result = record.result)
+            is CervicalMucusRecord -> base.instant(record.time, record.zoneOffset).copy(appearance = record.appearance)
+            is SexualActivityRecord -> base.instant(record.time, record.zoneOffset).copy(protectionUsed = record.protectionUsed)
+            is HeightRecord -> base.instant(record.time, record.zoneOffset).copy(height = record.height.inMeters)
+            is SkinTemperatureRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+                .copy(deltas = record.deltas.take(MAX_DELTAS).map { WireDelta(it.time.iso(), it.delta.inCelsius) })
             // Summed types never go out as records, only as day totals; their
             // times tell the engine which days a change touched.
             is StepsRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
@@ -141,6 +166,8 @@ object RecordEncoder {
             is TotalCaloriesBurnedRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
             is FloorsClimbedRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
             is HydrationRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+            is WheelchairPushesRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+            is BasalMetabolicRateRecord -> base.instant(record.time, record.zoneOffset)
             else -> null
         }
     }
@@ -206,8 +233,14 @@ object RecordEncoder {
     private const val MAX_DEVICE_TEXT = 64
     private const val MAX_NAME = 400
 
+    /** The server's cap on a skin-temperature session's deltas. */
+    private const val MAX_DELTAS = 5_000
+
     private fun WireRecord.spot(time: Instant, offset: ZoneOffset?, fields: JsonObjectBuilder.() -> Unit) =
         copy(time = time.iso(), zoneOffsetSeconds = offset?.totalSeconds, fields = buildJsonObject(fields))
+
+    private fun WireRecord.instant(time: Instant, offset: ZoneOffset?) =
+        copy(time = time.iso(), zoneOffsetSeconds = offset?.totalSeconds)
 
     private fun WireRecord.span(start: Instant, startOffset: ZoneOffset?, end: Instant, endOffset: ZoneOffset?) =
         copy(
@@ -248,6 +281,15 @@ object RecordEncoder {
         is DistanceRecord -> r.startTime
         is TotalCaloriesBurnedRecord -> r.startTime
         is FloorsClimbedRecord -> r.startTime
+        is WheelchairPushesRecord -> r.startTime
+        is BasalMetabolicRateRecord -> r.time
+        is IntermenstrualBleedingRecord -> r.time
+        is BasalBodyTemperatureRecord -> r.time
+        is OvulationTestRecord -> r.time
+        is CervicalMucusRecord -> r.time
+        is SexualActivityRecord -> r.time
+        is HeightRecord -> r.time
+        is SkinTemperatureRecord -> r.startTime
         else -> null
     }
 }

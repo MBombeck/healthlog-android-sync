@@ -60,7 +60,7 @@ class HydrationCycleTest {
         val o = json(RecordEncoder.encode(flow, record)!!)
 
         assertEquals(
-            setOf("id", "type", "deviceType", "lastModified", "time", "zoneOffsetSeconds", "flow"),
+            setOf("id", "type", "deviceType", "lastModified", "recordingMethod", "time", "zoneOffsetSeconds", "flow"),
             o.keys - setOf("package"),
         )
         assertEquals("MenstruationFlowRecord", o["type"]!!.jsonPrimitive.content)
@@ -100,7 +100,7 @@ class HydrationCycleTest {
         val o = json(RecordEncoder.encode(period, record)!!)
 
         assertEquals(
-            setOf("id", "type", "lastModified", "start", "end", "startZoneOffsetSeconds", "endZoneOffsetSeconds"),
+            setOf("id", "type", "lastModified", "recordingMethod", "start", "end", "startZoneOffsetSeconds", "endZoneOffsetSeconds"),
             o.keys - setOf("package", "deviceType"),
         )
         assertEquals("2026-11-25T00:00:00Z", o["end"]!!.jsonPrimitive.content)

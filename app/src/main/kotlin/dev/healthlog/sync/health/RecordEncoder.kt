@@ -98,6 +98,7 @@ object RecordEncoder {
             deviceType = m.device?.type,
             device = origin(m.device),
             lastModified = m.lastModifiedTime.iso(),
+            recordingMethod = m.recordingMethod.takeIf { it != 0 },
         )
         return when (record) {
             is WeightRecord -> base.spot(record.time, record.zoneOffset) { put("weight", record.weight.inGrams) }
@@ -134,9 +135,17 @@ object RecordEncoder {
             is HeartRateRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
                 .copy(samples = record.samples.map { WireSample(it.time.iso(), it.beatsPerMinute.toDouble()) })
             is SleepSessionRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
-                .copy(stages = record.stages.map { WireStage(it.startTime.iso(), it.endTime.iso(), it.stage) })
+                .copy(
+                    stages = record.stages.map { WireStage(it.startTime.iso(), it.endTime.iso(), it.stage) },
+                    title = text(record.title, MAX_TITLE),
+                    notes = text(record.notes, MAX_NOTES),
+                )
             is ExerciseSessionRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
-                .copy(exerciseType = record.exerciseType)
+                .copy(
+                    exerciseType = record.exerciseType,
+                    title = text(record.title, MAX_TITLE),
+                    notes = text(record.notes, MAX_NOTES),
+                )
             is MenstruationFlowRecord -> base.copy(
                 time = record.time.iso(),
                 zoneOffsetSeconds = record.zoneOffset?.totalSeconds,
@@ -144,6 +153,7 @@ object RecordEncoder {
             )
             is MenstruationPeriodRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
             is MindfulnessSessionRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
+                .copy(title = text(record.title, MAX_TITLE), notes = text(record.notes, MAX_NOTES))
             is NutritionRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset).copy(
                 name = record.name?.trim()?.take(MAX_NAME)?.takeIf { it.isNotEmpty() },
                 mealType = record.mealType,
@@ -186,6 +196,7 @@ object RecordEncoder {
      */
     private fun JsonObjectBuilder.nutrients(r: NutritionRecord) {
         r.energy?.let { put("energy", it.inCalories) }
+        r.energyFromFat?.let { put("energy_from_fat", it.inCalories) }
         val masses: List<Pair<String, Mass?>> = listOf(
             "protein" to r.protein,
             "total_carbohydrate" to r.totalCarbohydrate,
@@ -225,6 +236,8 @@ object RecordEncoder {
             "pantothenic_acid" to r.pantothenicAcid,
             "biotin" to r.biotin,
             "folate" to r.folate,
+            "folic_acid" to r.folicAcid,
+            "chloride" to r.chloride,
         )
         for ((name, mass) in masses) mass?.let { put(name, it.inGrams) }
     }
@@ -232,6 +245,13 @@ object RecordEncoder {
     /** The server's caps on a device's maker or model and on a meal's name. */
     private const val MAX_DEVICE_TEXT = 64
     private const val MAX_NAME = 400
+
+    /** The server's caps on a session's title and note. */
+    private const val MAX_TITLE = 400
+    private const val MAX_NOTES = 4000
+
+    /** Free text trimmed and capped; null when empty. */
+    private fun text(s: String?, max: Int) = s?.trim()?.take(max)?.takeIf { it.isNotEmpty() }
 
     /** The server's cap on a skin-temperature session's deltas. */
     private const val MAX_DELTAS = 5_000

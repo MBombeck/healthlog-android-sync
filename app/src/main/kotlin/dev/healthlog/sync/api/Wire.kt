@@ -101,8 +101,12 @@ data class StateResponse(
     /** Records may carry `device`. */
     val takesOrigin: Boolean get() = RECORD_ORIGIN in capabilities
 
+    /** Records may carry `recordingMethod`, and sessions `title` and `notes`. */
+    val takesDetail: Boolean get() = RECORD_DETAIL in capabilities
+
     companion object {
         const val RECORD_ORIGIN = "record-origin"
+        const val RECORD_DETAIL = "record-detail"
     }
 }
 
@@ -166,6 +170,11 @@ data class WireRecord(
     /** Maker and model of the device that measured. Only for a server with [StateResponse.RECORD_ORIGIN]. */
     val device: WireDevice? = null,
     val lastModified: String? = null,
+    /**
+     * `metadata.recordingMethod`: 1 active, 2 automatic, 3 manual, 0 unknown.
+     * Only for a server with [StateResponse.RECORD_DETAIL].
+     */
+    val recordingMethod: Int? = null,
     val time: String? = null,
     val zoneOffsetSeconds: Int? = null,
     @SerialName("start") val startTime: String? = null,
@@ -194,6 +203,10 @@ data class WireRecord(
     val height: Double? = null,
     /** A skin-temperature session's deviations from the wearable's baseline. */
     val deltas: List<WireDelta>? = null,
+    /** A sleep, exercise or mindfulness session's title. Only with [StateResponse.RECORD_DETAIL]. */
+    val title: String? = null,
+    /** A sleep, exercise or mindfulness session's note. Only with [StateResponse.RECORD_DETAIL]. */
+    val notes: String? = null,
 )
 
 @Serializable

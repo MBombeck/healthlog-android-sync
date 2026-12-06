@@ -21,6 +21,17 @@ fun Batch.withoutOrigin(): Batch =
     if (records.none { it.device != null }) this else copy(records = records.map { it.copy(device = null) })
 
 /**
+ * The same batch without how records came about and without session titles
+ * and notes, for a server before `record-detail` (1.50), which refuses them.
+ */
+fun Batch.withoutDetail(): Batch =
+    if (records.none { it.recordingMethod != null || it.title != null || it.notes != null }) {
+        this
+    } else {
+        copy(records = records.map { it.copy(recordingMethod = null, title = null, notes = null) })
+    }
+
+/**
  * Collects items and sends them in batches that stay inside the server's
  * limits: item count, heart-rate samples and body size. One batch is in flight
  * at a time; [send] throws on failure, and nothing collected after that is

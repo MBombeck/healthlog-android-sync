@@ -138,6 +138,15 @@
         <item quantity="one">%1$s entry so far</item>
         <item quantity="other">%1$s entries so far</item>
     </plurals>
+    <string name="import_stored">%1$s stored</string>
+    <!-- One short line under a type, only when the server did not store some entries -->
+    <string name="import_skipped">Skipped: %1$s</string>
+    <string name="skip_already_there">%1$s already there</string>
+    <string name="skip_deleted">%1$s deleted in HealthLog</string>
+    <string name="skip_switched_off">%1$s switched off in HealthLog</string>
+    <string name="skip_direct_integration">%1$s via direct integration</string>
+    <string name="skip_not_usable">%1$s not usable</string>
+    <string name="skip_other">%1$s other</string>
 
     <!-- Health Connect data types -->
     <string name="type_active_calories">Active energy</string>

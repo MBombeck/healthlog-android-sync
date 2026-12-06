@@ -42,6 +42,7 @@ import dev.healthlog.sync.api.PairingLink
 import dev.healthlog.sync.health.HealthConnectGate
 import dev.healthlog.sync.health.Readiness
 import dev.healthlog.sync.sync.ImportProgress
+import dev.healthlog.sync.sync.SkipGroup
 import dev.healthlog.sync.sync.TypeProgress
 import dev.healthlog.sync.ui.theme.ButtonPair
 import dev.healthlog.sync.ui.theme.CardTitle
@@ -410,8 +411,11 @@ private fun fixLabel(fix: Fix): Int = when (fix) {
 }
 
 /**
- * One line per data type: its name, and a tick once its history is in or the
- * entries sent so far while it runs. Read out as "Heart rate, done".
+ * One line per data type: its name, how many entries the server holds (and a
+ * tick once its history is in), and below, only when there are any, the
+ * entries the server did not store with their reasons. Read out as "Weight,
+ * 12 stored, done, skipped: 719 already there". A type whose import began
+ * before the app counted the server's answers shows what was sent instead.
  */
 @Composable
 private fun ImportCard(rows: List<TypeProgress>) {
@@ -425,25 +429,60 @@ private fun ImportCard(rows: List<TypeProgress>) {
         Text(stringResource(R.string.import_title), style = MaterialTheme.typography.titleMedium, color = HL.colors.textPrimary)
         Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             labelled.forEach { (label, row) ->
-                val count = numbers.format(row.sent)
-                val sent = pluralStringResource(R.plurals.import_sent, row.sent.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), count)
-                Row(
+                val stored = row.stored
+                val count = numbers.format(stored ?: row.sent)
+                val amount = if (stored != null) {
+                    stringResource(R.string.import_stored, count)
+                } else {
+                    pluralStringResource(R.plurals.import_sent, row.sent.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), count)
+                }
+                val skipped = if (stored != null) skippedLine(row.skipped, numbers) else null
+                val spoken = listOfNotNull(
+                    label,
+                    amount.takeIf { stored != null || !row.done },
+                    done.takeIf { row.done },
+                    skipped,
+                ).joinToString(", ")
+                Column(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 28.dp)
-                        .clearAndSetSemantics { contentDescription = "$label, ${if (row.done) done else sent}" },
-                    verticalAlignment = Alignment.CenterVertically,
+                        .clearAndSetSemantics { contentDescription = spoken },
+                    verticalArrangement = Arrangement.Center,
                 ) {
-                    Text(label, style = MaterialTheme.typography.bodyLarge, color = HL.colors.textPrimary, modifier = Modifier.weight(1f))
-                    if (row.done) {
-                        Tick(HL.colors.textSecondary)
-                    } else {
-                        Text(count, style = MaterialTheme.typography.bodyLarge, color = HL.colors.textSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.xs), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, style = MaterialTheme.typography.bodyLarge, color = HL.colors.textPrimary, modifier = Modifier.weight(1f))
+                        if (stored != null || !row.done) {
+                            Text(
+                                if (stored != null) amount else count,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = HL.colors.textSecondary,
+                            )
+                        }
+                        if (row.done) Tick(HL.colors.textSecondary)
                     }
+                    skipped?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = HL.colors.textSecondary) }
                 }
             }
         }
     }
+}
+
+/** "Skipped: 719 already there, 3 not usable", or null when nothing was skipped. */
+@Composable
+private fun skippedLine(skipped: Map<String, Long>, numbers: NumberFormat): String? {
+    val parts = SkipGroup.summary(skipped).map { (group, n) -> stringResource(skipText(group), numbers.format(n)) }
+    if (parts.isEmpty()) return null
+    return stringResource(R.string.import_skipped, parts.joinToString(", "))
+}
+
+private fun skipText(group: SkipGroup): Int = when (group) {
+    SkipGroup.ALREADY_THERE -> R.string.skip_already_there
+    SkipGroup.DELETED_IN_HEALTHLOG -> R.string.skip_deleted
+    SkipGroup.SWITCHED_OFF -> R.string.skip_switched_off
+    SkipGroup.DIRECT_INTEGRATION -> R.string.skip_direct_integration
+    SkipGroup.NOT_USABLE -> R.string.skip_not_usable
+    SkipGroup.OTHER -> R.string.skip_other
 }
 
 @Composable

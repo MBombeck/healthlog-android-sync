@@ -18,6 +18,11 @@ import kotlinx.serialization.Serializable
  * to [backfillFloor] in weekly windows; [backfillPageToken] resumes a window
  * that a run left half done. [backfillSent] counts what the backfill handed
  * to the server, for the progress list of the first import.
+ *
+ * [stored] and [skipped] count what the server answered for the backfill's
+ * items: held (new, updated or unchanged), or not stored with its reason.
+ * [counted] says they cover the type's whole backfill; an import begun by an
+ * app version that did not count yet has only part of it.
  */
 @Serializable
 data class TypeState(
@@ -29,7 +34,17 @@ data class TypeState(
     val backfillWindowStart: Long? = null,
     val backfillDone: Boolean = false,
     val backfillSent: Long = 0,
-)
+    val counted: Boolean = false,
+    val stored: Long = 0,
+    val skipped: Map<String, Long> = emptyMap(),
+) {
+    /** This state with [added] counted on top; unchanged without it. */
+    fun counting(added: Tally?): TypeState {
+        if (added == null) return this
+        val sum = Tally(stored, skipped) + added
+        return copy(stored = sum.stored, skipped = sum.skipped)
+    }
+}
 
 interface SyncStore {
     suspend fun load(type: String): TypeState

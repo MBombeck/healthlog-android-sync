@@ -45,12 +45,12 @@ object Samples {
 
     /** A first import part way through: some types in, the rest counting. */
     private val importing = listOf(
-        TypeProgress("BloodPressureRecord", done = true, sent = 1_284),
-        TypeProgress("HeartRateRecord", done = false, sent = 48_210),
-        TypeProgress("SleepSessionRecord", done = false, sent = 412),
-        TypeProgress("StepsRecord", done = true, sent = 1_906),
-        TypeProgress("WeightRecord", done = true, sent = 731),
-        TypeProgress("OxygenSaturationRecord", done = false, sent = 0),
+        TypeProgress("BloodPressureRecord", done = true, sent = 1_284, stored = 1_284),
+        TypeProgress("HeartRateRecord", done = false, sent = 48_210, stored = 48_210),
+        TypeProgress("SleepSessionRecord", done = false, sent = 412, stored = 409, skipped = mapOf("unmapped_stage" to 3L)),
+        TypeProgress("StepsRecord", done = true, sent = 1_906, stored = 1_906),
+        TypeProgress("WeightRecord", done = true, sent = 731, stored = 12, skipped = mapOf("same_reading_other_source" to 719L)),
+        TypeProgress("OxygenSaturationRecord", done = false, sent = 0, stored = 0),
     )
 
     @Composable

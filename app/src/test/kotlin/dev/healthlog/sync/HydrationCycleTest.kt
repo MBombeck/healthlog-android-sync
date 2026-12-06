@@ -194,7 +194,7 @@ class HydrationCycleTest {
 
     private suspend fun runOnce(source: Source, kind: RecordKind = hydration, store: InMemorySyncStore = InMemorySyncStore()): List<Batch> {
         val sent = mutableListOf<Batch>()
-        SyncEngine(source, store, { sent += it }, { now }, ZoneOffset.UTC).run(listOf(kind), StateResponse(), now.plus(Duration.ofDays(1)))
+        SyncEngine(source, store, { sent += it; null }, { now }, ZoneOffset.UTC).run(listOf(kind), StateResponse(), now.plus(Duration.ofDays(1)))
         return sent
     }
 
@@ -311,7 +311,7 @@ class HydrationCycleTest {
         val store = InMemorySyncStore()
         val sent = mutableListOf<Batch>()
         val far = now.plus(Duration.ofDays(1))
-        val engine = SyncEngine(source, store, { sent += it }, { now }, ZoneOffset.UTC)
+        val engine = SyncEngine(source, store, { sent += it; null }, { now }, ZoneOffset.UTC)
         val floor = Instant.parse("2026-01-10T00:00:00Z").toEpochMilli()
 
         // Listed: the whole history is read, the type is done.
@@ -338,7 +338,7 @@ class HydrationCycleTest {
     fun `an answer that lists nothing forgets nothing`() = runTest {
         val done = dev.healthlog.sync.sync.TypeState(changesToken = "t0", backfillDone = true, backfillSent = 3)
         val store = InMemorySyncStore().apply { save("NutritionRecord", done) }
-        SyncEngine(Source(emptyMap()), store, { }, { now }, ZoneOffset.UTC)
+        SyncEngine(Source(emptyMap()), store, { null }, { now }, ZoneOffset.UTC)
             .run(listOf(weight), StateResponse(), now.plus(Duration.ofDays(1)))
         assertEquals(done, store.load("NutritionRecord"))
     }
@@ -347,7 +347,7 @@ class HydrationCycleTest {
     fun `a listed type keeps its progress`() = runTest {
         val done = dev.healthlog.sync.sync.TypeState(changesToken = "t0", backfillDone = true, backfillSent = 3)
         val store = InMemorySyncStore().apply { save("NutritionRecord", done) }
-        SyncEngine(Source(emptyMap()), store, { }, { now }, ZoneOffset.UTC)
+        SyncEngine(Source(emptyMap()), store, { null }, { now }, ZoneOffset.UTC)
             .run(listOf(meals), mealsOn, now.plus(Duration.ofDays(1)))
         assertEquals(done.copy(lastSyncedAt = now.toEpochMilli()), store.load("NutritionRecord"))
     }

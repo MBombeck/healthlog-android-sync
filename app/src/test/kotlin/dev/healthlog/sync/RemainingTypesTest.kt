@@ -279,4 +279,19 @@ class RemainingTypesTest {
         assertTrue(StateResponse(capabilities = listOf("record-origin", "record-detail")).takesDetail)
         assertFalse(server150.takesDetail)
     }
+
+    @Test
+    fun `a capped title never ends in half an emoji`() {
+        val title = "a".repeat(399) + "\uD83D\uDE00"
+        assertEquals(399, RecordEncoder.text(title, 400)!!.length)
+        assertEquals("ab", RecordEncoder.text("  ab ", 400))
+        assertNull(RecordEncoder.text("   ", 400))
+    }
+
+    @Test
+    fun `the batch counts bytes as the server does`() {
+        assertEquals(3, dev.healthlog.sync.sync.utf8Size("abc"))
+        assertEquals(6, dev.healthlog.sync.sync.utf8Size("记录"))
+        assertEquals(4, dev.healthlog.sync.sync.utf8Size("\uD83D\uDE00"))
+    }
 }

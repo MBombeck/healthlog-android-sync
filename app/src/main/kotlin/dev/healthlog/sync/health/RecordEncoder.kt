@@ -251,7 +251,12 @@ object RecordEncoder {
     private const val MAX_NOTES = 4000
 
     /** Free text trimmed and capped; null when empty. */
-    private fun text(s: String?, max: Int) = s?.trim()?.take(max)?.takeIf { it.isNotEmpty() }
+    internal fun text(s: String?, max: Int): String? {
+        val t = s?.trim() ?: return null
+        // Cut where the server counts (UTF-16 units), never through a surrogate pair.
+        val cut = if (t.length <= max) t else t.take(max).let { if (it.last().isHighSurrogate()) it.dropLast(1) else it }
+        return cut.takeIf { it.isNotEmpty() }
+    }
 
     /** The server's cap on a skin-temperature session's deltas. */
     private const val MAX_DELTAS = 5_000

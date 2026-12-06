@@ -77,7 +77,7 @@ class Batcher(
     }
 
     private suspend fun addOne(record: SourceRecord) {
-        val size = WireJson.encodeToString(WireRecord.serializer(), record.wire).length + 1
+        val size = utf8Size(WireJson.encodeToString(WireRecord.serializer(), record.wire)) + 1
         makeRoom(size, record.samples)
         records += record.wire
         samples += record.samples
@@ -85,7 +85,7 @@ class Batcher(
     }
 
     suspend fun add(aggregate: WireAggregate) {
-        val size = WireJson.encodeToString(WireAggregate.serializer(), aggregate).length + 1
+        val size = utf8Size(WireJson.encodeToString(WireAggregate.serializer(), aggregate)) + 1
         makeRoom(size, 0)
         aggregates += aggregate
         bytes += size
@@ -129,3 +129,9 @@ class Batcher(
         if (full && count > 0) flush()
     }
 }
+
+/**
+ * Bytes on the wire: the server's body limit counts UTF-8 bytes, and a note in
+ * Chinese or with emoji takes up to three or four bytes a character.
+ */
+internal fun utf8Size(json: String): Int = json.encodeToByteArray().size

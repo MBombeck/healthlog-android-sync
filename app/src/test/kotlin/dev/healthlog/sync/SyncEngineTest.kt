@@ -206,14 +206,16 @@ class SyncEngineTest {
         )
         val store = InMemorySyncStore()
         val server = Server(failAt = 2)
-        runCatching { engine(source, store, server).run(listOf(weight), StateResponse(), far) }
+        // One record a batch, so the window's pages go out one by one.
+        val state = StateResponse(limits = Limits(maxItems = 1))
+        runCatching { engine(source, store, server).run(listOf(weight), state, far) }
 
         assertEquals(listOf("a"), server.recordIds)
         val st = store.load("WeightRecord")
         assertFalse(st.backfillDone)
         assertEquals("1", st.backfillPageToken)
 
-        engine(source, store, server).run(listOf(weight), StateResponse(), far)
+        engine(source, store, server).run(listOf(weight), state, far)
         assertEquals(listOf("a", "b", "c"), server.recordIds)
         assertTrue(store.load("WeightRecord").backfillDone)
     }
@@ -492,6 +494,45 @@ class SyncEngineTest {
         assertEquals(0 to 3, progress.first())
         assertEquals(3 to 3, progress.last())
         assertEquals(progress.map { it.first }.sorted(), progress.map { it.first })
+    }
+
+    @Test
+    fun `the types of one pass share a batch`() = runTest {
+        val server = Server()
+        var passes = 0
+        engine(twoTypesWithHistory(), InMemorySyncStore(), server, onPass = { _, _ -> passes++ })
+            .run(listOf(weight, heartRate, steps), StateResponse(), far)
+
+        // One request a pass, not one a type and week.
+        assertEquals(passes, server.batches.size)
+        assertEquals(listOf("w-new", "h-new"), server.batches.first().records.map { it.id })
+        assertTrue(server.batches.first().aggregates.isNotEmpty())
+    }
+
+    @Test
+    fun `a failed batch of several types moves none of them`() = runTest {
+        val source = twoTypesWithHistory()
+        val store = InMemorySyncStore()
+        val kinds = listOf(weight, heartRate, steps)
+        val before = kinds.associateWith { store.load(it.name) }
+        // The first backfill batch carries the newest week of all three types.
+        val server = Server(failAt = 1)
+        runCatching { engine(source, store, server).run(kinds, StateResponse(), far) }
+
+        assertTrue(server.batches.isEmpty())
+        kinds.forEach {
+            val st = store.load(it.name)
+            // The change token was taken before the backfill; the history is untouched.
+            assertEquals(it.name, before.getValue(it).backfillSent, st.backfillSent)
+            assertFalse(it.name, st.backfillDone)
+            assertEquals(it.name, Instant.parse("2026-11-29T00:00:00Z").toEpochMilli(), st.backfillCursor)
+        }
+
+        engine(source, store, server).run(kinds, StateResponse(), far)
+        assertEquals(listOf("w-new", "h-new", "w-old", "h-old"), server.recordIds)
+        val days = server.batches.flatMap { it.aggregates }.mapNotNull { it.day }
+        assertEquals(days.size, days.toSet().size)
+        kinds.forEach { assertTrue(store.load(it.name).backfillDone) }
     }
 
     @Test

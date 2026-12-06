@@ -41,8 +41,11 @@ data class RunResult(
  *    `backfillWindowDays` (a week) down to the oldest record (or the server's
  *    history limit), taking turns: every pass gives each unfinished type one
  *    window, so the latest week of every type is on the server before any
- *    type goes further back. Progress is stored after every page, so a run
- *    that stops resumes where it was.
+ *    type goes further back. The types share batches, so a type with a few
+ *    records a week does not cost a request of its own. A type's progress is
+ *    stored once the server has accepted the batch that carried its records,
+ *    page by page, so a run that stops resumes where it was and a failed
+ *    batch moves no type past what it held.
  *
  * Summed types go out as day totals. Heart rate older than the server's raw
  * window goes out as hourly means. A day the change log emptied of hydration
@@ -68,11 +71,19 @@ class SyncEngine(
     private var sentDeletes = 0
 
     /**
+     * The backfill's position per type, ahead of the store: what has been read
+     * and handed to the batcher. The store follows once the server has the
+     * records ([advance]).
+     */
+    private val working = mutableMapOf<String, TypeState>()
+
+    /**
      * [history] says whether the user allowed reading further back than 30
      * days; without it a read that reaches further is refused by Health Connect.
      */
     suspend fun run(kinds: List<RecordKind>, server: StateResponse, deadline: Instant, history: Boolean = true): RunResult {
         sentRecords = 0; sentAggregates = 0; sentDeletes = 0
+        working.clear()
         forgetUnlisted(server)
         val skip = server.skipPackages.toSet()
         val brake = RefusalBrake({ batch ->
@@ -220,18 +231,33 @@ class SyncEngine(
                 when (backfillWindow(kind, ctx)) {
                     Step.DONE -> Unit
                     Step.MORE -> next += kind
-                    Step.OUT_OF_TIME -> return true
+                    Step.OUT_OF_TIME -> {
+                        ctx.batcher.flush()
+                        return true
+                    }
                 }
             }
+            // One partial batch per pass at most, and the stored progress
+            // catches up with the pass before the status screen hears of it.
+            ctx.batcher.flush()
             onBackfillPass(kinds.size - next.size, kinds.size)
             open = next
         }
         return false
     }
 
+    /** The backfill's own position of [kind]: ahead of the store while records wait in the batcher. */
+    private suspend fun current(kind: RecordKind): TypeState = working[kind.name] ?: store.load(kind.name)
+
+    /** Moves [kind]'s position to [st] now, and in the store once the server has every record read before it. */
+    private suspend fun advance(kind: RecordKind, ctx: Ctx, st: TypeState) {
+        working[kind.name] = st
+        ctx.batcher.afterSent { store.save(kind.name, st) }
+    }
+
     /** One window of one type's history, from its stored cursor back. */
     private suspend fun backfillWindow(kind: RecordKind, ctx: Ctx): Step {
-        var st = store.load(kind.name)
+        var st = current(kind)
         if (st.backfillDone) return Step.DONE
         if (clock() >= ctx.deadline) return Step.OUT_OF_TIME
         val now = clock()
@@ -239,13 +265,13 @@ class SyncEngine(
         if (st.backfillFloor == null) {
             val earliest = source.earliest(kind)
             if (earliest == null) {
-                store.save(kind.name, st.copy(backfillDone = true, backfillPageToken = null))
+                advance(kind, ctx, st.copy(backfillDone = true, backfillPageToken = null))
                 return Step.DONE
             }
             val limit = ctx.server.historyFrom?.let(Instant::parse)
             val floor = startOfDay(listOfNotNull(earliest, limit).max())
             st = st.copy(backfillFloor = floor.toEpochMilli())
-            store.save(kind.name, st)
+            advance(kind, ctx, st)
         }
 
         val floor = Instant.ofEpochMilli(st.backfillFloor!!)
@@ -271,30 +297,28 @@ class SyncEngine(
                         val page = source.read(kind, start, cursor, pageToken)
                         val records = page.records.filter { it.wire.dataOrigin !in ctx.skip }
                         records.forEach { ctx.batcher.add(it) }
-                        ctx.batcher.flush()
                         pageToken = page.nextPageToken
                         st = st.copy(
                             backfillPageToken = pageToken,
                             backfillWindowStart = start.toEpochMilli(),
                             backfillSent = st.backfillSent + records.size,
                         )
-                        store.save(kind.name, st)
+                        advance(kind, ctx, st)
                         if (pageToken != null && clock() >= ctx.deadline) return Step.OUT_OF_TIME
                     } while (pageToken != null)
                     0
                 }
             }
-            ctx.batcher.flush()
             st = st.copy(
                 backfillCursor = start.toEpochMilli(),
                 backfillPageToken = null,
                 backfillWindowStart = null,
                 backfillSent = st.backfillSent + windowSent,
             )
-            store.save(kind.name, st)
+            advance(kind, ctx, st)
             if (start > floor) return Step.MORE
         }
-        store.save(kind.name, st.copy(backfillDone = true, backfillPageToken = null))
+        advance(kind, ctx, st.copy(backfillDone = true, backfillPageToken = null))
         return Step.DONE
     }
 

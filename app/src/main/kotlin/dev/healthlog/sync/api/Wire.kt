@@ -252,7 +252,8 @@ data class WireAggregate(
 @Serializable
 data class WireApp(
     @SerialName("package") val packageName: String,
-    val label: String,
+    /** Left out when the phone cannot name the app (uninstalled since, or not visible to this app). */
+    val label: String? = null,
     val category: String,
     val minutes: Int,
 )

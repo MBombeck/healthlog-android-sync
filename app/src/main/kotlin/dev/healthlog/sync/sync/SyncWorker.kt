@@ -46,6 +46,12 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 
+/** What a run reads: Health Connect and screen time, screen time alone, or nothing. */
+enum class RunScope { ALL, SCREEN_TIME_ONLY, NOTHING }
+
+/** [error] is what the run reports when it is done, or instead of running. */
+data class RunPlan(val scope: RunScope, val error: String?)
+
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result = runLock.withLock { sync() }
@@ -88,15 +94,24 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
         return try {
             val granted = client.permissionController.getGrantedPermissions()
-            if (trigger != TRIGGER_MANUAL && RecordKinds.BACKGROUND !in granted) {
-                return fail(state, SyncError.NO_BACKGROUND, Result.success())
-            }
+            val backgroundOk = trigger == TRIGGER_MANUAL || RecordKinds.BACKGROUND in granted
+            val screenTime = UsageStatsScreenTime(applicationContext) { state.screenTimeApps() }
+            // Without background reading and without screen time there is
+            // nothing to do, and no reason to ask the server.
+            if (!backgroundOk && !screenTime.granted()) return fail(state, SyncError.NO_BACKGROUND, Result.success())
             val serverState = app.api.state(server, pairing.token)
-            state.recordScreenTimeWanted(WireAggregate.SCREEN_TIME in serverState.wantedAggregates)
+            val screenTimeWanted = WireAggregate.SCREEN_TIME in serverState.wantedAggregates
+            state.recordScreenTimeWanted(screenTimeWanted)
             // Types the user has not allowed are left out; the rest syncs.
             val selection = RecordKinds.select(granted, serverState) { RecordKinds.isAvailable(it, client.features) }
-            val kinds = selection.kinds
-            if (kinds.isEmpty()) return fail(state, SyncError.NO_PERMISSION, Result.success())
+            val plan = plan(
+                kindsAllowed = selection.kinds.isNotEmpty(),
+                backgroundOk = backgroundOk,
+                screenTime = screenTimeWanted && screenTime.granted(),
+            )
+            if (plan.scope == RunScope.NOTHING) return fail(state, plan.error!!, Result.success())
+            // Screen time alone: Health Connect is not read in this run.
+            val kinds = if (plan.scope == RunScope.ALL) selection.kinds else emptyList()
 
             // The run can read and has something to read: whatever an earlier
             // run reported is settled. Waiting for the end of the run would
@@ -139,7 +154,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 onBackfillPass = { done, total ->
                     if (state.pairingId() == pairing.id) state.recordBackfillProgress(done, total)
                 },
-                screenTime = UsageStatsScreenTime(applicationContext) { state.screenTimeApps() },
+                screenTime = screenTime,
             )
             val result = engine.run(
                 kinds, serverState,
@@ -147,6 +162,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 history = RecordKinds.HISTORY in granted,
             )
             if (state.pairingId() != pairing.id) return Result.success()
+            // Screen time went out, but Health Connect could not be read.
+            plan.error?.let { return fail(state, it, Result.success()) }
             state.recordSuccess(
                 at = System.currentTimeMillis(),
                 sent = result.records + result.aggregates + result.deletes,
@@ -335,9 +352,37 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             manual = manualPolicy(tapped = false, running = false),
         )
 
-        /** REPLACE only for a tap while no manual run is running; everything else keeps what is there. */
-        fun manualPolicy(tapped: Boolean, running: Boolean): ExistingWorkPolicy =
-            if (tapped && !running) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+        /**
+         * REPLACE only for a tap while no manual run is running; everything
+         * else keeps what is there. A changed setting ([settingChanged]) queues
+         * behind the run at work, which may have read the old value.
+         */
+        fun manualPolicy(tapped: Boolean, running: Boolean, settingChanged: Boolean = false): ExistingWorkPolicy = when {
+            settingChanged -> ExistingWorkPolicy.APPEND_OR_REPLACE
+            tapped && !running -> ExistingWorkPolicy.REPLACE
+            else -> ExistingWorkPolicy.KEEP
+        }
+
+        /**
+         * A setting that changes what is sent (app names in the screen time)
+         * was changed: a run after the one at work, if any, so the new value
+         * goes out even when a run started before the change.
+         */
+        suspend fun syncAfterChange(context: Context) = enqueue(
+            context, TRIGGER_MANUAL, delaySeconds = 0, wifiOnly = wifiOnly(context),
+            manual = manualPolicy(tapped = false, running = false, settingChanged = true),
+        )
+
+        /**
+         * Screen time needs neither a Health Connect type nor background
+         * reading, so a user who allowed only usage access still gets it.
+         */
+        fun plan(kindsAllowed: Boolean, backgroundOk: Boolean, screenTime: Boolean): RunPlan = when {
+            kindsAllowed && backgroundOk -> RunPlan(RunScope.ALL, null)
+            screenTime -> RunPlan(RunScope.SCREEN_TIME_ONLY, if (!backgroundOk && kindsAllowed) SyncError.NO_BACKGROUND else null)
+            !backgroundOk -> RunPlan(RunScope.NOTHING, SyncError.NO_BACKGROUND)
+            else -> RunPlan(RunScope.NOTHING, SyncError.NO_PERMISSION)
+        }
 
         /**
          * True while a sync is actually running, whichever request started it.

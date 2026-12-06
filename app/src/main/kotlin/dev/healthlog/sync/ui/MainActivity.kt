@@ -85,8 +85,9 @@ class MainActivity : ComponentActivity() {
                         onScreenTimeApps = { on ->
                             lifecycleScope.launch {
                                 app.appState.setScreenTimeApps(on)
-                                // Sent at once, so names switched off leave the server now.
-                                SyncWorker.syncNow(this@MainActivity)
+                                // Sent at once, so names switched off leave the server now,
+                                // after a run that may have read the old setting.
+                                SyncWorker.syncAfterChange(this@MainActivity)
                             }
                         },
                         onInstallHealthConnect = ::openHealthConnectInStore,

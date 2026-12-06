@@ -50,10 +50,12 @@ class ScreenTimeEngineTest {
 
     private class FakeScreenTime(var granted: Boolean = true, var apps: Boolean = false) : ScreenTimeSource {
         val asked = mutableListOf<List<LocalDate>>()
+        val askedAppLevel = mutableListOf<Boolean>()
         override fun granted() = granted
         override suspend fun appLevel() = apps
         override suspend fun days(days: List<LocalDate>, zone: ZoneId, now: Instant, appLevel: Boolean): List<WireAggregate> {
             asked += days
+            askedAppLevel += appLevel
             val today = now.atZone(zone).toLocalDate()
             return days.map {
                 WireAggregate(
@@ -154,5 +156,40 @@ class ScreenTimeEngineTest {
 
         engine(store, Server(), screen, at = now.plus(Duration.ofHours(2))).run(listOf(weight), server151, far)
         assertEquals(8, screen.asked.last().size)
+    }
+
+    @Test
+    fun `with app names off every screen-time item says so and carries no apps`() = runTest {
+        val store = InMemorySyncStore()
+        val screen = FakeScreenTime(apps = false)
+        val servers = List(3) { Server() }
+        servers.forEachIndexed { i, server ->
+            engine(store, server, screen, at = now.plus(Duration.ofHours(i * 13L))).run(listOf(weight), server151, far)
+        }
+        val items = servers.flatMap { it.screenDays }
+        assertTrue(items.isNotEmpty())
+        assertTrue(items.all { it.appLevel == false && it.apps == null })
+        assertTrue(screen.askedAppLevel.none { it })
+    }
+
+    @Test
+    fun `names switched off while a run is at work go out with the run after it`() = runTest {
+        val store = InMemorySyncStore()
+        val screen = FakeScreenTime(apps = true)
+        // The run at work read the old setting.
+        engine(store, Server(), screen).run(listOf(weight), server151, far)
+        screen.apps = false
+        // The run queued behind it by the switch.
+        val server = Server()
+        engine(store, server, screen, at = now.plus(Duration.ofMinutes(1))).run(listOf(weight), server151, far)
+        assertEquals(8, server.screenDays.size)
+        assertTrue(server.screenDays.all { it.appLevel == false && it.apps == null })
+    }
+
+    @Test
+    fun `screen time runs without any Health Connect type`() = runTest {
+        val server = Server()
+        engine(InMemorySyncStore(), server, FakeScreenTime()).run(emptyList(), server151, far)
+        assertEquals(8, server.screenDays.size)
     }
 }

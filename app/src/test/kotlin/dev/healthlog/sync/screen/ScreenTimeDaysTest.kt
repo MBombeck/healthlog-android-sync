@@ -227,4 +227,12 @@ class ScreenTimeDaysTest {
             json["apps"].toString(),
         )
     }
+
+    @Test
+    fun `an app the phone cannot name goes without a label, never with its package as one`() {
+        val item = compute(use("org.example.unknown", "2026-12-05T10:00", "2026-12-05T10:10"), appLevel = true).single()
+        assertEquals(listOf(WireApp("org.example.unknown", null, "other", 10)), item.apps)
+        val json = WireJson.encodeToJsonElement(WireAggregate.serializer(), item).jsonObject
+        assertEquals("""[{"package":"org.example.unknown","category":"other","minutes":10}]""", json["apps"].toString())
+    }
 }

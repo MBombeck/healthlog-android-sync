@@ -122,7 +122,7 @@ object ScreenTimeDays {
                     val info = appInfo(pkg)
                     WireApp(
                         packageName = pkg,
-                        label = info.label?.trim()?.takeIf { it.isNotEmpty() }?.take(MAX_LABEL) ?: pkg,
+                        label = info.label?.trim()?.takeIf { it.isNotEmpty() }?.take(MAX_LABEL),
                         category = info.category.takeIf { it in CATEGORIES } ?: "other",
                         minutes = minutes(ms).coerceIn(1, MAX_MINUTES),
                     )

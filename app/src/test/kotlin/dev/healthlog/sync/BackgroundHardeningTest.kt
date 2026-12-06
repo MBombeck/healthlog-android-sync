@@ -206,4 +206,32 @@ class BackgroundHardeningTest {
         assertEquals("https://dontkillmyapp.com", DontKillMyApp.url("Fairphone"))
         assertEquals("https://dontkillmyapp.com", DontKillMyApp.url(null))
     }
+
+    @Test
+    fun `a changed setting queues a run behind the one at work`() {
+        assertEquals(
+            androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE,
+            dev.healthlog.sync.sync.SyncWorker.manualPolicy(tapped = false, running = true, settingChanged = true),
+        )
+    }
+
+    @Test
+    fun `usage access alone is enough for a run with screen time`() {
+        val worker = dev.healthlog.sync.sync.SyncWorker
+        val only = worker.plan(kindsAllowed = false, backgroundOk = true, screenTime = true)
+        assertEquals(dev.healthlog.sync.sync.RunScope.SCREEN_TIME_ONLY, only.scope)
+        assertEquals(null, only.error)
+        val noBackground = worker.plan(kindsAllowed = true, backgroundOk = false, screenTime = true)
+        assertEquals(dev.healthlog.sync.sync.RunScope.SCREEN_TIME_ONLY, noBackground.scope)
+        assertEquals(SyncError.NO_BACKGROUND, noBackground.error)
+        assertEquals(dev.healthlog.sync.sync.RunScope.ALL, worker.plan(kindsAllowed = true, backgroundOk = true, screenTime = true).scope)
+        assertEquals(
+            dev.healthlog.sync.sync.RunPlan(dev.healthlog.sync.sync.RunScope.NOTHING, SyncError.NO_PERMISSION),
+            worker.plan(kindsAllowed = false, backgroundOk = true, screenTime = false),
+        )
+        assertEquals(
+            dev.healthlog.sync.sync.RunPlan(dev.healthlog.sync.sync.RunScope.NOTHING, SyncError.NO_BACKGROUND),
+            worker.plan(kindsAllowed = false, backgroundOk = false, screenTime = false),
+        )
+    }
 }

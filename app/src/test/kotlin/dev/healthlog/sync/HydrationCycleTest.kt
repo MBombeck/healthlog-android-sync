@@ -296,6 +296,62 @@ class HydrationCycleTest {
         assertTrue(names.containsAll(listOf("HydrationRecord", "MenstruationFlowRecord", "MenstruationPeriodRecord", "WeightRecord")))
     }
 
+    private val meals = RecordKinds.byName("NutritionRecord")!!
+    private val mealsOn = newServer.copy(wantedTypes = newServer.wantedTypes + "NutritionRecord")
+
+    private fun meal(id: String, iso: String) = SourceRecord(
+        WireRecord(id = id, type = "NutritionRecord", startTime = iso, endTime = iso, startZoneOffsetSeconds = 0, endZoneOffsetSeconds = 0),
+    )
+
+    @Test
+    fun `a type the server drops and lists again is read from the start of its history`() = runTest {
+        val source = Source(emptyMap())
+        source.records += meal("m1", "2026-01-10T12:00:00Z")
+        source.records += meal("m2", "2026-11-27T12:00:00Z")
+        val store = InMemorySyncStore()
+        val sent = mutableListOf<Batch>()
+        val far = now.plus(Duration.ofDays(1))
+        val engine = SyncEngine(source, store, { sent += it }, { now }, ZoneOffset.UTC)
+        val floor = Instant.parse("2026-01-10T00:00:00Z").toEpochMilli()
+
+        // Listed: the whole history is read, the type is done.
+        engine.run(listOf(meals), mealsOn, far)
+        assertTrue(store.load("NutritionRecord").backfillDone)
+        assertEquals(floor, store.load("NutritionRecord").backfillFloor)
+        assertEquals(setOf("m1", "m2"), sent.flatMap { it.records }.map { it.id }.toSet())
+
+        // The module goes off: the server leaves the type out, the phone forgets it.
+        engine.run(emptyList(), newServer, far)
+        assertEquals(dev.healthlog.sync.sync.TypeState(), store.load("NutritionRecord"))
+
+        // Listed again: a fresh token and the history from its floor, not only what changed.
+        sent.clear()
+        engine.run(listOf(meals), mealsOn, far)
+        val st = store.load("NutritionRecord")
+        assertTrue(st.backfillDone)
+        assertEquals(floor, st.backfillFloor)
+        assertEquals("t0", st.changesToken)
+        assertEquals(setOf("m1", "m2"), sent.flatMap { it.records }.map { it.id }.toSet())
+    }
+
+    @Test
+    fun `an answer that lists nothing forgets nothing`() = runTest {
+        val done = dev.healthlog.sync.sync.TypeState(changesToken = "t0", backfillDone = true, backfillSent = 3)
+        val store = InMemorySyncStore().apply { save("NutritionRecord", done) }
+        SyncEngine(Source(emptyMap()), store, { }, { now }, ZoneOffset.UTC)
+            .run(listOf(weight), StateResponse(), now.plus(Duration.ofDays(1)))
+        assertEquals(done, store.load("NutritionRecord"))
+    }
+
+    @Test
+    fun `a listed type keeps its progress`() = runTest {
+        val done = dev.healthlog.sync.sync.TypeState(changesToken = "t0", backfillDone = true, backfillSent = 3)
+        val store = InMemorySyncStore().apply { save("NutritionRecord", done) }
+        SyncEngine(Source(emptyMap()), store, { }, { now }, ZoneOffset.UTC)
+            .run(listOf(meals), mealsOn, now.plus(Duration.ofDays(1)))
+        assertEquals(done.copy(lastSyncedAt = now.toEpochMilli()), store.load("NutritionRecord"))
+    }
+
     @Test
     fun `without the new permissions everything else syncs and the gap is reported`() {
         val granted = all - hydration.readPermission - flow.readPermission

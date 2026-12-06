@@ -158,6 +158,8 @@ object RecordKinds {
      * A server before 1.50 lists neither hydration nor the menstruation types,
      * so they are not read and nothing it can't take is sent. Once the server
      * lists them, the next run takes a change token and reads their history.
+     * The same holds for a type the server dropped and lists again (a module
+     * switched off and on): the engine forgot its progress in between.
      */
     fun select(
         granted: Set<String>,

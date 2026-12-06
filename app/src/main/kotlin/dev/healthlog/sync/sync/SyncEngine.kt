@@ -7,6 +7,7 @@ import dev.healthlog.sync.api.WireRecord
 import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.HealthSource
 import dev.healthlog.sync.health.RecordKind
+import dev.healthlog.sync.health.RecordKinds
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -47,6 +48,10 @@ data class RunResult(
  * window goes out as hourly means. A day the change log emptied of hydration
  * goes out as 0 ([RecordKind.clearsEmptyDays]).
  *
+ * A type the server no longer lists starts over: its progress is forgotten,
+ * so once the server lists it again its history is read from the beginning
+ * ([forgetUnlisted]).
+ *
  * [onBackfillPass] is told after every pass how many of the run's types have
  * their history complete, for the status screen.
  */
@@ -68,6 +73,7 @@ class SyncEngine(
      */
     suspend fun run(kinds: List<RecordKind>, server: StateResponse, deadline: Instant, history: Boolean = true): RunResult {
         sentRecords = 0; sentAggregates = 0; sentDeletes = 0
+        forgetUnlisted(server)
         val skip = server.skipPackages.toSet()
         val brake = RefusalBrake({ batch ->
             // The one place that decides whether maker and model go out: a
@@ -108,6 +114,24 @@ class SyncEngine(
         val deadline: Instant,
         val history: Boolean,
     )
+
+    /**
+     * Forgets token, cursor and progress of every type [server] does not list.
+     * The server leaves a type out while its module is off, and a batch sent
+     * then is answered `skipped`; a history marked read in that time would
+     * stay empty for good once the module is switched on. Forgotten, the type
+     * is read from its beginning when it is listed again, like a new one; the
+     * server keeps each record once by its id. [server] is always a parsed
+     * answer: a failed state request ends the run before it starts. An answer
+     * that lists nothing at all is not taken as the server dropping every type.
+     */
+    private suspend fun forgetUnlisted(server: StateResponse) {
+        if (server.wantedTypes.isEmpty() && server.wantedAggregates.isEmpty()) return
+        for (kind in RecordKinds.all) {
+            if (RecordKinds.wanted(kind, server)) continue
+            if (store.load(kind.name) != TypeState()) store.save(kind.name, TypeState())
+        }
+    }
 
     private suspend fun ensureToken(kind: RecordKind) {
         val st = store.load(kind.name)

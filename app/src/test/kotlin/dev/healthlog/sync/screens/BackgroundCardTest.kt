@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import dev.healthlog.sync.Status
 import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.health.Readiness
@@ -99,7 +100,8 @@ class BackgroundCardTest {
     fun `only Wi-Fi toggles from its row`() {
         val toggled = mutableListOf<Boolean>()
         show(actions = MainActions(onWifiOnly = { toggled += it }))
-        compose.onNodeWithText("Only on Wi-Fi").assertIsOff().performClick()
+        // The row sits at the foot of the page, below the first screen.
+        compose.onNodeWithText("Only on Wi-Fi").performScrollTo().assertIsOff().performClick()
         assertEquals(listOf(true), toggled)
     }
 }

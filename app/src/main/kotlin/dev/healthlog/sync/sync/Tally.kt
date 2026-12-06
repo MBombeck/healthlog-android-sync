@@ -64,7 +64,8 @@ enum class SkipGroup {
                 "same_reading_other_source", "same_instant_exists", "hour_already_raw", "folded_window",
                 "stale", "day_logged_elsewhere", "heavier_flow_same_day",
             ).forEach { put(it, ALREADY_THERE) }
-            put("deleted_in_healthlog", DELETED_IN_HEALTHLOG)
+            // A meal removed in HealthLog answers `deleted`.
+            listOf("deleted_in_healthlog", "deleted").forEach { put(it, DELETED_IN_HEALTHLOG) }
             listOf("type_not_wanted", "cycle_module_off", "nutrients_module_off").forEach { put(it, SWITCHED_OFF) }
             put("skipped_package", DIRECT_INTEGRATION)
             listOf(

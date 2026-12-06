@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+        GitHub build only: the battery card opens the system dialog that
+        exempts the app in one tap instead of the full list. Play allows this
+        only where periodic sync is not the app's purpose, so a Play build
+        leaves it out.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+</manifest>

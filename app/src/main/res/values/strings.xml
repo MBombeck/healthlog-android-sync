@@ -53,6 +53,27 @@
     <string name="battery_vendor_help">Maker tips</string>
     <string name="battery_open">Settings</string>
 
+    <string name="status_last_sync">Last sync %1$s</string>
+    <string name="wifi_only">Only on Wi-Fi</string>
+    <plurals name="paused_hours">
+        <item quantity="one">No sync for %1$d hour</item>
+        <item quantity="other">No sync for %1$d hours</item>
+    </plurals>
+    <plurals name="paused_days">
+        <item quantity="one">No sync for %1$d day</item>
+        <item quantity="other">No sync for %1$d days</item>
+    </plurals>
+    <string name="hold_blocked_title">Background blocked</string>
+    <string name="hold_blocked">Android stops the app in the background.</string>
+    <string name="hold_rare_title">Rarely started</string>
+    <string name="hold_rare">Android starts the app only about once a day.</string>
+    <string name="vendor_samsung">Samsung can put the app to sleep.</string>
+    <string name="vendor_xiaomi">Xiaomi starts the app only with Autostart on.</string>
+    <string name="fix_allow">Allow</string>
+    <string name="fix_app_info">App info</string>
+    <string name="fix_device_care">Device care</string>
+    <string name="fix_autostart">Autostart</string>
+
     <string name="hc_open">Get Health Connect</string>
     <string name="hc_update">Update Health Connect</string>
     <string name="hc_settings">Open Health Connect</string>

@@ -98,7 +98,7 @@ What the server takes, and it says so in its sync state, so the app needs no upd
 
 Android decides when background work runs. The app asks for a run about once an hour, whenever there is a network and the battery isn't low. A phone that charges overnight syncs at least once a day; during the day it depends on how often you use the app, because Android gives rarely opened apps fewer runs. Opening the app always syncs.
 
-Some makers stop background apps hard, Samsung and Xiaomi in particular. The app shows whether battery optimisation is off for it, opens the battery settings, and links to the page for your phone on [dontkillmyapp.com](https://dontkillmyapp.com), which lists the extra switches (on Samsung "Never sleeping apps", on Xiaomi "Autostart"). No app can flip those for you.
+Some makers stop background apps hard, Samsung and Xiaomi in particular. The app shows whether battery optimisation is off for it and asks for the exemption with Android's own dialog. It also says when Android starts it only rarely, and when it finds on opening that it had not synced for a day. On Samsung it opens Device care, on Xiaomi the Autostart list, and otherwise links to the page for your phone on [dontkillmyapp.com](https://dontkillmyapp.com) (on Samsung "Never sleeping apps", on Xiaomi "Autostart"). No app can flip those switches for you. "Only on Wi-Fi" holds every sync until the phone is on an unmetered network.
 
 When something only you can fix happens (the server revoked the token, a permission was taken away, background reading is off, Health Connect needs an update), you get one notification for it, not one per hour. Everything the app can retry on its own (no network, a busy server, Health Connect asking it to slow down) stays out of your notifications and shows in the app.
 
@@ -117,9 +117,9 @@ Builds need JDK 17 and the Android SDK (platform 36). Everything else, including
 ```sh
 git clone https://github.com/MBombeck/healthlog-android-sync.git
 cd healthlog-android-sync
-./gradlew testDebugUnitTest   # unit tests
-./gradlew lintDebug           # lint
-./gradlew assembleDebug       # app/build/outputs/apk/debug/app-debug.apk
+./gradlew testGithubDebugUnitTest   # unit tests
+./gradlew lintGithubDebug           # lint
+./gradlew assembleGithubDebug       # app/build/outputs/apk/github/debug/app-github-debug.apk
 ```
 
 The debug build installs next to a release build and allows plain HTTP, so an emulator can talk to a local server at `http://10.0.2.2:3000`.

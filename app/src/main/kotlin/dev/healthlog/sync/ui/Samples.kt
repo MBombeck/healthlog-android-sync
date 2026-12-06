@@ -64,7 +64,11 @@ object Samples {
         confirm: Boolean = false,
         online: Boolean = true,
         rows: List<TypeProgress> = emptyList(),
-    ) = StatusContent(s, p, MainActions(), online = online, importRows = rows, now = NOW, confirmDisconnect = confirm)
+        paused: Int? = null,
+    ) = StatusContent(
+        s, p, MainActions(),
+        online = online, importRows = rows, pausedHours = paused, now = NOW, confirmDisconnect = confirm,
+    )
 
     val all = listOf(
         ScreenSample("01-pair-scan") { Pairing() },
@@ -92,6 +96,12 @@ object Samples {
                 granted, MainActions(), running = true, importRows = importing, now = NOW,
             )
         },
+        ScreenSample("19-status-paused-samsung") {
+            Paired(synced.copy(lastSuccessAt = NOW - 31 * 3_600_000L), p = granted.copy(vendorFix = Fix.DEVICE_CARE), paused = 31)
+        },
+        ScreenSample("20-status-rarely-started") {
+            Paired(synced.copy(standbyBucket = Background.BUCKET_RARE), p = granted.copy(batteryUnrestricted = false))
+        },
     )
 }
 
@@ -116,3 +126,5 @@ private fun Show(i: Int) = HealthLogTheme { Samples.all[i].content() }
 @PreviewLightDark @Composable private fun ErrorHealthConnectOutdated() = Show(15)
 @PreviewLightDark @Composable private fun ErrorHealthConnectUnsupported() = Show(16)
 @PreviewLightDark @Composable private fun StatusSyncing() = Show(17)
+@PreviewLightDark @Composable private fun StatusPausedSamsung() = Show(18)
+@PreviewLightDark @Composable private fun StatusRarelyStarted() = Show(19)

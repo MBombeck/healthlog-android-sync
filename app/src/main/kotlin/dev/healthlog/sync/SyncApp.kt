@@ -69,7 +69,9 @@ class SyncApp : Application() {
             syncStore.clear()
             appState.savePairing(server.toString(), response.token)
             SyncWorker.schedulePeriodic(this)
-            SyncWorker.syncNow(this)
+            // Expedited, so the first import gets going even if the user
+            // leaves the app right after connecting.
+            SyncWorker.syncNow(this, expedited = true)
             PairResult.Ok
         } catch (e: CancellationException) {
             throw e

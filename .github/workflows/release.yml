@@ -55,19 +55,19 @@ jobs:
         run: |
           export SIGNING_STORE_FILE="$RUNNER_TEMP/release.jks"
           echo "$KEYSTORE_BASE64" | base64 --decode > "$SIGNING_STORE_FILE"
-          ./gradlew --no-daemon testReleaseUnitTest assembleRelease \
+          ./gradlew --no-daemon testGithubReleaseUnitTest assembleGithubRelease \
             -PversionName="${{ steps.version.outputs.name }}" -PversionCode="${{ steps.version.outputs.code }}"
           rm -f "$SIGNING_STORE_FILE"
-          cp app/build/outputs/apk/release/app-release.apk healthlog-sync.apk
+          cp app/build/outputs/apk/github/release/app-github-release.apk healthlog-sync.apk
 
       # Until the signing secrets exist: a debug build, published as a clearly
       # marked preview.
       - name: Build debug APK (no signing secrets)
         if: steps.signing.outputs.present != 'true'
         run: |
-          ./gradlew --no-daemon testDebugUnitTest assembleDebug \
+          ./gradlew --no-daemon testGithubDebugUnitTest assembleGithubDebug \
             -PversionName="${{ steps.version.outputs.name }}" -PversionCode="${{ steps.version.outputs.code }}"
-          cp app/build/outputs/apk/debug/app-debug.apk healthlog-sync.apk
+          cp app/build/outputs/apk/github/debug/app-github-debug.apk healthlog-sync.apk
 
       - name: Checksum
         run: sha256sum healthlog-sync.apk > healthlog-sync.apk.sha256 && cat healthlog-sync.apk.sha256

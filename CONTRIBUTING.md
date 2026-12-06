@@ -7,9 +7,9 @@ Thanks for taking the time to contribute. This app reads health data and sends i
 You need JDK 17 and the Android SDK with platform 36. Gradle and every library version are pinned in the repository.
 
 ```sh
-./gradlew testDebugUnitTest   # unit tests
-./gradlew lintDebug           # lint, errors fail the build
-./gradlew assembleDebug assembleRelease
+./gradlew testGithubDebugUnitTest   # unit tests
+./gradlew lintGithubDebug           # lint, errors fail the build
+./gradlew assembleGithubDebug assembleGithubRelease
 ```
 
 CI runs the same three steps on every pull request and every push to `main`. A pull request is merged only when CI is green.

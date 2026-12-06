@@ -1,6 +1,9 @@
 package dev.healthlog.sync.sync
 
+import android.app.ActivityManager
+import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.net.ConnectivityManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.health.connect.client.HealthConnectClient
@@ -11,6 +14,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -44,6 +48,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
     override suspend fun doWork(): Result = runLock.withLock { sync() }
 
+    /** Expedited work runs as a foreground service before Android 12 and needs this. */
+    override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo()
+
     /** Thrown from the send path when the pairing changed while the run was going. */
     private class PairingChanged : Exception()
 
@@ -57,6 +64,18 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
         val pairing = state.pairing() ?: return Result.success()
         val server = pairing.server.toHttpUrl()
+
+        // Queued before "only Wi-Fi" was switched on: wait for Wi-Fi like the rest.
+        val wifiOnly = state.wifiOnly()
+        if (wifiOnly && applicationContext.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered) {
+            enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = 0, wifiOnly = true)
+            return Result.success()
+        }
+        // Only an hourly run sees the bucket Android keeps the app in; any
+        // run started from the open app would see the active one.
+        if (trigger == TRIGGER_PERIODIC) {
+            state.recordStandbyBucket(applicationContext.getSystemService(UsageStatsManager::class.java).appStandbyBucket)
+        }
 
         // Missing, too old, or without background and history reads: no run
         // at all, rather than one that quietly brings over only part of the data.
@@ -83,9 +102,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             Notifier.clearProblem(applicationContext)
             state.recordImportTypes(kinds.map { it.name }.toSet())
 
-            // A first import the user started gets a foreground service, so it
-            // keeps going when the app is closed and isn't cut at ten minutes.
-            val budget = if (trigger == TRIGGER_MANUAL && state.status.first().backfillPending && runInForeground()) {
+            // A first import gets a foreground service while the user started it
+            // or the app is in front, so it keeps going when the app is closed
+            // and isn't cut at ten minutes. From the background Android refuses it.
+            val foreground = foregroundWanted(trigger, state.status.first().backfillPending, appInFront())
+            val budget = if (foreground && runInForeground()) {
                 FOREGROUND_BUDGET
             } else {
                 RUN_BUDGET
@@ -135,7 +156,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             if (state.claimMissingNotice(selection.missing)) {
                 Notifier.problem(applicationContext, SyncError.SOME_NOT_ALLOWED)
             }
-            if (result.pending) enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = 60)
+            if (result.pending) enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = 60, wifiOnly = wifiOnly)
             Result.success()
         } catch (e: PairingChanged) {
             Result.success()
@@ -146,7 +167,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             state.recordError(SyncError.SERVER)
             val wait = e.retryAfterSeconds
             if (wait != null) {
-                enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = wait.coerceIn(1, 6 * 3600))
+                enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = wait.coerceIn(1, 6 * 3600), wifiOnly = state.wifiOnly())
                 Result.success()
             } else {
                 Result.retry()
@@ -174,7 +195,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     // Retrying at once only burns more quota. Progress is
                     // stored per page, so the next run picks up where this stopped.
                     state.recordError(SyncError.RATE_LIMITED)
-                    enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = RATE_LIMIT_WAIT.seconds)
+                    enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = RATE_LIMIT_WAIT.seconds, wifiOnly = state.wifiOnly())
                     Result.success()
                 }
                 HealthConnectFailure.TRANSIENT -> Result.retry()
@@ -199,16 +220,25 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         true
     }
 
-    private suspend fun runInForeground(): Boolean = try {
+    private fun foregroundInfo(): ForegroundInfo {
         val notification = Notifier.progress(applicationContext)
         // Foreground service types exist from Android 10 on.
-        setForeground(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ForegroundInfo(Notifier.PROGRESS_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            } else {
-                ForegroundInfo(Notifier.PROGRESS_ID, notification)
-            },
-        )
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(Notifier.PROGRESS_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(Notifier.PROGRESS_ID, notification)
+        }
+    }
+
+    /** A visible activity, not merely a running foreground service. */
+    private fun appInFront(): Boolean {
+        val info = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(info)
+        return info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    }
+
+    private suspend fun runInForeground(): Boolean = try {
+        setForeground(foregroundInfo())
         true
     } catch (e: CancellationException) {
         throw e
@@ -239,9 +269,19 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         /** One run at a time, whichever request started it. */
         private val runLock = Mutex()
 
-        private val networkConstraint = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
+        /** "Only Wi-Fi" means any unmetered network, as WorkManager defines it. */
+        fun networkType(wifiOnly: Boolean): NetworkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+
+        /**
+         * Whether a run with a first import pending goes into a foreground
+         * service: when the user started it, or when the app is in front, which
+         * also covers the follow-up runs of the import while the user watches.
+         */
+        fun foregroundWanted(trigger: String, backfillPending: Boolean, appInFront: Boolean): Boolean =
+            backfillPending && (trigger == TRIGGER_MANUAL || appInFront)
+
+        private suspend fun wifiOnly(context: Context): Boolean =
+            (context.applicationContext as SyncApp).appState.wifiOnly()
 
         /**
          * Enqueues the hourly run. UPDATE keeps an existing schedule and only
@@ -249,11 +289,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
          * picks up changed constraints after an app update. WorkManager itself
          * reschedules after a reboot.
          */
-        fun schedulePeriodic(context: Context) {
+        suspend fun schedulePeriodic(context: Context) {
             val request = PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.HOURS)
                 .setConstraints(
                     Constraints.Builder()
-                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .setRequiredNetworkType(networkType(wifiOnly(context)))
                         .setRequiresBatteryNotLow(true)
                         .build(),
                 )
@@ -266,12 +306,18 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
         /**
          * The user asked for a sync. A manual run that is still waiting is
-         * replaced; one that is running is left alone.
+         * replaced; one that is running is left alone. [expedited] is for the
+         * first run after pairing: it starts at once even when the user leaves
+         * the app straight away, as long as Android's quota allows, and as an
+         * ordinary run otherwise.
          */
-        suspend fun syncNow(context: Context) {
+        suspend fun syncNow(context: Context, expedited: Boolean = false) {
             val running = WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(ONE_TIME).first()
                 .any { it.state == WorkInfo.State.RUNNING }
-            enqueue(context, TRIGGER_MANUAL, delaySeconds = 0, manual = manualPolicy(tapped = true, running = running))
+            enqueue(
+                context, TRIGGER_MANUAL, delaySeconds = 0, wifiOnly = wifiOnly(context),
+                manual = manualPolicy(tapped = true, running = running), expedited = expedited,
+            )
         }
 
         /**
@@ -279,8 +325,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
          * stays as it is: opening the app must never cancel a first import
          * that is at work in its foreground service.
          */
-        fun syncOnOpen(context: Context) =
-            enqueue(context, TRIGGER_MANUAL, delaySeconds = 0, manual = manualPolicy(tapped = false, running = false))
+        suspend fun syncOnOpen(context: Context) = enqueue(
+            context, TRIGGER_MANUAL, delaySeconds = 0, wifiOnly = wifiOnly(context),
+            manual = manualPolicy(tapped = false, running = false),
+        )
 
         /** REPLACE only for a tap while no manual run is running; everything else keeps what is there. */
         fun manualPolicy(tapped: Boolean, running: Boolean): ExistingWorkPolicy =
@@ -302,13 +350,22 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             context: Context,
             trigger: String,
             delaySeconds: Long,
+            wifiOnly: Boolean,
             manual: ExistingWorkPolicy = ExistingWorkPolicy.KEEP,
+            expedited: Boolean = false,
         ) {
             val request = OneTimeWorkRequestBuilder<SyncWorker>()
-                .setConstraints(networkConstraint)
-                .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(networkType(wifiOnly)).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
                 .setInputData(workDataOf(KEY_TRIGGER to trigger))
+                // Expedited work cannot be delayed.
+                .apply {
+                    if (expedited) {
+                        setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                    } else {
+                        setInitialDelay(delaySeconds, TimeUnit.SECONDS)
+                    }
+                }
                 .build()
             // Manual runs follow [manualPolicy]. Follow-up runs (backfill,
             // Retry-After) queue behind the one that scheduled them.

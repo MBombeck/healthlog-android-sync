@@ -34,6 +34,17 @@ android {
         }
     }
 
+    // One distribution today: the APK on GitHub releases. Its manifest adds
+    // REQUEST_IGNORE_BATTERY_OPTIMIZATIONS for the direct system dialog. A
+    // later Play flavour gets neither the permission nor the dialog, because
+    // Play allows it only where background sync is not the app's purpose.
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("github") {
+            dimension = "distribution"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true

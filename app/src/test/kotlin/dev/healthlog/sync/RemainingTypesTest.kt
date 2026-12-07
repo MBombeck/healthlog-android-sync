@@ -294,4 +294,25 @@ class RemainingTypesTest {
         assertEquals(6, dev.healthlog.sync.sync.utf8Size("记录"))
         assertEquals(4, dev.healthlog.sync.sync.utf8Size("\uD83D\uDE00"))
     }
+
+    @Test
+    fun `a meal sends the five nutrients a 1_51 server added, each in the export's unit`() {
+        val meal = androidx.health.connect.client.records.NutritionRecord(
+            startTime = t, startZoneOffset = plusOne, endTime = t.plusSeconds(600), endZoneOffset = plusOne,
+            metadata = Metadata.manualEntryWithId(uuid),
+            energyFromFat = Energy.kilocalories(190.0),
+            transFat = androidx.health.connect.client.units.Mass.grams(0.4),
+            unsaturatedFat = androidx.health.connect.client.units.Mass.grams(15.2),
+            chloride = androidx.health.connect.client.units.Mass.milligrams(900.0),
+            folicAcid = androidx.health.connect.client.units.Mass.micrograms(40.0),
+        )
+        val f = encode("NutritionRecord", meal)["fields"]!!.jsonObject
+        assertEquals(setOf("energy_from_fat", "trans_fat", "unsaturated_fat", "chloride", "folic_acid"), f.keys)
+        // Small calories for energy, grams for every mass, as the server maps them.
+        assertEquals(190_000.0, f["energy_from_fat"]!!.jsonPrimitive.double, 0.001)
+        assertEquals(0.4, f["trans_fat"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals(15.2, f["unsaturated_fat"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals(0.9, f["chloride"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals(0.00004, f["folic_acid"]!!.jsonPrimitive.double, 1e-12)
+    }
 }

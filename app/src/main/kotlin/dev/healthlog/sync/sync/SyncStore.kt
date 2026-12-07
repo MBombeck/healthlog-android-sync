@@ -37,6 +37,12 @@ data class TypeState(
     val counted: Boolean = false,
     val stored: Long = 0,
     val skipped: Map<String, Long> = emptyMap(),
+    /**
+     * Screen time only ([SyncEngine.SCREEN_TIME_STATE]): the last local day the
+     * server has whole, `YYYY-MM-DD`, and whether it went with app names.
+     */
+    val completeThrough: String? = null,
+    val appLevel: Boolean = false,
 ) {
     /** This state with [added] counted on top; unchanged without it. */
     fun counting(added: Tally?): TypeState {

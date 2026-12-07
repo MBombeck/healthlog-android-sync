@@ -75,6 +75,9 @@ data class MainActions(
     /** A button on the background card. */
     val onFix: (Fix) -> Unit = {},
     val onWifiOnly: (Boolean) -> Unit = {},
+    /** Opens the system's usage access list. */
+    val onUsageAccess: () -> Unit = {},
+    val onScreenTimeApps: (Boolean) -> Unit = {},
     val onInstallHealthConnect: () -> Unit = {},
     val onHealthConnectSettings: () -> Unit = {},
     val onPrivacy: () -> Unit = {},
@@ -286,6 +289,7 @@ fun StatusContent(
         // Only while the first import runs; once every type is in, the list is empty.
         if (s.backfillPending && importRows.isNotEmpty()) ImportCard(importRows)
         AccessCard(perms, actions)
+        if (s.screenTimeWanted) ScreenTimeCard(perms.usageAccess, s.screenTimeApps, actions)
         RowGroup(
             { SwitchRow(stringResource(R.string.wifi_only), s.wifiOnly, actions.onWifiOnly) },
             { NavRow(stringResource(R.string.privacy), actions.onPrivacy) },
@@ -518,6 +522,29 @@ private fun AccessCard(p: PermissionSummary, actions: MainActions) {
             // Stacked: side by side, both labels are cut off.
             PrimaryButton(stringResource(R.string.permissions_open), actions.onPermissions)
             SecondaryButton(stringResource(R.string.hc_settings), actions.onHealthConnectSettings)
+        }
+    }
+}
+
+/**
+ * Screen time is the user's choice: off until usage access is allowed in the
+ * system settings, and app names only with their own switch. Shown only when
+ * the server takes it.
+ */
+@Composable
+private fun ScreenTimeCard(granted: Boolean, apps: Boolean, actions: MainActions) {
+    HLCard {
+        val text = when {
+            !granted -> R.string.screen_time_off
+            apps -> R.string.screen_time_on_apps
+            else -> R.string.screen_time_on
+        }
+        CardTitle(stringResource(R.string.screen_time_title), stringResource(text))
+        if (granted) {
+            SwitchRow(stringResource(R.string.screen_time_apps), apps, actions.onScreenTimeApps)
+            SecondaryButton(stringResource(R.string.screen_time_settings), actions.onUsageAccess)
+        } else {
+            PrimaryButton(stringResource(R.string.screen_time_allow), actions.onUsageAccess)
         }
     }
 }

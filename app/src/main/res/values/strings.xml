@@ -116,10 +116,21 @@
     <string name="notification_progress_title">Transferring your earlier data</string>
     <string name="notification_progress_text">This runs once after connecting.</string>
 
+    <!-- Screen time, from Android's usage access -->
+    <string name="screen_time_title">Screen time</string>
+    <string name="screen_time_off">With usage access, minutes per day, unlocks and app categories go to your server.</string>
+    <string name="screen_time_on">Minutes per day, unlocks and app categories go to your server.</string>
+    <string name="screen_time_on_apps">Minutes per day, unlocks, app categories and app names go to your server.</string>
+    <string name="screen_time_apps">Include app names</string>
+    <string name="screen_time_allow">Allow usage access</string>
+    <string name="screen_time_settings">Usage access</string>
+
     <!-- Privacy policy, also shown by Health Connect -->
     <string name="privacy_subtitle">Your data goes to your server and nowhere else.</string>
     <string name="privacy_server_title">Only your server</string>
     <string name="privacy_server">The app sends what you allow in Health Connect to the HealthLog server you connected.</string>
+    <string name="privacy_screen_time_title">Screen time</string>
+    <string name="privacy_screen_time">Only with usage access: minutes per day, unlocks and app categories. App names only with their switch on.</string>
     <string name="privacy_nobody_title">Nobody else</string>
     <string name="privacy_nobody">No analytics, no ads, no Google services, and the developer receives nothing.</string>
     <string name="privacy_encrypted_title">Encrypted</string>

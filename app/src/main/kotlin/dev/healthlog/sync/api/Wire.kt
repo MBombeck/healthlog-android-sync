@@ -225,7 +225,10 @@ data class WireStage(val start: String, val end: String, val stage: Int)
  * A day total (`STEPS_COUNT_TOTAL`, `ACTIVE_CALORIES_TOTAL`, `DISTANCE_TOTAL`,
  * `FLOORS_CLIMBED_TOTAL`, `HYDRATION_VOLUME_TOTAL`, `BASAL_CALORIES_TOTAL`,
  * `WHEELCHAIR_PUSHES_COUNT_TOTAL`: `day`, `value`, `computedAt`) or an hourly heart rate (`HEART_RATE_BPM`:
- * `hour`, `zoneOffsetSeconds`, `avg`, `min`, `max`).
+ * `hour`, `zoneOffsetSeconds`, `avg`, `min`, `max`), or a day of phone use
+ * (`SCREEN_TIME_DAY`: `day`, `partial`, `computedAt`, `totalMinutes`,
+ * `eveningMinutes`, `unlocks`, `categories`, `appLevel`, and `apps` only when
+ * `appLevel` is true).
  */
 @Serializable
 data class WireAggregate(
@@ -241,6 +244,17 @@ data class WireAggregate(
     val avg: Double? = null,
     val min: Double? = null,
     val max: Double? = null,
+    /** Today, still counting; the server overwrites it with every send. */
+    val partial: Boolean? = null,
+    val totalMinutes: Int? = null,
+    /** From 21:00 local time to midnight. */
+    val eveningMinutes: Int? = null,
+    val unlocks: Int? = null,
+    /** Minutes per app category, keys from a closed set; a category without minutes is left out. */
+    val categories: Map<String, Int>? = null,
+    /** False tells the server to hold no per-app data for the day, and `apps` is left out. */
+    val appLevel: Boolean? = null,
+    val apps: List<WireApp>? = null,
 ) {
     companion object {
         const val STEPS = "STEPS_COUNT_TOTAL"
@@ -258,6 +272,9 @@ data class WireAggregate(
         const val HYDRATION = "HYDRATION_VOLUME_TOTAL"
         const val HEART_RATE = "HEART_RATE_BPM"
 
+        /** One local day of phone use, see [dev.healthlog.sync.screen.ScreenTimeDays]. */
+        const val SCREEN_TIME = "SCREEN_TIME_DAY"
+
         fun dayTotal(metric: String, day: java.time.LocalDate, value: Double, computedAt: String?) =
             WireAggregate(metric = metric, day = day.toString(), value = value, computedAt = computedAt)
 
@@ -272,6 +289,16 @@ data class WireAggregate(
             )
     }
 }
+
+/** One app's share of a [WireAggregate.SCREEN_TIME] day, sent only with app names switched on. */
+@Serializable
+data class WireApp(
+    @SerialName("package") val packageName: String,
+    /** Left out when the phone cannot name the app (uninstalled since, or not visible to this app). */
+    val label: String? = null,
+    val category: String,
+    val minutes: Int,
+)
 
 /**
  * One result per item, index-aligned per kind. Neither `rejected` nor a skip

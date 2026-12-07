@@ -36,6 +36,7 @@ class PrivacyActivity : ComponentActivity() {
 
 private val points = listOf(
     R.string.privacy_server_title to R.string.privacy_server,
+    R.string.privacy_screen_time_title to R.string.privacy_screen_time,
     R.string.privacy_nobody_title to R.string.privacy_nobody,
     R.string.privacy_encrypted_title to R.string.privacy_encrypted,
     R.string.privacy_readonly_title to R.string.privacy_readonly,

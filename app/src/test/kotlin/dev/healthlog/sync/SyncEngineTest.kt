@@ -598,6 +598,26 @@ class SyncEngineTest {
         assertEquals(WireDevice("Withings", "Body+"), new.batches.flatMap { it.records }.single().device)
     }
 
+    private fun withDetail(id: String) = SourceRecord(
+        WireRecord(
+            type = "WeightRecord", id = id, recordingMethod = 3,
+            time = now.minus(Duration.ofDays(1)).toString(),
+        ),
+    )
+
+    @Test
+    fun `how a record came about goes out only to a server that announces record-detail`() = runTest {
+        val old = Server()
+        engine(FakeSource().apply { records["WeightRecord"] = mutableListOf(withDetail("a")) }, InMemorySyncStore(), old)
+            .run(listOf(weight), StateResponse(capabilities = listOf("record-origin")), far)
+        assertNull(old.batches.flatMap { it.records }.single().recordingMethod)
+
+        val new = Server()
+        engine(FakeSource().apply { records["WeightRecord"] = mutableListOf(withDetail("a")) }, InMemorySyncStore(), new)
+            .run(listOf(weight), StateResponse(capabilities = listOf("record-origin", "record-detail")), far)
+        assertEquals(3, new.batches.flatMap { it.records }.single().recordingMethod)
+    }
+
     // ------------------------------------------------------------ change log edge cases
 
     @Test
@@ -734,6 +754,46 @@ class SyncEngineTest {
         assertTrue(st.backfillDone)
         assertEquals(2L, st.stored)
         assertEquals(mapOf("same_reading_other_source" to 1L), st.skipped)
+    }
+
+    @Test
+    fun `a batch cut inside a type's pages and then lost counts each record once after the retry`() = runTest {
+        val source = FakeSource(pageSize = 2)
+        source.records["WeightRecord"] = mutableListOf(rec("w1", now.minus(Duration.ofHours(20))))
+        source.records["HeartRateRecord"] = (1..5).map {
+            rec("h$it", now.minus(Duration.ofHours(it.toLong())), kind = heartRate)
+        }.toMutableList()
+        val store = InMemorySyncStore()
+        val kinds = listOf(weight, heartRate)
+        // Weight and two pages of heart rate share the first request, which
+        // ends inside the second page. The request after it is lost, as on a
+        // timeout, and the next run sends that page again.
+        val server = Answering(failAt = 2)
+        val state = StateResponse(limits = Limits(maxItems = 4))
+        runCatching { SyncEngine(source, store, server::send, { now }, zone).run(kinds, state, far) }
+        assertEquals(listOf("w1", "h1", "h2", "h3"), server.batches.single().records.map { it.id })
+        // Saved with the first page: the two records before it, not h3.
+        assertEquals(2L, store.load("HeartRateRecord").stored)
+
+        SyncEngine(source, store, server::send, { now }, zone).run(kinds, state, far)
+        assertTrue(kinds.all { store.load(it.name).backfillDone })
+        assertEquals(1L, store.load("WeightRecord").stored)
+        assertEquals(5L, store.load("HeartRateRecord").stored)
+        assertEquals(store.load("HeartRateRecord").backfillSent, store.load("HeartRateRecord").stored)
+    }
+
+    @Test
+    fun `a heart-rate series sent in parts counts as one stored record`() = runTest {
+        val source = FakeSource(pageSize = 10)
+        source.records["HeartRateRecord"] = mutableListOf(series("workout", now.minus(Duration.ofHours(5)), 12_000))
+        val store = InMemorySyncStore()
+        val server = Answering()
+        SyncEngine(source, store, server::send, { now }, zone).run(listOf(heartRate), StateResponse(), far)
+
+        assertEquals(3, server.batches.flatMap { it.records }.size)
+        val st = store.load("HeartRateRecord")
+        assertEquals(1L, st.backfillSent)
+        assertEquals(1L, st.stored)
     }
 
     @Test

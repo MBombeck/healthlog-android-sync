@@ -5,12 +5,14 @@ import androidx.health.connect.client.aggregate.AggregateMetric
 import androidx.health.connect.client.changes.DeletionChange
 import androidx.health.connect.client.changes.UpsertionChange
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
+import androidx.health.connect.client.records.BasalMetabolicRateRecord
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.FloorsClimbedRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HydrationRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
+import androidx.health.connect.client.records.WheelchairPushesRecord
 import androidx.health.connect.client.request.AggregateGroupByDurationRequest
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.ChangesTokenRequest
@@ -132,10 +134,13 @@ class HealthConnectSource(
             DistanceRecord::class -> WireAggregate.DISTANCE to DistanceRecord.DISTANCE_TOTAL
             FloorsClimbedRecord::class -> WireAggregate.FLOORS to FloorsClimbedRecord.FLOORS_CLIMBED_TOTAL
             HydrationRecord::class -> WireAggregate.HYDRATION to HydrationRecord.VOLUME_TOTAL
+            // Health Connect integrates the basal metabolic rate over the day.
+            BasalMetabolicRateRecord::class -> WireAggregate.BASAL_CALORIES to BasalMetabolicRateRecord.BASAL_CALORIES_TOTAL
+            WheelchairPushesRecord::class -> WireAggregate.WHEELCHAIR_PUSHES to WheelchairPushesRecord.COUNT_TOTAL
             else -> null
         }
 
-        /** The server's units: steps and floors as a count, energy in small calories, distance in metres, hydration in litres. */
+        /** The server's units: steps, floors and pushes as a count, energy in small calories, distance in metres, hydration in litres. */
         fun toNumber(value: Any): Double = when (value) {
             is Energy -> value.inCalories
             is Length -> value.inMeters

@@ -21,6 +21,17 @@ fun Batch.withoutOrigin(): Batch =
     if (records.none { it.device != null }) this else copy(records = records.map { it.copy(device = null) })
 
 /**
+ * The same batch without how records came about and without session titles
+ * and notes, for a server before `record-detail` (1.50), which refuses them.
+ */
+fun Batch.withoutDetail(): Batch =
+    if (records.none { it.recordingMethod != null || it.title != null || it.notes != null }) {
+        this
+    } else {
+        copy(records = records.map { it.copy(recordingMethod = null, title = null, notes = null) })
+    }
+
+/**
  * Collects items and sends them in batches that stay inside the server's
  * limits: item count, heart-rate samples and body size. One batch is in flight
  * at a time; [send] throws on failure, and nothing collected after that is
@@ -54,27 +65,27 @@ class Batcher(
      * id, times and origin, each with at most `maxSamples` samples. The server
      * keys its rows by record id and sample time, so the parts join up there.
      * Sent whole, the server would refuse it as too large every time.
+     *
+     * @return what was queued for [record]: the record, or its parts.
      */
-    suspend fun add(record: SourceRecord) {
+    suspend fun add(record: SourceRecord): List<WireRecord> {
         val series = record.wire.samples
         val max = limits.maxSamples.coerceAtLeast(1)
-        if (series != null && series.size > max) {
-            for (part in series.chunked(max)) addOne(SourceRecord(record.wire.copy(samples = part), part.size))
-        } else {
-            addOne(record)
-        }
+        if (series == null || series.size <= max) return listOf(addOne(record))
+        return series.chunked(max).map { addOne(SourceRecord(record.wire.copy(samples = it), it.size)) }
     }
 
-    private suspend fun addOne(record: SourceRecord) {
-        val size = WireJson.encodeToString(WireRecord.serializer(), record.wire).length + 1
+    private suspend fun addOne(record: SourceRecord): WireRecord {
+        val size = utf8Size(WireJson.encodeToString(WireRecord.serializer(), record.wire)) + 1
         makeRoom(size, record.samples)
         records += record.wire
         samples += record.samples
         bytes += size
+        return record.wire
     }
 
     suspend fun add(aggregate: WireAggregate) {
-        val size = WireJson.encodeToString(WireAggregate.serializer(), aggregate).length + 1
+        val size = utf8Size(WireJson.encodeToString(WireAggregate.serializer(), aggregate)) + 1
         makeRoom(size, 0)
         aggregates += aggregate
         bytes += size
@@ -118,3 +129,9 @@ class Batcher(
         if (full && count > 0) flush()
     }
 }
+
+/**
+ * Bytes on the wire: the server's body limit counts UTF-8 bytes, and a note in
+ * Chinese or with emoji takes up to three or four bytes a character.
+ */
+internal fun utf8Size(json: String): Int = json.encodeToByteArray().size

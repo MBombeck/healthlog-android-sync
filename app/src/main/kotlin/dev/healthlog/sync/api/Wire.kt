@@ -101,8 +101,12 @@ data class StateResponse(
     /** Records may carry `device`. */
     val takesOrigin: Boolean get() = RECORD_ORIGIN in capabilities
 
+    /** Records may carry `recordingMethod`, and sessions `title` and `notes`. */
+    val takesDetail: Boolean get() = RECORD_DETAIL in capabilities
+
     companion object {
         const val RECORD_ORIGIN = "record-origin"
+        const val RECORD_DETAIL = "record-detail"
     }
 }
 
@@ -143,8 +147,15 @@ data class BatchRequest(
  * offsets. A menstruation flow record sets `time`, `zoneOffsetSeconds` and
  * `flow`, a menstruation period `start`/`end` and their offsets. A meal sets
  * `start`/`end`, `name`, `mealType` and its nutrients in `fields`; a
- * mindfulness session only `start`/`end`. Fields a type doesn't have stay null
- * and are left out.
+ * mindfulness session only `start`/`end`. The cycle details are instants:
+ * intermenstrual bleeding with nothing else, basal body temperature with
+ * `temperature`, an ovulation test with `result`, cervical mucus with
+ * `appearance`, sexual activity with `protectionUsed`. A skin-temperature
+ * session is a span with `deltas`; a height an instant with `height`. Fields a
+ * type doesn't have stay null and are left out.
+ *
+ * Those types go out only to a server that lists them in `wantedTypes`
+ * (1.51 on); an older server never sees them.
  *
  * A heart-rate series with more samples than a batch takes goes out as several
  * records with the same `id`; the server keys its rows by id and sample time.
@@ -159,6 +170,11 @@ data class WireRecord(
     /** Maker and model of the device that measured. Only for a server with [StateResponse.RECORD_ORIGIN]. */
     val device: WireDevice? = null,
     val lastModified: String? = null,
+    /**
+     * `metadata.recordingMethod`: 1 active, 2 automatic, 3 manual, 0 unknown.
+     * Only for a server with [StateResponse.RECORD_DETAIL].
+     */
+    val recordingMethod: Int? = null,
     val time: String? = null,
     val zoneOffsetSeconds: Int? = null,
     @SerialName("start") val startTime: String? = null,
@@ -175,7 +191,26 @@ data class WireRecord(
     val name: String? = null,
     /** `NutritionRecord.mealType` as Health Connect codes it. */
     val mealType: Int? = null,
+    /** `BasalBodyTemperatureRecord.temperature` in °C. */
+    val temperature: Double? = null,
+    /** `OvulationTestRecord.result`: 1 positive, 2 high, 3 negative, 0 inconclusive. */
+    val result: Int? = null,
+    /** `CervicalMucusRecord.appearance` as Health Connect codes it. */
+    val appearance: Int? = null,
+    /** `SexualActivityRecord.protectionUsed`: 1 protected, 2 unprotected, 0 unknown. */
+    val protectionUsed: Int? = null,
+    /** `HeightRecord.height` in metres. */
+    val height: Double? = null,
+    /** A skin-temperature session's deviations from the wearable's baseline. */
+    val deltas: List<WireDelta>? = null,
+    /** A sleep, exercise or mindfulness session's title. Only with [StateResponse.RECORD_DETAIL]. */
+    val title: String? = null,
+    /** A sleep, exercise or mindfulness session's note. Only with [StateResponse.RECORD_DETAIL]. */
+    val notes: String? = null,
 )
+
+@Serializable
+data class WireDelta(val time: String, val delta: Double)
 
 @Serializable
 data class WireDevice(val manufacturer: String? = null, val model: String? = null)
@@ -188,7 +223,8 @@ data class WireStage(val start: String, val end: String, val stage: Int)
 
 /**
  * A day total (`STEPS_COUNT_TOTAL`, `ACTIVE_CALORIES_TOTAL`, `DISTANCE_TOTAL`,
- * `FLOORS_CLIMBED_TOTAL`, `HYDRATION_VOLUME_TOTAL`: `day`, `value`, `computedAt`) or an hourly heart rate (`HEART_RATE_BPM`:
+ * `FLOORS_CLIMBED_TOTAL`, `HYDRATION_VOLUME_TOTAL`, `BASAL_CALORIES_TOTAL`,
+ * `WHEELCHAIR_PUSHES_COUNT_TOTAL`: `day`, `value`, `computedAt`) or an hourly heart rate (`HEART_RATE_BPM`:
  * `hour`, `zoneOffsetSeconds`, `avg`, `min`, `max`), or a day of phone use
  * (`SCREEN_TIME_DAY`: `day`, `partial`, `computedAt`, `totalMinutes`,
  * `eveningMinutes`, `unlocks`, `categories`, `appLevel`, and `apps` only when
@@ -225,6 +261,12 @@ data class WireAggregate(
         const val ACTIVE_CALORIES = "ACTIVE_CALORIES_TOTAL"
         const val DISTANCE = "DISTANCE_TOTAL"
         const val FLOORS = "FLOORS_CLIMBED_TOTAL"
+
+        /** Resting energy in small calories, integrated by Health Connect from the basal metabolic rate. */
+        const val BASAL_CALORIES = "BASAL_CALORIES_TOTAL"
+
+        /** Wheelchair pushes, a count. */
+        const val WHEELCHAIR_PUSHES = "WHEELCHAIR_PUSHES_COUNT_TOTAL"
 
         /** Litres. A total of 0 removes the day's Health Connect water figure on the server. */
         const val HYDRATION = "HYDRATION_VOLUME_TOTAL"

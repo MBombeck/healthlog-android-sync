@@ -598,6 +598,26 @@ class SyncEngineTest {
         assertEquals(WireDevice("Withings", "Body+"), new.batches.flatMap { it.records }.single().device)
     }
 
+    private fun withDetail(id: String) = SourceRecord(
+        WireRecord(
+            type = "WeightRecord", id = id, recordingMethod = 3,
+            time = now.minus(Duration.ofDays(1)).toString(),
+        ),
+    )
+
+    @Test
+    fun `how a record came about goes out only to a server that announces record-detail`() = runTest {
+        val old = Server()
+        engine(FakeSource().apply { records["WeightRecord"] = mutableListOf(withDetail("a")) }, InMemorySyncStore(), old)
+            .run(listOf(weight), StateResponse(capabilities = listOf("record-origin")), far)
+        assertNull(old.batches.flatMap { it.records }.single().recordingMethod)
+
+        val new = Server()
+        engine(FakeSource().apply { records["WeightRecord"] = mutableListOf(withDetail("a")) }, InMemorySyncStore(), new)
+            .run(listOf(weight), StateResponse(capabilities = listOf("record-origin", "record-detail")), far)
+        assertEquals(3, new.batches.flatMap { it.records }.single().recordingMethod)
+    }
+
     // ------------------------------------------------------------ change log edge cases
 
     @Test

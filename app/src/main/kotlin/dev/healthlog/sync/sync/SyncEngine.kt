@@ -111,9 +111,11 @@ class SyncEngine(
         forgetUnlisted(server)
         val skip = server.skipPackages.toSet()
         val brake = RefusalBrake({ batch ->
-            // The one place that decides whether maker and model go out: a
-            // server that does not announce them refuses the unknown key.
-            val answer = send(if (server.takesOrigin) batch else batch.withoutOrigin())
+            // The one place that decides whether maker and model, and how a
+            // record came about with a session's text, go out: a server that
+            // does not announce them refuses the unknown key.
+            val origin = if (server.takesOrigin) batch else batch.withoutOrigin()
+            val answer = send(if (server.takesDetail) origin else origin.withoutDetail())
             if (batch.phase == Phase.BACKFILL && answer != null) {
                 Tally.each(batch, answer).forEach { (item, one) -> answered[item] = one }
             }

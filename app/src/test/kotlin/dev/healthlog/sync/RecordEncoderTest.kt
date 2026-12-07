@@ -55,7 +55,7 @@ class RecordEncoderTest {
     private val uuid = "0b7f3c2a-1d4e-4f5a-9b8c-7d6e5f4a3b2c"
     private fun kind(name: String) = RecordKinds.byName(name)!!
 
-    private val common = setOf("id", "type", "package", "deviceType", "device", "lastModified")
+    private val common = setOf("id", "type", "package", "deviceType", "device", "lastModified", "recordingMethod")
     private val spotKeys = common + setOf("time", "zoneOffsetSeconds", "fields")
     private val spanKeys = common + setOf("start", "end", "startZoneOffsetSeconds", "endZoneOffsetSeconds")
 
@@ -127,7 +127,7 @@ class RecordEncoderTest {
     }
 
     @Test
-    fun `a mindfulness session is a span and nothing else`() {
+    fun `a mindfulness session is a span with its title and note`() {
         val session = MindfulnessSessionRecord(
             startTime = t, startZoneOffset = plusOne, endTime = t.plusSeconds(600), endZoneOffset = plusOne,
             metadata = Metadata.manualEntryWithId(uuid),
@@ -135,7 +135,9 @@ class RecordEncoderTest {
             title = "Evening", notes = "private",
         )
         val o = json(RecordEncoder.encode(kind("MindfulnessSessionRecord"), session)!!)
-        assertEquals(spanKeys - setOf("package", "deviceType", "device"), o.keys - setOf("package"))
+        assertEquals(spanKeys - setOf("package", "deviceType", "device") + setOf("title", "notes"), o.keys - setOf("package"))
+        assertEquals("Evening", o["title"]!!.jsonPrimitive.content)
+        assertEquals("private", o["notes"]!!.jsonPrimitive.content)
         assertEquals("2026-11-28T06:50:00Z", o["end"]!!.jsonPrimitive.content)
         assertEquals(t, RecordEncoder.startOf(session))
         assertTrue(kind("MindfulnessSessionRecord").feature != null)
@@ -193,7 +195,7 @@ class RecordEncoderTest {
             "potassium", "caffeine", "calcium", "iron", "magnesium", "phosphorus", "zinc", "copper", "manganese",
             "selenium", "chromium", "molybdenum", "iodine", "vitamin_a", "vitamin_b6", "vitamin_b12", "vitamin_c",
             "vitamin_d", "vitamin_e", "vitamin_k", "thiamin", "riboflavin", "niacin", "pantothenic_acid", "biotin",
-            "folate",
+            "folate", "energy_from_fat", "folic_acid", "chloride",
         )
         assertEquals(expected, wire.fields!!.keys)
         assertTrue(wire.fields!!.size <= 64)

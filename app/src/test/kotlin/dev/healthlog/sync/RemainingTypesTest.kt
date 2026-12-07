@@ -5,6 +5,7 @@ import androidx.health.connect.client.records.BasalMetabolicRateRecord
 import androidx.health.connect.client.records.CervicalMucusRecord
 import androidx.health.connect.client.records.HeightRecord
 import androidx.health.connect.client.records.IntermenstrualBleedingRecord
+import androidx.health.connect.client.records.MindfulnessSessionRecord
 import androidx.health.connect.client.records.OvulationTestRecord
 import androidx.health.connect.client.records.SexualActivityRecord
 import androidx.health.connect.client.records.SkinTemperatureRecord
@@ -23,6 +24,8 @@ import dev.healthlog.sync.api.WireRecord
 import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.RecordEncoder
 import dev.healthlog.sync.health.RecordKinds
+import dev.healthlog.sync.sync.Batch
+import dev.healthlog.sync.sync.withoutDetail
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
@@ -49,7 +52,7 @@ class RemainingTypesTest {
     private val uuid = "5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
     private fun kind(name: String) = RecordKinds.byName(name)!!
 
-    private val common = setOf("id", "type", "package", "deviceType", "device", "lastModified")
+    private val common = setOf("id", "type", "package", "deviceType", "device", "lastModified", "recordingMethod")
     private val instantKeys = common + setOf("time", "zoneOffsetSeconds")
     private val spanKeys = common + setOf("start", "end", "startZoneOffsetSeconds", "endZoneOffsetSeconds")
 
@@ -240,5 +243,76 @@ class RemainingTypesTest {
     @Test
     fun `total energy is still never read`() {
         assertFalse(RecordKinds.wanted(kind("TotalCaloriesBurnedRecord"), server151))
+    }
+
+    @Test
+    fun `sessions carry their title and note, records how they came about`() {
+        val m = Metadata.manualEntryWithId(uuid)
+        val calm = MindfulnessSessionRecord(
+            startTime = t, startZoneOffset = plusOne, endTime = t.plusSeconds(600), endZoneOffset = plusOne,
+            metadata = m, mindfulnessSessionType = MindfulnessSessionRecord.MINDFULNESS_SESSION_TYPE_MEDITATION,
+            title = "  Body scan ", notes = "",
+        )
+        val o = encode("MindfulnessSessionRecord", calm)
+        assertEquals("Body scan", o["title"]!!.jsonPrimitive.content)
+        assertFalse("notes" in o)
+        assertEquals(3, o["recordingMethod"]!!.jsonPrimitive.int)
+
+        val auto = encode(
+            "HeightRecord",
+            HeightRecord(time = t, zoneOffset = plusOne, height = Length.meters(1.8), metadata = Metadata.unknownRecordingMethodWithId(uuid)),
+        )
+        assertFalse("an unknown method is left out", "recordingMethod" in auto)
+    }
+
+    @Test
+    fun `a 1_50 server never receives how a record came about or a session's text`() {
+        val batch = Batch(
+            records = listOf(WireRecord(id = uuid, type = "SleepSessionRecord", recordingMethod = 2, title = "Nap", notes = "short")),
+            aggregates = emptyList(),
+            deletes = emptyList(),
+        )
+        val plain = batch.withoutDetail().records.single()
+        assertNull(plain.recordingMethod)
+        assertNull(plain.title)
+        assertNull(plain.notes)
+        assertTrue(StateResponse(capabilities = listOf("record-origin", "record-detail")).takesDetail)
+        assertFalse(server150.takesDetail)
+    }
+
+    @Test
+    fun `a capped title never ends in half an emoji`() {
+        val title = "a".repeat(399) + "\uD83D\uDE00"
+        assertEquals(399, RecordEncoder.text(title, 400)!!.length)
+        assertEquals("ab", RecordEncoder.text("  ab ", 400))
+        assertNull(RecordEncoder.text("   ", 400))
+    }
+
+    @Test
+    fun `the batch counts bytes as the server does`() {
+        assertEquals(3, dev.healthlog.sync.sync.utf8Size("abc"))
+        assertEquals(6, dev.healthlog.sync.sync.utf8Size("记录"))
+        assertEquals(4, dev.healthlog.sync.sync.utf8Size("\uD83D\uDE00"))
+    }
+
+    @Test
+    fun `a meal sends the five nutrients a 1_51 server added, each in the export's unit`() {
+        val meal = androidx.health.connect.client.records.NutritionRecord(
+            startTime = t, startZoneOffset = plusOne, endTime = t.plusSeconds(600), endZoneOffset = plusOne,
+            metadata = Metadata.manualEntryWithId(uuid),
+            energyFromFat = Energy.kilocalories(190.0),
+            transFat = androidx.health.connect.client.units.Mass.grams(0.4),
+            unsaturatedFat = androidx.health.connect.client.units.Mass.grams(15.2),
+            chloride = androidx.health.connect.client.units.Mass.milligrams(900.0),
+            folicAcid = androidx.health.connect.client.units.Mass.micrograms(40.0),
+        )
+        val f = encode("NutritionRecord", meal)["fields"]!!.jsonObject
+        assertEquals(setOf("energy_from_fat", "trans_fat", "unsaturated_fat", "chloride", "folic_acid"), f.keys)
+        // Small calories for energy, grams for every mass, as the server maps them.
+        assertEquals(190_000.0, f["energy_from_fat"]!!.jsonPrimitive.double, 0.001)
+        assertEquals(0.4, f["trans_fat"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals(15.2, f["unsaturated_fat"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals(0.9, f["chloride"]!!.jsonPrimitive.double, 1e-9)
+        assertEquals(0.00004, f["folic_acid"]!!.jsonPrimitive.double, 1e-12)
     }
 }

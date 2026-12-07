@@ -757,6 +757,46 @@ class SyncEngineTest {
     }
 
     @Test
+    fun `a batch cut inside a type's pages and then lost counts each record once after the retry`() = runTest {
+        val source = FakeSource(pageSize = 2)
+        source.records["WeightRecord"] = mutableListOf(rec("w1", now.minus(Duration.ofHours(20))))
+        source.records["HeartRateRecord"] = (1..5).map {
+            rec("h$it", now.minus(Duration.ofHours(it.toLong())), kind = heartRate)
+        }.toMutableList()
+        val store = InMemorySyncStore()
+        val kinds = listOf(weight, heartRate)
+        // Weight and two pages of heart rate share the first request, which
+        // ends inside the second page. The request after it is lost, as on a
+        // timeout, and the next run sends that page again.
+        val server = Answering(failAt = 2)
+        val state = StateResponse(limits = Limits(maxItems = 4))
+        runCatching { SyncEngine(source, store, server::send, { now }, zone).run(kinds, state, far) }
+        assertEquals(listOf("w1", "h1", "h2", "h3"), server.batches.single().records.map { it.id })
+        // Saved with the first page: the two records before it, not h3.
+        assertEquals(2L, store.load("HeartRateRecord").stored)
+
+        SyncEngine(source, store, server::send, { now }, zone).run(kinds, state, far)
+        assertTrue(kinds.all { store.load(it.name).backfillDone })
+        assertEquals(1L, store.load("WeightRecord").stored)
+        assertEquals(5L, store.load("HeartRateRecord").stored)
+        assertEquals(store.load("HeartRateRecord").backfillSent, store.load("HeartRateRecord").stored)
+    }
+
+    @Test
+    fun `a heart-rate series sent in parts counts as one stored record`() = runTest {
+        val source = FakeSource(pageSize = 10)
+        source.records["HeartRateRecord"] = mutableListOf(series("workout", now.minus(Duration.ofHours(5)), 12_000))
+        val store = InMemorySyncStore()
+        val server = Answering()
+        SyncEngine(source, store, server::send, { now }, zone).run(listOf(heartRate), StateResponse(), far)
+
+        assertEquals(3, server.batches.flatMap { it.records }.size)
+        val st = store.load("HeartRateRecord")
+        assertEquals(1L, st.backfillSent)
+        assertEquals(1L, st.stored)
+    }
+
+    @Test
     fun `an import begun before the app counted stays marked as not counted`() = runTest {
         val source = FakeSource(pageSize = 10)
         source.records["WeightRecord"] = mutableListOf(rec("a", now.minus(Duration.ofDays(20))))

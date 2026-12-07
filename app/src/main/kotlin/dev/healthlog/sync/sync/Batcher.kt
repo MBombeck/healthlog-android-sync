@@ -65,23 +65,23 @@ class Batcher(
      * id, times and origin, each with at most `maxSamples` samples. The server
      * keys its rows by record id and sample time, so the parts join up there.
      * Sent whole, the server would refuse it as too large every time.
+     *
+     * @return what was queued for [record]: the record, or its parts.
      */
-    suspend fun add(record: SourceRecord) {
+    suspend fun add(record: SourceRecord): List<WireRecord> {
         val series = record.wire.samples
         val max = limits.maxSamples.coerceAtLeast(1)
-        if (series != null && series.size > max) {
-            for (part in series.chunked(max)) addOne(SourceRecord(record.wire.copy(samples = part), part.size))
-        } else {
-            addOne(record)
-        }
+        if (series == null || series.size <= max) return listOf(addOne(record))
+        return series.chunked(max).map { addOne(SourceRecord(record.wire.copy(samples = it), it.size)) }
     }
 
-    private suspend fun addOne(record: SourceRecord) {
+    private suspend fun addOne(record: SourceRecord): WireRecord {
         val size = utf8Size(WireJson.encodeToString(WireRecord.serializer(), record.wire)) + 1
         makeRoom(size, record.samples)
         records += record.wire
         samples += record.samples
         bytes += size
+        return record.wire
     }
 
     suspend fun add(aggregate: WireAggregate) {

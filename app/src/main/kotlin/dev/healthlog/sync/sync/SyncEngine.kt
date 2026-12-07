@@ -9,11 +9,13 @@ import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.HealthSource
 import dev.healthlog.sync.health.RecordKind
 import dev.healthlog.sync.health.RecordKinds
+import dev.healthlog.sync.health.SourceRecord
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.IdentityHashMap
 
 data class RunResult(
     val records: Int,
@@ -61,7 +63,12 @@ data class RunResult(
  *
  * [send] returns the server's answer, or null when there is none to read.
  * What it says about the backfill's items is counted per type ([Tally]) and
- * stored with the type's progress, so the count and the position move together.
+ * stored with the type's progress, so the count and the position move together:
+ * a stored position counts exactly the records read before it. A batch can end
+ * inside a type's pages; the answers to the records after the position wait
+ * for the position that covers them, and are lost with it when a later batch
+ * fails, because the next run sends those records again. A record sent in
+ * parts counts once.
  */
 class SyncEngine(
     private val source: HealthSource,
@@ -82,8 +89,14 @@ class SyncEngine(
      */
     private val working = mutableMapOf<String, TypeState>()
 
-    /** The run's answers to backfill items per type, added to the stored counts with the progress ([advance]). */
-    private val added = mutableMapOf<String, Tally>()
+    /** The server's answer to each backfill item sent in this run, by the item itself, until [advance] counts it. */
+    private val answered = IdentityHashMap<Any, Tally>()
+
+    /** Per type, the backfill's records handed to the batcher since its last [advance], each as its parts. */
+    private val handed = mutableMapOf<String, MutableList<List<Any>>>()
+
+    /** Per type, what the run counted up to the position last given to the store, added to the stored counts there. */
+    private val counted = mutableMapOf<String, Tally>()
 
     /**
      * [history] says whether the user allowed reading further back than 30
@@ -92,9 +105,10 @@ class SyncEngine(
     suspend fun run(kinds: List<RecordKind>, server: StateResponse, deadline: Instant, history: Boolean = true): RunResult {
         sentRecords = 0; sentAggregates = 0; sentDeletes = 0
         working.clear()
-        added.clear()
+        answered.clear()
+        handed.clear()
+        counted.clear()
         forgetUnlisted(server)
-        val metricTypes = metricTypes(kinds)
         val skip = server.skipPackages.toSet()
         val brake = RefusalBrake({ batch ->
             // The one place that decides whether maker and model, and how a
@@ -103,9 +117,7 @@ class SyncEngine(
             val origin = if (server.takesOrigin) batch else batch.withoutOrigin()
             val answer = send(if (server.takesDetail) origin else origin.withoutDetail())
             if (batch.phase == Phase.BACKFILL && answer != null) {
-                Tally.of(batch, answer) { metricTypes[it.metric] }.forEach { (type, n) ->
-                    added[type] = (added[type] ?: Tally()) + n
-                }
+                Tally.each(batch, answer).forEach { (item, one) -> answered[item] = one }
             }
             sentRecords += batch.records.size
             sentAggregates += batch.aggregates.size
@@ -266,10 +278,31 @@ class SyncEngine(
     /** The backfill's own position of [kind]: ahead of the store while records wait in the batcher. */
     private suspend fun current(kind: RecordKind): TypeState = working[kind.name] ?: store.load(kind.name)
 
-    /** Moves [kind]'s position to [st] now, and in the store once the server has every record read before it. */
+    /**
+     * Moves [kind]'s position to [st] now, and in the store once the server
+     * has every record read before it, counting the answers to the records
+     * handed since the last position and no others.
+     */
     private suspend fun advance(kind: RecordKind, ctx: Ctx, st: TypeState) {
         working[kind.name] = st
-        ctx.batcher.afterSent { store.save(kind.name, st.counting(added[kind.name])) }
+        val records = handed.remove(kind.name).orEmpty()
+        ctx.batcher.afterSent {
+            val sum = records.mapNotNull { parts -> Tally.once(parts.mapNotNull { answered.remove(it) }) }
+                .fold(counted[kind.name] ?: Tally(), Tally::plus)
+            counted[kind.name] = sum
+            store.save(kind.name, st.counting(sum))
+        }
+    }
+
+    /** Hands [record] to the batcher; in the backfill, its parts are kept for [advance] to count. */
+    private suspend fun hand(kind: RecordKind, ctx: Ctx, record: SourceRecord) {
+        val parts = ctx.batcher.add(record)
+        if (ctx.batcher.phase == Phase.BACKFILL) handed.getOrPut(kind.name) { mutableListOf() }.add(parts)
+    }
+
+    private suspend fun hand(kind: RecordKind, ctx: Ctx, aggregate: WireAggregate) {
+        ctx.batcher.add(aggregate)
+        if (ctx.batcher.phase == Phase.BACKFILL) handed.getOrPut(kind.name) { mutableListOf() }.add(listOf(aggregate))
     }
 
     /** One window of one type's history, from its stored cursor back. */
@@ -308,13 +341,13 @@ class SyncEngine(
             val windowSent = when {
                 kind.summed -> sendDays(kind, ctx, start, cursor)
                 kind.isHeartRate && cursor <= rawHeartRateFrom ->
-                    source.hourlyHeartRate(start, cursor).onEach { ctx.batcher.add(it) }.size
+                    source.hourlyHeartRate(start, cursor).onEach { hand(kind, ctx, it) }.size
                 else -> {
                     var pageToken = st.backfillPageToken
                     do {
                         val page = source.read(kind, start, cursor, pageToken)
                         val records = page.records.filter { it.wire.dataOrigin !in ctx.skip }
-                        records.forEach { ctx.batcher.add(it) }
+                        records.forEach { hand(kind, ctx, it) }
                         pageToken = page.nextPageToken
                         st = st.copy(
                             backfillPageToken = pageToken,
@@ -359,7 +392,7 @@ class SyncEngine(
         val from = start.atZone(zone).toLocalDate()
         val to = end.minusMillis(1).atZone(zone).toLocalDate()
         if (to < from) return 0
-        return dayTotals(kind, from, to, clearEmpty).onEach { ctx.batcher.add(it) }.size
+        return dayTotals(kind, from, to, clearEmpty).onEach { hand(kind, ctx, it) }.size
     }
 
     /**
@@ -373,12 +406,6 @@ class SyncEngine(
         val metric = HealthConnectSource.dailyMetric(kind)?.first ?: return totals
         return withEmptyDays(totals, metric, from, to, clock().toString())
     }
-
-    /** The type an aggregate's metric belongs to, among [kinds]. */
-    private fun metricTypes(kinds: List<RecordKind>): Map<String, String> = kinds.mapNotNull { kind ->
-        val metric = if (kind.isHeartRate) WireAggregate.HEART_RATE else HealthConnectSource.dailyMetric(kind)?.first
-        metric?.let { it to kind.name }
-    }.toMap()
 
     private fun startOfDay(instant: Instant): Instant =
         instant.atZone(zone).toLocalDate().atStartOfDay(zone).toInstant()

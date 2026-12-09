@@ -16,9 +16,13 @@ import dev.healthlog.sync.screen.ScreenTimeSource
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.IdentityHashMap
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 data class RunResult(
     val records: Int,
@@ -458,9 +462,13 @@ class SyncEngine(
         val windowDays = ctx.server.limits.backfillWindowDays.coerceIn(1, 31).toLong()
         val cursor = Instant.ofEpochMilli(st.backfillCursor ?: startOfDay(now.plus(Duration.ofDays(1))).toEpochMilli())
 
+        // Oxygen saturation before this goes out as hourly means, as heart rate does.
+        val rawOxygenFrom = if (kind.isOxygen) ctx.server.hourlyOxygenBefore?.let(Instant::parse) else null
+        val rawFrom = if (kind.isHeartRate) rawHeartRateFrom else rawOxygenFrom
+
         if (cursor > floor) {
             var start = maxOf(cursor.atZone(zone).minusDays(windowDays).toInstant(), floor)
-            if (kind.isHeartRate && cursor > rawHeartRateFrom && start < rawHeartRateFrom) start = rawHeartRateFrom
+            if (rawFrom != null && cursor > rawFrom && start < rawFrom) start = rawFrom
             // A half-read window resumes with the bounds its page token belongs to.
             if (st.backfillPageToken != null) st.backfillWindowStart?.let { start = Instant.ofEpochMilli(it) }
 
@@ -469,6 +477,8 @@ class SyncEngine(
                 kind.summed -> sendDays(kind, ctx, start, cursor)
                 kind.isHeartRate && cursor <= rawHeartRateFrom ->
                     source.hourlyHeartRate(start, cursor).onEach { hand(kind, ctx, it) }.size
+                rawOxygenFrom != null && cursor <= rawOxygenFrom ->
+                    hourlyOxygen(kind, ctx, start, cursor).onEach { hand(kind, ctx, it) }.size
                 else -> {
                     var pageToken = st.backfillPageToken
                     do {
@@ -498,6 +508,32 @@ class SyncEngine(
         }
         advance(kind, ctx, st.copy(backfillDone = true, backfillPageToken = null))
         return Step.DONE
+    }
+
+    /**
+     * Oxygen saturation in [start, end) as hourly mean, min and max, folded
+     * here because Health Connect has no aggregate for it: the server keeps
+     * these hours as such anyway, so sending every reading would only have it
+     * fold them again. An hour is the local hour in the reading's own offset.
+     */
+    private suspend fun hourlyOxygen(kind: RecordKind, ctx: Ctx, start: Instant, end: Instant): List<WireAggregate> {
+        class Hour(val local: LocalDateTime, val offset: Int, var sum: Double = 0.0, var n: Int = 0, var min: Double = Double.MAX_VALUE, var max: Double = -Double.MAX_VALUE)
+        val hours = sortedMapOf<String, Hour>()
+        var pageToken: String? = null
+        do {
+            val page = source.read(kind, start, end, pageToken)
+            for (r in page.records) {
+                if (r.wire.dataOrigin in ctx.skip) continue
+                val pct = r.wire.fields?.get("percentage")?.jsonPrimitive?.doubleOrNull ?: continue
+                val at = r.wire.time?.let(Instant::parse) ?: continue
+                val offset = r.wire.zoneOffsetSeconds ?: zone.rules.getOffset(at).totalSeconds
+                val local = LocalDateTime.ofEpochSecond(at.epochSecond, 0, ZoneOffset.ofTotalSeconds(offset)).truncatedTo(ChronoUnit.HOURS)
+                val h = hours.getOrPut("$local/$offset") { Hour(local, offset) }
+                h.sum += pct; h.n++; h.min = minOf(h.min, pct); h.max = maxOf(h.max, pct)
+            }
+            pageToken = page.nextPageToken
+        } while (pageToken != null)
+        return hours.values.map { WireAggregate.hourlyOxygen(it.local, it.offset, it.sum / it.n, it.min, it.max) }
     }
 
     /** Everything of one type in [start, end), used after a token expired. */

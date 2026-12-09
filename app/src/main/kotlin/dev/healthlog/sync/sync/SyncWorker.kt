@@ -147,6 +147,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     val response = app.api.batch(
                         server, pairing.token,
                         BatchRequest(batch.phase, batch.records, batch.aggregates, batch.deletes),
+                        gzip = serverState.takesGzip,
                     )
                     if (!response.settled()) throw ApiException.RetryLater(200, null)
                     response

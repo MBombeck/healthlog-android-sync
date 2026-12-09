@@ -132,6 +132,7 @@ class SyncEngine(
         runSources.clear()
         forgetUnlisted(server)
         healNutrition(server)
+        rereadWorkouts(server)
         val skip = server.skipPackages.toSet()
         val brake = RefusalBrake({ batch ->
             // The one place that decides whether maker and model, and how a
@@ -258,6 +259,21 @@ class SyncEngine(
                 mark.copy(backfillDone = true, lastSyncedAt = if (healed) now else mark.lastSyncedAt),
             )
         }
+    }
+
+    /**
+     * Reads the workout history again, once, when the server first takes a
+     * session's sums, curve and route (`workout-detail`, HealthLog 1.51).
+     * Sessions sent before went out bare, and Health Connect hands a session
+     * over again only when it changes, so without this they would keep only
+     * their sport and times. The server finds each stored session by its id
+     * and fills in the detail. [WORKOUT_DETAIL_STATE] remembers that it ran.
+     */
+    private suspend fun rereadWorkouts(server: StateResponse) {
+        if (!server.takesWorkoutDetail) return
+        if (store.load(WORKOUT_DETAIL_STATE).backfillDone) return
+        if (store.load(RecordEncoder.EXERCISE) != TypeState()) store.save(RecordEncoder.EXERCISE, TypeState())
+        store.save(WORKOUT_DETAIL_STATE, TypeState(backfillDone = true))
     }
 
     /**
@@ -579,6 +595,9 @@ class SyncEngine(
 
         /** Where the store keeps the screen-time position, next to the record types. */
         const val SCREEN_TIME_STATE = "ScreenTime"
+
+        /** Where the store keeps that the workout history was read again for `workout-detail` ([rereadWorkouts]). */
+        const val WORKOUT_DETAIL_STATE = "WorkoutDetail"
 
         /** Where the store keeps whether, and when, meals and water were last read again ([healNutrition]). */
         const val NUTRITION_HEAL_STATE = "NutritionHeal"

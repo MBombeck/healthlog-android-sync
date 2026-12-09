@@ -147,4 +147,51 @@ class WorkoutDetailTest {
         assertEquals(listOf(1, 2, 3), RecordEncoder.thin(listOf(1, 2, 3), 5))
         assertEquals(listOf(0, 5, 10), RecordEncoder.thin((0..10).toList(), 3))
     }
+
+    private class History(val sessions: List<SourceRecord>) : HealthSource {
+        override suspend fun changesToken(kind: RecordKind) = "t"
+        override suspend fun changes(kind: RecordKind, token: String) = ChangesPage(emptyList(), emptyList(), token, hasMore = false)
+        override suspend fun read(kind: RecordKind, start: Instant, end: Instant, pageToken: String?) =
+            RecordsPage(sessions.filter { val t = Instant.parse(it.wire.startTime); t >= start && t < end }, null)
+        override suspend fun earliest(kind: RecordKind): Instant? = sessions.minOfOrNull { Instant.parse(it.wire.startTime) }
+        override suspend fun dailyTotals(kind: RecordKind, from: LocalDate, to: LocalDate) = emptyList<WireAggregate>()
+        override suspend fun hourlyHeartRate(start: Instant, end: Instant) = emptyList<WireAggregate>()
+    }
+
+    @Test
+    fun `workouts sent bare are read again once when the server starts taking their detail`() = runTest {
+        val source = History(listOf(SourceRecord(RecordEncoder.encode(exercise, run())!!)))
+        val store = InMemorySyncStore().apply {
+            save(exercise.name, TypeState(changesToken = "t", backfillDone = true, counted = true, stored = 1))
+        }
+        val sent = mutableListOf<Batch>()
+        val now = start.plus(Duration.ofDays(1))
+        val engine = SyncEngine(source, store, { sent += it; null }, { now }, ZoneOffset.UTC)
+        val old = StateResponse(wantedTypes = listOf(exercise.name), capabilities = listOf("record-origin", "record-detail"))
+        val new = old.copy(capabilities = old.capabilities + "workout-detail")
+
+        // A 1.50 server: nothing read again.
+        engine.run(listOf(exercise), old, now.plusSeconds(3600))
+        assertTrue(sent.flatMap { it.records }.isEmpty())
+
+        // The server takes the detail: the history goes again, once.
+        engine.run(listOf(exercise), new, now.plusSeconds(3600))
+        assertEquals(listOf(uuid), sent.flatMap { it.records }.map { it.id })
+
+        sent.clear()
+        engine.run(listOf(exercise), new, now.plusSeconds(3600))
+        assertTrue(sent.flatMap { it.records }.isEmpty())
+    }
+
+    @Test
+    fun `a phone that never sent a workout reads nothing again`() = runTest {
+        val store = InMemorySyncStore()
+        val now = start.plus(Duration.ofDays(1))
+        val sent = mutableListOf<Batch>()
+        val state = StateResponse(wantedTypes = listOf(exercise.name), capabilities = listOf("workout-detail"))
+        SyncEngine(History(emptyList()), store, { sent += it; null }, { now }, ZoneOffset.UTC)
+            .run(listOf(exercise), state, now.plusSeconds(3600))
+        assertTrue(store.load(SyncEngine.WORKOUT_DETAIL_STATE).backfillDone)
+        assertTrue(sent.flatMap { it.records }.isEmpty())
+    }
 }

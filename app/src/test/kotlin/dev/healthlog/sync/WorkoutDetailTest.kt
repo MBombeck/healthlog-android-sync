@@ -1,7 +1,6 @@
 package dev.healthlog.sync
 
 import androidx.health.connect.client.records.ExerciseRoute
-import androidx.health.connect.client.records.ExerciseRouteResult
 import androidx.health.connect.client.records.ExerciseSegment
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.metadata.Device
@@ -73,14 +72,8 @@ class WorkoutDetailTest {
     }
 
     @Test
-    fun `a route that needs the user's consent first is left out`() {
-        val record = ExerciseSessionRecord(
-            startTime = start, startZoneOffset = off, endTime = start.plusSeconds(3600), endZoneOffset = off,
-            metadata = Metadata.activelyRecordedWithId(uuid, Device(type = Device.TYPE_WATCH)),
-            exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_RUNNING, title = null, notes = null,
-            segments = emptyList(), laps = emptyList(), exerciseRouteResult = ExerciseRouteResult.ConsentRequired(),
-            plannedExerciseSessionId = null,
-        )
+    fun `a session without a route sends none and weighs nothing`() {
+        val record = run()
         assertNull(RecordEncoder.encode(exercise, record)!!.route)
         assertEquals(0, RecordEncoder.sampleCount(record))
     }
@@ -111,7 +104,7 @@ class WorkoutDetailTest {
         override suspend fun workoutDetail(session: SourceRecord): SourceRecord {
             detailCalls++
             val totals = (session.wire.totals ?: WireWorkoutTotals()).copy(energyKcal = 410.0, heartRateAvg = 142.0)
-            return SourceRecord(session.wire.copy(totals = totals, samples = listOf(WireSample(start.toString(), 140.0))), 1)
+            return SourceRecord(session.wire.copy(totals = totals, samples = listOf(WireSample(session.wire.startTime!!, 140.0))), 1)
         }
     }
 

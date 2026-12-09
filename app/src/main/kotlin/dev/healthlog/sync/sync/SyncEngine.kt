@@ -9,6 +9,7 @@ import dev.healthlog.sync.api.WireRecord
 import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.HealthSource
 import dev.healthlog.sync.health.RecordKind
+import dev.healthlog.sync.health.RecordEncoder
 import dev.healthlog.sync.health.RecordKinds
 import dev.healthlog.sync.health.SourceRecord
 import dev.healthlog.sync.screen.ScreenTimeSource
@@ -123,7 +124,8 @@ class SyncEngine(
             // record came about with a session's text, go out: a server that
             // does not announce them refuses the unknown key.
             val origin = if (server.takesOrigin) batch else batch.withoutOrigin()
-            val answer = send(if (server.takesDetail) origin else origin.withoutDetail())
+            val detail = if (server.takesDetail) origin else origin.withoutDetail()
+            val answer = send(if (server.takesWorkoutDetail) detail else detail.withoutWorkoutDetail())
             if (batch.phase == Phase.BACKFILL && answer != null) {
                 Tally.each(batch, answer).forEach { (item, one) -> answered[item] = one }
             }
@@ -321,7 +323,7 @@ class SyncEngine(
                     dayTotals(kind, run.first(), run.last(), clearEmpty = true).forEach { ctx.batcher.add(it) }
                 }
             } else {
-                page.upserts.filter { it.wire.dataOrigin !in ctx.skip }.forEach { ctx.batcher.add(it) }
+                page.upserts.filter { it.wire.dataOrigin !in ctx.skip }.forEach { ctx.batcher.add(detailed(it, ctx)) }
                 page.deletions.forEach { ctx.batcher.delete(it) }
             }
             ctx.batcher.flush()
@@ -391,9 +393,13 @@ class SyncEngine(
         }
     }
 
+    /** An exercise session with its sums and heart-rate curve, for a server that takes them; anything else as it is. */
+    private suspend fun detailed(record: SourceRecord, ctx: Ctx): SourceRecord =
+        if (record.wire.type == RecordEncoder.EXERCISE && ctx.server.takesWorkoutDetail) source.workoutDetail(record) else record
+
     /** Hands [record] to the batcher; in the backfill, its parts are kept for [advance] to count. */
     private suspend fun hand(kind: RecordKind, ctx: Ctx, record: SourceRecord) {
-        val parts = ctx.batcher.add(record)
+        val parts = ctx.batcher.add(detailed(record, ctx))
         if (ctx.batcher.phase == Phase.BACKFILL) handed.getOrPut(kind.name) { mutableListOf() }.add(parts)
     }
 
@@ -479,7 +485,7 @@ class SyncEngine(
         var pageToken: String? = null
         do {
             val page = source.read(kind, start, end, pageToken)
-            page.records.filter { it.wire.dataOrigin !in ctx.skip }.forEach { ctx.batcher.add(it) }
+            page.records.filter { it.wire.dataOrigin !in ctx.skip }.forEach { ctx.batcher.add(detailed(it, ctx)) }
             pageToken = page.nextPageToken
         } while (pageToken != null)
     }

@@ -39,4 +39,11 @@ interface HealthSource {
 
     /** Hourly heart-rate mean, min and max for [start, end). */
     suspend fun hourlyHeartRate(start: Instant, end: Instant): List<WireAggregate>
+
+    /**
+     * An exercise session with its sums and heart-rate curve over its time
+     * added. Only asked for a server that takes them; a sum Health Connect
+     * cannot give (no data, or that type not allowed) is left out.
+     */
+    suspend fun workoutDetail(session: SourceRecord): SourceRecord = session
 }

@@ -5,6 +5,7 @@ import dev.healthlog.sync.api.Phase
 import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.api.WireJson
 import dev.healthlog.sync.api.WireRecord
+import dev.healthlog.sync.health.RecordEncoder
 import dev.healthlog.sync.health.SourceRecord
 
 /** What one flush hands to the server. */
@@ -30,6 +31,16 @@ fun Batch.withoutDetail(): Batch =
     } else {
         copy(records = records.map { it.copy(recordingMethod = null, title = null, notes = null) })
     }
+
+/**
+ * The same batch without an exercise session's sums, heart-rate curve and
+ * route, for a server before `workout-detail` (1.51), which refuses them.
+ */
+fun Batch.withoutWorkoutDetail(): Batch {
+    val session = { r: WireRecord -> r.type == RecordEncoder.EXERCISE }
+    if (records.none { session(it) && (it.totals != null || it.route != null || it.samples != null) }) return this
+    return copy(records = records.map { if (session(it)) it.copy(totals = null, route = null, samples = null) else it })
+}
 
 /**
  * Collects items and sends them in batches that stay inside the server's
@@ -71,7 +82,8 @@ class Batcher(
     suspend fun add(record: SourceRecord): List<WireRecord> {
         val series = record.wire.samples
         val max = limits.maxSamples.coerceAtLeast(1)
-        if (series == null || series.size <= max) return listOf(addOne(record))
+        // Only a heart-rate series goes in parts; a session's curve is capped and goes whole.
+        if (series == null || series.size <= max || record.wire.type != "HeartRateRecord") return listOf(addOne(record))
         return series.chunked(max).map { addOne(SourceRecord(record.wire.copy(samples = it), it.size)) }
     }
 

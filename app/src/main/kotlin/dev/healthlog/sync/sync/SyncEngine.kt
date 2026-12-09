@@ -116,6 +116,7 @@ class SyncEngine(
         handed.clear()
         counted.clear()
         forgetUnlisted(server)
+        healNutrition(server)
         val skip = server.skipPackages.toSet()
         val brake = RefusalBrake({ batch ->
             // The one place that decides whether maker and model, and how a
@@ -185,6 +186,47 @@ class SyncEngine(
         // week Android still holds goes out again.
         if (WireAggregate.SCREEN_TIME !in server.wantedAggregates && store.load(SCREEN_TIME_STATE) != TypeState()) {
             store.save(SCREEN_TIME_STATE, TypeState())
+        }
+    }
+
+    /**
+     * Reads meals and water again from their beginning when their history was
+     * imported while the server's nutrients module was off. A server before
+     * HealthLog 1.50.1 asked for both even then, answered every one
+     * `skipped` (`nutrients_module_off`), and the phone took the history as
+     * read; switching the module on later changed nothing. A server that
+     * lists the type now takes it, so a type whose stored answers name that
+     * reason is read again, as is a history read before the app kept answers
+     * at all ([TypeState.counted] false), once. The server keeps each record
+     * once by its id, so a history read twice adds nothing.
+     *
+     * An older server lists the type with the module still off, and would
+     * answer the second read the same way; [NUTRITION_HEAL_STATE] holds when
+     * the last such read began, and the evidence alone starts another only
+     * after [NUTRITION_HEAL_AGAIN].
+     */
+    private suspend fun healNutrition(server: StateResponse) {
+        val mark = store.load(NUTRITION_HEAL_STATE)
+        val now = clock().toEpochMilli()
+        var healed = false
+        for (name in NUTRITION_TYPES) {
+            val kind = RecordKinds.byName(name) ?: continue
+            if (!RecordKinds.wanted(kind, server)) continue
+            val st = store.load(name)
+            if (st == TypeState()) continue
+            val refused = (st.skipped[NUTRIENTS_MODULE_OFF] ?: 0L) > 0L
+            val unknown = !st.counted && st.backfillDone && !mark.backfillDone
+            val again = mark.lastSyncedAt?.let { now - it >= NUTRITION_HEAL_AGAIN.toMillis() } ?: true
+            if (unknown || (refused && again)) {
+                store.save(name, TypeState())
+                healed = true
+            }
+        }
+        if (healed || !mark.backfillDone) {
+            store.save(
+                NUTRITION_HEAL_STATE,
+                mark.copy(backfillDone = true, lastSyncedAt = if (healed) now else mark.lastSyncedAt),
+            )
         }
     }
 
@@ -471,6 +513,18 @@ class SyncEngine(
 
         /** Where the store keeps the screen-time position, next to the record types. */
         const val SCREEN_TIME_STATE = "ScreenTime"
+
+        /** Where the store keeps whether, and when, meals and water were last read again ([healNutrition]). */
+        const val NUTRITION_HEAL_STATE = "NutritionHeal"
+
+        /** The server's reason for a meal or water it did not take while the nutrients module was off. */
+        const val NUTRIENTS_MODULE_OFF = "nutrients_module_off"
+
+        /** The record types the nutrients module decides on. */
+        val NUTRITION_TYPES = listOf("NutritionRecord", "HydrationRecord")
+
+        /** How long a read again on the evidence of a refused answer waits for the next. */
+        val NUTRITION_HEAL_AGAIN: Duration = Duration.ofDays(7)
 
         /** Completed days read back on the first run; Android keeps its usage events about a week. */
         const val SCREEN_TIME_DAYS = 7L

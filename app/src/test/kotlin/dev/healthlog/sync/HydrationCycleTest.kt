@@ -345,11 +345,90 @@ class HydrationCycleTest {
 
     @Test
     fun `a listed type keeps its progress`() = runTest {
-        val done = dev.healthlog.sync.sync.TypeState(changesToken = "t0", backfillDone = true, backfillSent = 3)
+        val done = dev.healthlog.sync.sync.TypeState(changesToken = "t0", backfillDone = true, backfillSent = 3, counted = true)
         val store = InMemorySyncStore().apply { save("NutritionRecord", done) }
         SyncEngine(Source(emptyMap()), store, { null }, { now }, ZoneOffset.UTC)
             .run(listOf(meals), mealsOn, now.plus(Duration.ofDays(1)))
         assertEquals(done.copy(lastSyncedAt = now.toEpochMilli()), store.load("NutritionRecord"))
+    }
+
+    private fun mealHistory() = Source(emptyMap()).apply {
+        records += meal("m1", "2026-01-10T12:00:00Z")
+        records += meal("m2", "2026-11-27T12:00:00Z")
+    }
+
+    /** Meals imported while the server answered every one `nutrients_module_off`. */
+    private val refusedImport = dev.healthlog.sync.sync.TypeState(
+        changesToken = "t9", backfillDone = true, backfillSent = 2, counted = true,
+        skipped = mapOf("nutrients_module_off" to 2L),
+    )
+
+    @Test
+    fun `meals the server turned away with the module off are read again once it takes them`() = runTest {
+        val store = InMemorySyncStore().apply { save("NutritionRecord", refusedImport) }
+        val sent = mutableListOf<Batch>()
+        val engine = SyncEngine(mealHistory(), store, { sent += it; null }, { now }, ZoneOffset.UTC)
+
+        engine.run(listOf(meals), mealsOn, now.plus(Duration.ofDays(1)))
+
+        assertEquals(setOf("m1", "m2"), sent.flatMap { it.records }.map { it.id }.toSet())
+        val st = store.load("NutritionRecord")
+        assertTrue(st.backfillDone)
+        assertEquals(0L, st.skipped["nutrients_module_off"] ?: 0L)
+    }
+
+    @Test
+    fun `a history read before the app kept answers is read again once, not on every run`() = runTest {
+        val old = dev.healthlog.sync.sync.TypeState(changesToken = "t9", backfillDone = true, backfillSent = 2)
+        val store = InMemorySyncStore().apply { save("NutritionRecord", old) }
+        val sent = mutableListOf<Batch>()
+        val engine = SyncEngine(mealHistory(), store, { sent += it; null }, { now }, ZoneOffset.UTC)
+        val far = now.plus(Duration.ofDays(1))
+
+        engine.run(listOf(meals), mealsOn, far)
+        assertEquals(setOf("m1", "m2"), sent.flatMap { it.records }.map { it.id }.toSet())
+
+        sent.clear()
+        engine.run(listOf(meals), mealsOn, far)
+        assertTrue(sent.flatMap { it.records }.isEmpty())
+    }
+
+    @Test
+    fun `a server that still turns meals away is asked again after a week, not on every run`() = runTest {
+        val store = InMemorySyncStore().apply { save("NutritionRecord", refusedImport) }
+        val sent = mutableListOf<Batch>()
+        var clock = now
+        // An older server lists meals with the module off and refuses each again.
+        val refuseAll: suspend (Batch) -> dev.healthlog.sync.api.BatchResponse? = { b ->
+            sent += b
+            dev.healthlog.sync.api.BatchResponse(
+                results = b.records.indices.map { dev.healthlog.sync.api.ItemResult(kind = "record", index = it, status = "skipped", reason = "nutrients_module_off") },
+            )
+        }
+        val engine = SyncEngine(mealHistory(), store, refuseAll, { clock }, ZoneOffset.UTC)
+
+        engine.run(listOf(meals), mealsOn, clock.plus(Duration.ofDays(1)))
+        assertEquals(2, sent.flatMap { it.records }.size)
+        assertTrue((store.load("NutritionRecord").skipped["nutrients_module_off"] ?: 0L) > 0L)
+
+        sent.clear()
+        clock = now.plus(Duration.ofDays(2))
+        engine.run(listOf(meals), mealsOn, clock.plus(Duration.ofDays(1)))
+        assertTrue(sent.flatMap { it.records }.isEmpty())
+
+        clock = now.plus(Duration.ofDays(8))
+        engine.run(listOf(meals), mealsOn, clock.plus(Duration.ofDays(1)))
+        assertEquals(2, sent.flatMap { it.records }.size)
+    }
+
+    @Test
+    fun `a counted history with no refusal is left alone`() = runTest {
+        val clean = refusedImport.copy(skipped = emptyMap(), stored = 2)
+        val store = InMemorySyncStore().apply { save("NutritionRecord", clean) }
+        val sent = mutableListOf<Batch>()
+        SyncEngine(mealHistory(), store, { sent += it; null }, { now }, ZoneOffset.UTC)
+            .run(listOf(meals), mealsOn, now.plus(Duration.ofDays(1)))
+        assertTrue(sent.flatMap { it.records }.isEmpty())
     }
 
     @Test

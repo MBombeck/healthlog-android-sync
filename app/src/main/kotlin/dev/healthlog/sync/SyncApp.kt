@@ -30,6 +30,14 @@ class SyncApp : Application() {
             ImportProgress.rows(scope.types, ScopedSyncStore.of(states, id))
         }.distinctUntilChanged()
     }
+
+    /** Every type's first-import counts, kept after the import is done, for the history screen. */
+    val importTotals: Flow<List<TypeProgress>> by lazy {
+        combine(appState.importScope, dataStoreSyncStore.states()) { scope, states ->
+            val id = scope.pairingId ?: return@combine emptyList()
+            ImportProgress.all(scope.types, ScopedSyncStore.of(states, id))
+        }.distinctUntilChanged()
+    }
     val api by lazy { HealthLogApi() }
 
     sealed interface PairResult {

@@ -200,4 +200,13 @@
     <string name="type_vo2_max">VO2 max</string>
     <string name="type_weight">Weight</string>
     <string name="type_wheelchair_pushes">Wheelchair pushes</string>
+    <string name="history">History</string>
+    <string name="status_last_data">New data %1$s</string>
+    <string name="status_source_quiet">%1$s last wrote to Health Connect %2$s</string>
+    <string name="version_line" translatable="false">HealthLog Sync %1$s</string>
+    <string name="history_sources">Apps writing to Health Connect</string>
+    <string name="history_runs">Recent syncs</string>
+    <string name="history_run_live">Sync</string>
+    <string name="history_run_counts">%1$s sent, %2$s stored</string>
+    <string name="history_empty">Nothing sent yet.</string>
 </resources>

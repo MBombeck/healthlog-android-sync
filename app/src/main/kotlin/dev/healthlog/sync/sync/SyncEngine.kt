@@ -29,6 +29,10 @@ data class RunResult(
     val dropped: Int = 0,
     /** A change log was not read to its end because the run hit its deadline. */
     val changesPending: Boolean = false,
+    /** What the server did with everything the run sent, live and first import together. */
+    val answered: Tally = Tally(),
+    /** Per app that wrote to Health Connect, the newest record the run sent from it, in epoch milliseconds. */
+    val sources: Map<String, Long> = emptyMap(),
 ) {
     /** Work is left that a follow-up run should pick up soon. */
     val pending: Boolean get() = backfillPending || changesPending
@@ -105,6 +109,10 @@ class SyncEngine(
     /** Per type, what the run counted up to the position last given to the store, added to the stored counts there. */
     private val counted = mutableMapOf<String, Tally>()
 
+    /** The run's answers and newest record per app, for [RunResult.answered] and [RunResult.sources]. */
+    private var runAnswered = Tally()
+    private val runSources = mutableMapOf<String, Long>()
+
     /**
      * [history] says whether the user allowed reading further back than 30
      * days; without it a read that reaches further is refused by Health Connect.
@@ -115,6 +123,8 @@ class SyncEngine(
         answered.clear()
         handed.clear()
         counted.clear()
+        runAnswered = Tally()
+        runSources.clear()
         forgetUnlisted(server)
         val skip = server.skipPackages.toSet()
         val brake = RefusalBrake({ batch ->
@@ -123,8 +133,15 @@ class SyncEngine(
             // does not announce them refuses the unknown key.
             val origin = if (server.takesOrigin) batch else batch.withoutOrigin()
             val answer = send(if (server.takesDetail) origin else origin.withoutDetail())
-            if (batch.phase == Phase.BACKFILL && answer != null) {
-                Tally.each(batch, answer).forEach { (item, one) -> answered[item] = one }
+            if (answer != null) {
+                val each = Tally.each(batch, answer)
+                each.forEach { (_, one) -> runAnswered += one }
+                if (batch.phase == Phase.BACKFILL) each.forEach { (item, one) -> answered[item] = one }
+            }
+            for (record in batch.records) {
+                val pkg = record.dataOrigin ?: continue
+                val at = newestTime(record) ?: continue
+                if (at > (runSources[pkg] ?: Long.MIN_VALUE)) runSources[pkg] = at
             }
             sentRecords += batch.records.size
             sentAggregates += batch.aggregates.size
@@ -152,8 +169,15 @@ class SyncEngine(
         } else {
             backfill(kinds, ctx)
         }
-        return RunResult(sentRecords, sentAggregates, sentDeletes, backfillPending, brake.dropped, changesPending)
+        return RunResult(
+            sentRecords, sentAggregates, sentDeletes, backfillPending, brake.dropped, changesPending,
+            runAnswered, runSources.toMap(),
+        )
     }
+
+    /** When a record ends, or was taken; null for a time that does not parse. */
+    private fun newestTime(record: WireRecord): Long? =
+        (record.endTime ?: record.time ?: record.startTime)?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
 
     private class Ctx(
         val batcher: Batcher,

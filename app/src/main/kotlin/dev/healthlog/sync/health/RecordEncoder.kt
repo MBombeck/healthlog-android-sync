@@ -11,6 +11,8 @@ import androidx.health.connect.client.records.BodyWaterMassRecord
 import androidx.health.connect.client.records.BoneMassRecord
 import androidx.health.connect.client.records.CervicalMucusRecord
 import androidx.health.connect.client.records.DistanceRecord
+import androidx.health.connect.client.records.ExerciseRouteResult
+import androidx.health.connect.client.records.ExerciseSegment
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.FloorsClimbedRecord
 import androidx.health.connect.client.records.HeartRateRecord
@@ -41,11 +43,14 @@ import androidx.health.connect.client.units.Mass
 import dev.healthlog.sync.api.WireDelta
 import dev.healthlog.sync.api.WireDevice
 import dev.healthlog.sync.api.WireRecord
+import dev.healthlog.sync.api.WireRoutePoint
 import dev.healthlog.sync.api.WireSample
 import dev.healthlog.sync.api.WireStage
+import dev.healthlog.sync.api.WireWorkoutTotals
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 
@@ -145,6 +150,8 @@ object RecordEncoder {
                     exerciseType = record.exerciseType,
                     title = text(record.title, MAX_TITLE),
                     notes = text(record.notes, MAX_NOTES),
+                    totals = pauseSeconds(record)?.let { WireWorkoutTotals(pauseSec = it) },
+                    route = route(record),
                 )
             is MenstruationFlowRecord -> base.copy(
                 time = record.time.iso(),
@@ -275,8 +282,46 @@ object RecordEncoder {
             endZoneOffsetSeconds = endOffset?.totalSeconds,
         )
 
-    /** Samples a record carries, for the per-batch sample limit. */
-    fun sampleCount(record: Record): Int = (record as? HeartRateRecord)?.samples?.size ?: 0
+    /** Samples a record carries, for the per-batch sample limit; a session's route points count too. */
+    fun sampleCount(record: Record): Int = when (record) {
+        is HeartRateRecord -> record.samples.size
+        is ExerciseSessionRecord -> route(record)?.size ?: 0
+        else -> 0
+    }
+
+    const val EXERCISE = "ExerciseSessionRecord"
+
+    /** Points per session the server takes for each of the heart-rate curve and the route. */
+    const val MAX_WORKOUT_POINTS = 2_000
+
+    /** Seconds the session was paused, from its pause segments; null without any. */
+    internal fun pauseSeconds(record: ExerciseSessionRecord): Long? {
+        val pauses = record.segments.filter { it.segmentType == ExerciseSegment.EXERCISE_SEGMENT_TYPE_PAUSE }
+        if (pauses.isEmpty()) return null
+        return pauses.sumOf { Duration.between(it.startTime, it.endTime).seconds.coerceAtLeast(0) }
+    }
+
+    /**
+     * The session's GPS track, thinned evenly to [MAX_WORKOUT_POINTS]; null
+     * when Health Connect holds none or wants the user's consent for this
+     * session first (a background read never gets that).
+     */
+    internal fun route(record: ExerciseSessionRecord): List<WireRoutePoint>? {
+        val data = record.exerciseRouteResult as? ExerciseRouteResult.Data ?: return null
+        val points = data.exerciseRoute.route
+        if (points.isEmpty()) return null
+        return thin(points, MAX_WORKOUT_POINTS).map {
+            WireRoutePoint(it.time.iso(), it.latitude, it.longitude, it.altitude?.inMeters)
+        }
+    }
+
+    /** At most [max] of [items], evenly spread, the first and the last kept. */
+    fun <T> thin(items: List<T>, max: Int): List<T> {
+        if (items.size <= max) return items
+        if (max < 2) return items.take(max)
+        val step = (items.size - 1).toDouble() / (max - 1)
+        return (0 until max).map { items[Math.round(it * step).toInt()] }
+    }
 
     /** The time a record starts at, for finding the oldest one. */
     fun startOf(r: Record): Instant? = when (r) {

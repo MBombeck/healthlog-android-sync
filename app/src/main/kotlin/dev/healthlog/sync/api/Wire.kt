@@ -116,10 +116,14 @@ data class StateResponse(
     /** Oxygen saturation older than [rawDenseFrom] goes out as hourly means; null when the server does not take them. */
     val hourlyOxygenBefore: String? get() = rawDenseFrom?.takeIf { WireAggregate.OXYGEN_SATURATION in wantedAggregates }
 
+    /** An exercise session may carry `totals`, `samples` and `route`. */
+    val takesWorkoutDetail: Boolean get() = WORKOUT_DETAIL in capabilities
+
     companion object {
         const val RECORD_ORIGIN = "record-origin"
         const val RECORD_DETAIL = "record-detail"
         const val GZIP = "gzip"
+        const val WORKOUT_DETAIL = "workout-detail"
     }
 }
 
@@ -220,7 +224,32 @@ data class WireRecord(
     val title: String? = null,
     /** A sleep, exercise or mindfulness session's note. Only with [StateResponse.RECORD_DETAIL]. */
     val notes: String? = null,
+    /** An exercise session's sums over its time. Only with [StateResponse.WORKOUT_DETAIL]. */
+    val totals: WireWorkoutTotals? = null,
+    /** An exercise session's GPS track. Only with [StateResponse.WORKOUT_DETAIL]. */
+    val route: List<WireRoutePoint>? = null,
 )
+
+/**
+ * An exercise session's sums, as Health Connect aggregates them over the
+ * session's time (deduplicated by its app priority): active energy in kcal,
+ * distance and elevation gained in metres, steps, heart rate min, mean and
+ * max, and the paused seconds the session's pause segments add up to.
+ */
+@Serializable
+data class WireWorkoutTotals(
+    val energyKcal: Double? = null,
+    val distanceM: Double? = null,
+    val steps: Long? = null,
+    val elevationM: Double? = null,
+    val heartRateMin: Double? = null,
+    val heartRateAvg: Double? = null,
+    val heartRateMax: Double? = null,
+    val pauseSec: Long? = null,
+)
+
+@Serializable
+data class WireRoutePoint(val time: String, val lat: Double, val lon: Double, val alt: Double? = null)
 
 @Serializable
 data class WireDelta(val time: String, val delta: Double)

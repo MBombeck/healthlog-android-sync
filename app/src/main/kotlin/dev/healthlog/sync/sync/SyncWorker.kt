@@ -164,10 +164,16 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             if (state.pairingId() != pairing.id) return Result.success()
             // Screen time went out, but Health Connect could not be read.
             plan.error?.let { return fail(state, it, Result.success()) }
+            // Read before the success is written: a run that finished the
+            // first import still counts as part of it in the history.
+            val firstImport = state.status.first().backfillPending || result.backfillPending
             state.recordSuccess(
                 at = System.currentTimeMillis(),
                 sent = result.records + result.aggregates + result.deletes,
                 backfillPending = result.backfillPending,
+                answered = result.answered,
+                sources = result.sources,
+                firstImport = firstImport,
                 dropped = result.dropped,
                 backfillDone = kinds.count { store.load(it.name).backfillDone },
                 backfillTotal = kinds.size,

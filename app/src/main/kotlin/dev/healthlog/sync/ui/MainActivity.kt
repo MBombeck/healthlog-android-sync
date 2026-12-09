@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onInstallHealthConnect = ::openHealthConnectInStore,
                         onPrivacy = { open(Intent(this, PrivacyActivity::class.java)) },
+                        onHistory = { open(Intent(this, HistoryActivity::class.java)) },
                         onDisconnect = { lifecycleScope.launch { app.disconnect() } },
                     ),
                 )

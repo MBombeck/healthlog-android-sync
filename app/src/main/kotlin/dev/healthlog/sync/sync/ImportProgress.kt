@@ -22,6 +22,12 @@ object ImportProgress {
      * (or the import of a type the server or the user added later).
      */
     fun rows(types: Set<String>, states: Map<String, TypeState>): List<TypeProgress> {
+        val rows = all(types, states)
+        return if (rows.all { it.done }) emptyList() else rows
+    }
+
+    /** Every row for [types], also once the import is done: what the history screen keeps showing. */
+    fun all(types: Set<String>, states: Map<String, TypeState>): List<TypeProgress> {
         val rows = types.map { type ->
             val st = states[type] ?: TypeState()
             if (st.counted) {
@@ -30,6 +36,6 @@ object ImportProgress {
                 TypeProgress(type, st.backfillDone, st.backfillSent)
             }
         }
-        return if (rows.all { it.done }) emptyList() else rows.sortedBy { it.type }
+        return rows.sortedBy { it.type }
     }
 }

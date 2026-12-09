@@ -190,4 +190,12 @@
     <string name="type_vo2_max">VO2max</string>
     <string name="type_weight">Gewicht</string>
     <string name="type_wheelchair_pushes">Rollstuhlschübe</string>
+    <string name="history">Verlauf</string>
+    <string name="status_last_data">Neue Daten %1$s</string>
+    <string name="status_source_quiet">%1$s hat zuletzt %2$s in Health Connect geschrieben</string>
+    <string name="history_sources">Apps, die in Health Connect schreiben</string>
+    <string name="history_runs">Letzte Übertragungen</string>
+    <string name="history_run_live">Abgleich</string>
+    <string name="history_run_counts">%1$s gesendet, %2$s gespeichert</string>
+    <string name="history_empty">Noch nichts gesendet.</string>
 </resources>

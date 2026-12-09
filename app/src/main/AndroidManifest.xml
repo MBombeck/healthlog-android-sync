@@ -85,6 +85,10 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- Apps that write to Health Connect, named by their label in the history. -->
+        <intent>
+            <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+        </intent>
     </queries>
 
     <application
@@ -115,6 +119,10 @@
                 <data android:scheme="healthlog-sync" android:host="pair" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".ui.HistoryActivity"
+            android:exported="false" />
 
         <!-- Privacy policy, shown by Health Connect's permission screen. -->
         <activity

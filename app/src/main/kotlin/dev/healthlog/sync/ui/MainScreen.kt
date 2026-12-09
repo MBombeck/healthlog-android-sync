@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.res.pluralStringResource
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import dev.healthlog.sync.BuildConfig
 import dev.healthlog.sync.R
 import dev.healthlog.sync.Status
 import dev.healthlog.sync.SyncApp
@@ -42,6 +44,7 @@ import dev.healthlog.sync.api.PairingLink
 import dev.healthlog.sync.health.HealthConnectGate
 import dev.healthlog.sync.health.Readiness
 import dev.healthlog.sync.sync.ImportProgress
+import dev.healthlog.sync.sync.RunLog
 import dev.healthlog.sync.sync.SkipGroup
 import dev.healthlog.sync.sync.TypeProgress
 import dev.healthlog.sync.ui.theme.ButtonPair
@@ -67,6 +70,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.text.Collator
 import java.text.NumberFormat
+import java.time.ZoneId
 
 /** Everything the screens can ask the activity to do. */
 data class MainActions(
@@ -81,6 +85,7 @@ data class MainActions(
     val onInstallHealthConnect: () -> Unit = {},
     val onHealthConnectSettings: () -> Unit = {},
     val onPrivacy: () -> Unit = {},
+    val onHistory: () -> Unit = {},
     val onDisconnect: () -> Unit = {},
 )
 
@@ -292,9 +297,11 @@ fun StatusContent(
         if (s.screenTimeWanted) ScreenTimeCard(perms.usageAccess, s.screenTimeApps, actions)
         RowGroup(
             { SwitchRow(stringResource(R.string.wifi_only), s.wifiOnly, actions.onWifiOnly) },
+            { NavRow(stringResource(R.string.history), actions.onHistory) },
             { NavRow(stringResource(R.string.privacy), actions.onPrivacy) },
             { NavRow(stringResource(R.string.disconnect), { confirm = true }) },
         )
+        VersionLine()
     }
     if (confirm) {
         DisconnectDialog(onDismiss = { confirm = false }, onConfirm = { confirm = false; actions.onDisconnect() })
@@ -339,6 +346,31 @@ private fun StatusCard(s: Status, running: Boolean, online: Boolean, actions: Ma
                 style = MaterialTheme.typography.bodyLarge,
                 color = HL.colors.textSecondary,
             )
+        }
+        // A run that found nothing new is a check, not a stop: say when data last moved.
+        val lastData = s.lastDataAt
+        if (error == null && !running && !s.backfillPending && s.lastSent == 0 && lastData != null) {
+            Text(
+                stringResource(
+                    R.string.status_last_data,
+                    DateUtils.getRelativeTimeSpanString(lastData, now, DateUtils.MINUTE_IN_MILLIS).toString(),
+                ),
+                style = MaterialTheme.typography.bodyLarge,
+                color = HL.colors.textSecondary,
+            )
+        }
+        if (error == null) {
+            RunLog.quiet(s.sources, now, ZoneId.systemDefault()).take(2).forEach { (pkg, at) ->
+                Text(
+                    stringResource(
+                        R.string.status_source_quiet,
+                        appLabel(pkg),
+                        DateUtils.getRelativeTimeSpanString(at, now, DateUtils.DAY_IN_MILLIS).toString(),
+                    ),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = HL.colors.textSecondary,
+                )
+            }
         }
         if (error == null && s.lastDropped > 0) {
             Text(
@@ -422,7 +454,7 @@ private fun fixLabel(fix: Fix): Int = when (fix) {
  * before the app counted the server's answers shows what was sent instead.
  */
 @Composable
-private fun ImportCard(rows: List<TypeProgress>) {
+internal fun ImportCard(rows: List<TypeProgress>, title: Int = R.string.import_title) {
     val locale = LocalConfiguration.current.locales[0]
     val numbers = remember(locale) { NumberFormat.getIntegerInstance(locale) }
     val collator = remember(locale) { Collator.getInstance(locale) }
@@ -430,7 +462,7 @@ private fun ImportCard(rows: List<TypeProgress>) {
         .sortedWith(compareBy(collator) { it.first })
     val done = stringResource(R.string.import_done)
     HLCard {
-        Text(stringResource(R.string.import_title), style = MaterialTheme.typography.titleMedium, color = HL.colors.textPrimary)
+        Text(stringResource(title), style = MaterialTheme.typography.titleMedium, color = HL.colors.textPrimary)
         Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             labelled.forEach { (label, row) ->
                 val stored = row.stored
@@ -474,7 +506,7 @@ private fun ImportCard(rows: List<TypeProgress>) {
 
 /** "Skipped: 719 already there, 3 not usable", or null when nothing was skipped. */
 @Composable
-private fun skippedLine(skipped: Map<String, Long>, numbers: NumberFormat): String? {
+internal fun skippedLine(skipped: Map<String, Long>, numbers: NumberFormat): String? {
     val parts = SkipGroup.summary(skipped).map { (group, n) -> stringResource(skipText(group), numbers.format(n)) }
     if (parts.isEmpty()) return null
     return stringResource(R.string.import_skipped, parts.joinToString(", "))
@@ -575,3 +607,23 @@ fun DisconnectDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
 }
 
 private fun hostOf(server: String): String = runCatching { java.net.URI(server).host }.getOrNull() ?: server
+
+/** The name an app shows on the phone, or its package name when the phone does not say. */
+@Composable
+internal fun appLabel(pkg: String): String {
+    val pm = LocalContext.current.packageManager
+    return remember(pkg) {
+        runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+    }
+}
+
+/** "HealthLog Sync 0.4.1", for a report that says which build it came from. */
+@Composable
+private fun VersionLine() {
+    Text(
+        stringResource(R.string.version_line, BuildConfig.VERSION_NAME),
+        style = MaterialTheme.typography.bodySmall,
+        color = HL.colors.textSecondary,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.lg),
+    )
+}

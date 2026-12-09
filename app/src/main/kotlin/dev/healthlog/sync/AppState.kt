@@ -9,9 +9,18 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.healthlog.sync.auth.TokenVault
+import dev.healthlog.sync.sync.RunEntry
+import dev.healthlog.sync.sync.RunLog
+import dev.healthlog.sync.sync.SourceSeen
+import dev.healthlog.sync.sync.Tally
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+import java.time.ZoneId
 import java.util.UUID
 
 /** What the status screen shows. Error texts are codes, the UI words them. */
@@ -35,6 +44,12 @@ data class Status(
     val screenTimeWanted: Boolean = false,
     /** App names go with the screen time. Off until the user switches it on. */
     val screenTimeApps: Boolean = false,
+    /** When a run last sent something; [lastSuccessAt] is when one last checked. */
+    val lastDataAt: Long? = null,
+    /** Runs that sent something, newest first; see [RunLog]. */
+    val runs: List<RunEntry> = emptyList(),
+    /** The newest record sent per app that writes to Health Connect. */
+    val sources: Map<String, SourceSeen> = emptyMap(),
 )
 
 /** See [AppState.importScope]. */
@@ -153,7 +168,21 @@ class AppState(private val context: Context) {
         val standbyBucket = intPreferencesKey("standby_bucket")
         val screenTimeWanted = intPreferencesKey("screen_time_wanted")
         val screenTimeApps = intPreferencesKey("screen_time_apps")
+        val lastDataAt = longPreferencesKey("last_data_at")
+        val runs = stringPreferencesKey("runs")
+        val sources = stringPreferencesKey("sources")
     }
+
+    private val json = Json { ignoreUnknownKeys = true }
+    private val runsSerializer = ListSerializer(RunEntry.serializer())
+    private val sourcesSerializer = MapSerializer(String.serializer(), SourceSeen.serializer())
+
+    /** A stored list that does not parse (written by a later version, say) starts over rather than failing the screen. */
+    private fun runs(p: Preferences): List<RunEntry> =
+        p[Keys.runs]?.let { runCatching { json.decodeFromString(runsSerializer, it) }.getOrNull() }.orEmpty()
+
+    private fun sources(p: Preferences): Map<String, SourceSeen> =
+        p[Keys.sources]?.let { runCatching { json.decodeFromString(sourcesSerializer, it) }.getOrNull() }.orEmpty()
 
     val status: Flow<Status> = context.appDataStore.data.map(::toStatus)
 
@@ -171,6 +200,9 @@ class AppState(private val context: Context) {
         standbyBucket = p[Keys.standbyBucket],
         screenTimeWanted = p[Keys.screenTimeWanted] == 1,
         screenTimeApps = p[Keys.screenTimeApps] == 1,
+        lastDataAt = p[Keys.lastDataAt],
+        runs = runs(p),
+        sources = sources(p),
     )
 
     /**
@@ -249,8 +281,20 @@ class AppState(private val context: Context) {
         dropped: Int = 0,
         backfillDone: Int = 0,
         backfillTotal: Int = 0,
+        answered: Tally = Tally(),
+        sources: Map<String, Long> = emptyMap(),
+        firstImport: Boolean = false,
     ) {
         context.appDataStore.edit {
+            if (sent > 0) {
+                it[Keys.lastDataAt] = at
+                val entry = RunEntry(at, firstImport, sent, answered.stored, answered.skipped)
+                it[Keys.runs] = json.encodeToString(runsSerializer, RunLog.append(runs(it), entry))
+            }
+            if (sources.isNotEmpty()) {
+                val merged = RunLog.mergeSources(sources(it), sources, at, ZoneId.systemDefault())
+                it[Keys.sources] = json.encodeToString(sourcesSerializer, merged)
+            }
             it[Keys.backfillDone] = backfillDone
             it[Keys.backfillTotal] = backfillTotal
             it[Keys.lastSuccessAt] = at

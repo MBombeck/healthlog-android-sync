@@ -86,6 +86,12 @@ data class StateResponse(
     val skipPackages: List<String> = emptyList(),
     /** Heart rate before this instant goes out as hourly aggregates, from it on as samples. */
     val rawHeartRateFrom: String? = null,
+    /**
+     * Oxygen saturation before this instant goes out as hourly
+     * [WireAggregate.OXYGEN_SATURATION] (when listed in [wantedAggregates]),
+     * from it on as records. Absent before HealthLog 1.51.
+     */
+    val rawDenseFrom: String? = null,
     val rawHeartRateDays: Int = 90,
     /** How far back to read; null is the whole history. */
     val historyFrom: String? = null,
@@ -104,9 +110,16 @@ data class StateResponse(
     /** Records may carry `recordingMethod`, and sessions `title` and `notes`. */
     val takesDetail: Boolean get() = RECORD_DETAIL in capabilities
 
+    /** Batches may go gzip-compressed. */
+    val takesGzip: Boolean get() = GZIP in capabilities
+
+    /** Oxygen saturation older than [rawDenseFrom] goes out as hourly means; null when the server does not take them. */
+    val hourlyOxygenBefore: String? get() = rawDenseFrom?.takeIf { WireAggregate.OXYGEN_SATURATION in wantedAggregates }
+
     companion object {
         const val RECORD_ORIGIN = "record-origin"
         const val RECORD_DETAIL = "record-detail"
+        const val GZIP = "gzip"
     }
 }
 
@@ -271,6 +284,7 @@ data class WireAggregate(
         /** Litres. A total of 0 removes the day's Health Connect water figure on the server. */
         const val HYDRATION = "HYDRATION_VOLUME_TOTAL"
         const val HEART_RATE = "HEART_RATE_BPM"
+        const val OXYGEN_SATURATION = "OXYGEN_SATURATION_PCT"
 
         /** One local day of phone use, see [dev.healthlog.sync.screen.ScreenTimeDays]. */
         const val SCREEN_TIME = "SCREEN_TIME_DAY"
@@ -279,8 +293,14 @@ data class WireAggregate(
             WireAggregate(metric = metric, day = day.toString(), value = value, computedAt = computedAt)
 
         fun hourlyHeartRate(local: java.time.LocalDateTime, zoneOffsetSeconds: Int, avg: Double, min: Double, max: Double) =
+            hourly(HEART_RATE, local, zoneOffsetSeconds, avg, min, max)
+
+        fun hourlyOxygen(local: java.time.LocalDateTime, zoneOffsetSeconds: Int, avg: Double, min: Double, max: Double) =
+            hourly(OXYGEN_SATURATION, local, zoneOffsetSeconds, avg, min, max)
+
+        private fun hourly(metric: String, local: java.time.LocalDateTime, zoneOffsetSeconds: Int, avg: Double, min: Double, max: Double) =
             WireAggregate(
-                metric = HEART_RATE,
+                metric = metric,
                 hour = String.format(java.util.Locale.ROOT, "%sT%02d", local.toLocalDate(), local.hour),
                 zoneOffsetSeconds = zoneOffsetSeconds,
                 avg = avg,

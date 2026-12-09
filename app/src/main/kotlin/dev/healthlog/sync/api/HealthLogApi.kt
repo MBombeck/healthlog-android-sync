@@ -9,6 +9,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.ByteArrayOutputStream
+import java.util.zip.GZIPOutputStream
 import okhttp3.Response
 import java.io.IOException
 import java.security.MessageDigest
@@ -61,14 +63,23 @@ class HealthLogApi(
         return execute(call) { data(StateResponse.serializer(), it) ?: StateResponse() }
     }
 
-    suspend fun batch(server: HttpUrl, token: String, request: BatchRequest): BatchResponse {
+    /**
+     * [gzip] compresses the body, for a server that lists the `gzip`
+     * capability; heart-rate JSON shrinks about tenfold. The idempotency key
+     * is the hash of the JSON either way, so a retry hits the same answer.
+     */
+    suspend fun batch(server: HttpUrl, token: String, request: BatchRequest, gzip: Boolean = false): BatchResponse {
         val body = encodeBatch(request)
-        val call = Request.Builder()
+        val builder = Request.Builder()
             .url(server.resolve(BATCH)!!)
             .header("Authorization", "Bearer $token")
             .header("Idempotency-Key", idempotencyKey(body))
-            .post(body.toRequestBody(JSON))
-            .build()
+        if (gzip) {
+            builder.header("Content-Encoding", "gzip").post(gzipped(body).toRequestBody(JSON))
+        } else {
+            builder.post(body.toRequestBody(JSON))
+        }
+        val call = builder.build()
         return execute(call) { data(BatchResponse.serializer(), it) ?: BatchResponse() }
     }
 
@@ -91,6 +102,13 @@ class HealthLogApi(
     }
 
     companion object {
+        /** [json] as one gzip stream. */
+        fun gzipped(json: String): ByteArray {
+            val out = ByteArrayOutputStream()
+            GZIPOutputStream(out).use { it.write(json.toByteArray(Charsets.UTF_8)) }
+            return out.toByteArray()
+        }
+
         const val VERSION = "api/version"
         const val PAIR = "api/health-connect/pair"
         const val STATE = "api/health-connect/state"

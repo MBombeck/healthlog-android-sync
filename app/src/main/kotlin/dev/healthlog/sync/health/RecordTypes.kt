@@ -76,6 +76,9 @@ data class RecordKind(
 ) {
     val readPermission: String get() = HealthPermission.getReadPermission(type)
     val isHeartRate: Boolean get() = type == HeartRateRecord::class
+
+    /** Oxygen saturation, sent hourly before the server's raw boundary when it takes that. */
+    val isOxygen: Boolean get() = type == OxygenSaturationRecord::class
 }
 
 object RecordKinds {

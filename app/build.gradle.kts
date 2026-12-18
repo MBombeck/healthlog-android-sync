@@ -12,7 +12,12 @@ val signingStoreFile: String? = System.getenv("SIGNING_STORE_FILE")
 
 android {
     namespace = "dev.healthlog.sync"
-    compileSdk = 37
+    // Compose 1.13 needs the 37.1 platform; targetSdk stays at 36.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "dev.healthlog.sync"

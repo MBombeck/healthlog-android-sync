@@ -90,7 +90,7 @@ class HealthLogApi(
             throw ApiException.Offline(e)
         }
         response.use {
-            val text = it.body?.string().orEmpty()
+            val text = it.body.string()
             when {
                 it.isSuccessful -> parse(text)
                 it.code == 401 -> throw ApiException.Unauthorized()

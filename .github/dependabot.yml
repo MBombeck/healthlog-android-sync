@@ -13,6 +13,11 @@ updates:
         update-types:
           - "patch"
           - "minor"
+    ignore:
+      # CodeQL compiles the Kotlin sources itself and refuses Kotlin 2.4.30
+      # and later. Lift this once CodeQL supports the newer compiler.
+      - dependency-name: "org.jetbrains.kotlin*"
+        versions: [">= 2.4.30"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

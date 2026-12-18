@@ -23,9 +23,6 @@
 
 ---
 
-<!-- Screenshots: pairing, status and Health Connect access, once the first build has run on real phones. -->
-<p align="center"><em>Screenshots will follow once the first build has run on real phones.</em></p>
-
 HealthLog Sync is a small Android app that does one thing: it reads what you allow in Health Connect and sends it to the HealthLog server you run yourself, in a homelab, on a NAS or on a small VPS. There are no charts, no medications and no coach in it. To look at your data you use HealthLog on the web, which works well on a phone too. Think of it as a feeder, not a second HealthLog.
 
 On Android, Health Connect is where Samsung Health, Withings, Oura, Garmin, Fitbit, blood pressure and glucose apps put their data. Reading Health Connect gets you roughly what HealthKit gives the [iOS app](https://github.com/MBombeck/healthlog-ios).
@@ -43,7 +40,7 @@ Every screen in every state, light and dark, is on the [contact sheet](docs/scre
 
 ## Status
 
-This is an early preview. The server side ships with **HealthLog 1.50.0** (planned for 5 December 2026); until then it is in the nightly image of the 1.50 branch. The app checks `GET /api/version` for the feature `health-connect.sync` before it pairs, and says so plainly when a server doesn't offer it yet. The wire shapes follow the server's OpenAPI document under `/api/health-connect/*`; the design notes are in [`docs/KONZEPT.md`](docs/KONZEPT.md) (German).
+This is an early preview, in daily use by a few testers. The server side ships with **HealthLog 1.50.0**; HealthLog 1.51.0 (2 January 2027) adds more data types and the workout detail listed below. The app checks `GET /api/version` for the feature `health-connect.sync` before it pairs, and says so plainly when a server doesn't offer it yet. The wire shapes follow the server's OpenAPI document under `/api/health-connect/*`; the design notes are in [`docs/KONZEPT.md`](docs/KONZEPT.md) (German).
 
 ## Getting the app
 
@@ -58,7 +55,7 @@ A Google Play version follows later. Play re-signs apps with Google's key, so th
 ## Requirements
 
 - Android 9 or newer, with Health Connect able to read in the background and the full history (see below).
-- A [HealthLog server](https://github.com/MBombeck/HealthLog) from 1.50.0 on (until its release, the nightly image), reachable over HTTPS. The public demo is read-only and can't take data.
+- A [HealthLog server](https://github.com/MBombeck/HealthLog) from 1.50.0 on, reachable over HTTPS. The public demo is read-only and can't take data.
 
 ## Supported Android versions
 
@@ -84,6 +81,8 @@ Then the app opens Health Connect, where you choose the data types. It also asks
 
 What the server takes, and it says so in its sync state, so the app needs no update when that list grows on the server side: weight, body fat and lean mass, blood pressure, resting heart rate, HRV (RMSSD), oxygen saturation, respiratory rate, blood glucose, body temperature and VO2 max as readings; heart rate as a series; sleep with its stages; exercise sessions; steps, active energy and distance as day totals. From HealthLog 1.50.0 on, also hydration as a day total (litres), menstruation flow and period records, which become cycle days, body water and bone mass, mindfulness sessions, meals with their nutrients, and floors climbed as a day total. From HealthLog 1.51.0 on, also intermenstrual bleeding, basal body temperature, ovulation tests, cervical mucus and sexual activity, which land on the day's cycle log; skin temperature, which becomes the night's deviation from the wearable's baseline; height, which fills an empty profile height; and resting energy and wheelchair pushes as day totals. An older server is not asked for these, so the app reads them only once the server lists them.
 
+Also from HealthLog 1.51.0 on, each workout brings its energy, distance, steps, elevation gained, heart rate (lowest, mean, highest), pause time and heart-rate curve, and its GPS track when route storage is on in HealthLog and you allow HealthLog Sync to read exercise routes. The app never asks for that one itself; it is in Health Connect's settings, App permissions, HealthLog Sync, Exercise routes. Workouts synced before are read once more the first time the app meets such a server, so they get their detail too. Every reading also says how it was recorded (automatically, by you, or during an activity), and sleep, workouts and mindfulness sessions keep their title and note. Oxygen saturation older than 90 days goes out as hourly means, like heart rate, and batches go compressed.
+
 - The first run reads your full history in small steps that survive restarts. It takes turns: the latest week of every data type first, then the week before for every type, and so on, so recent days are complete long before the oldest data has arrived. The status shows that a sync is running and how many data types are done. If you start it from the app, it runs as a foreground service with a notification, so it keeps going when you close the app.
 - After that, the app only picks up what changed, using Health Connect's change log, including deletions.
 - Steps, active energy, distance, floors, resting energy and wheelchair pushes go out as daily totals computed by Health Connect, so a phone and a watch are never counted twice. Heart rate older than 90 days goes out as hourly means. A heart-rate recording too long for one request (a workout with a reading every second) goes out in parts.
@@ -92,7 +91,7 @@ What the server takes, and it says so in its sync state, so the app needs no upd
 - A server only gets what it lists in its sync state, so an older one is never sent a type it can't take. After a server update the next run picks the new types up, history included. A type the server stops listing, for instance while its module is off, is forgotten; when the server lists it again, its history is read from the start.
 - If you leave a data type out in Health Connect that the server takes, everything else still syncs. The app tells you once per type, not on every run; the access card shows the count.
 - The server decides how records map into HealthLog. When that mapping changes, the app doesn't need an update.
-- The app reads. It never writes to Health Connect. Exercise routes (GPS tracks) are not read.
+- The app reads. It never writes to Health Connect. Exercise routes (GPS tracks) are read only for a server that takes them (HealthLog 1.51.0 on) and only once you allow them in Health Connect's settings.
 
 ## Screen time
 
@@ -154,6 +153,20 @@ A tag `vX.Y.Z` on `main` starts the [release workflow](.github/workflows/release
 | Background run (WorkManager) | [`sync/SyncWorker.kt`](app/src/main/kotlin/dev/healthlog/sync/sync/SyncWorker.kt) |
 
 Each run first drains the change log of every allowed type, then continues the history backfill for a few minutes. A change token only moves forward after the server confirmed the batch, so an interrupted run simply repeats, and the server dedupes by the Health Connect record id. Sync progress belongs to one pairing: a run that is still going when you disconnect or pair with another account can't send under the new one. If the server refuses a batch as malformed, the app splits it until the one bad record is alone and skips only that record; the status screen says how many were skipped. While the first import runs, the status screen lists each data type with a tick once its history is in, or the number of entries sent so far; the list goes away when every type is done.
+
+## History
+
+The History screen, above Privacy, keeps what the app did on the phone: which apps write to Health Connect and when the app last sent something from each, the first import per data type with what the server stored and what it skipped and why, and the last 30 syncs that sent anything. If an app that writes every day goes quiet for two days, the status card names it. All of it stays on the phone and goes away when you disconnect.
+
+## Troubleshooting
+
+- **"Sync not offered".** The server is older than HealthLog 1.50.0. Update it; the app checks again when you try to pair.
+- **The QR code doesn't open the app.** Scan it with the phone's camera app, or type the address and the code in the app. A code is valid for ten minutes and pairs once; "New code" in HealthLog makes another.
+- **No sync for hours, or only when you open the app.** The battery settings of your phone hold the app back. On Samsung: Settings, Battery, Background usage limits, and make sure HealthLog Sync is not under Sleeping or Deep sleeping apps (Never sleeping apps is safest), then App info, Battery, Unrestricted. On Xiaomi: allow Autostart. Other phones: [dontkillmyapp.com](https://dontkillmyapp.com). After a restart the first run can take up to an hour.
+- **A data type stays empty.** Check that it is allowed in Health Connect (the app's access card shows how many are left out) and that a source app writes it there (Health Connect, Data and access, the type, See all entries). Meals and water need the Nutrients module in HealthLog, cycle records need cycle tracking; once switched on, the next sync reads their history.
+- **Readings are skipped.** The History screen names the reason per type. "Not usable" means HealthLog's plausibility check refused the value, for example a respiratory rate outside 3 to 60 breaths per minute, which is almost always a sensor artefact.
+- **"Connection revoked".** The phone was disconnected in HealthLog, or the token ran out after a year without any sync. Pair again; the import picks up without duplicates.
+- **Older rows lack the app or the watch they came from.** Disconnect and pair again once with a current app version. The first import runs again, nothing is stored twice, and existing rows learn their origin. Day totals and heart rate older than 90 days stay without one, because they combine several apps.
 
 ## Feedback and contributing
 

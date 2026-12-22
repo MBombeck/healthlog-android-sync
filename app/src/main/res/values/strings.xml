@@ -107,6 +107,7 @@
     <string name="error_app_too_old">This version is too old for your server. Please update it.</string>
     <string name="error_rate_limited_title">Short pause</string>
     <string name="error_rate_limited">Health Connect asked the app to slow down. It continues in half an hour.</string>
+    <string name="error_health_connect_busy_title">Health Connect busy</string>
     <string name="error_restored_title">Connect again</string>
     <string name="error_restored">The connection didn\'t come along to this phone. Please connect again.</string>
 

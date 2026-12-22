@@ -100,6 +100,7 @@
     <string name="error_app_too_old">Diese Version ist für deinen Server zu alt. Bitte aktualisiere sie.</string>
     <string name="error_rate_limited_title">Kurze Pause</string>
     <string name="error_rate_limited">Health Connect bremst die App, sie macht in einer halben Stunde weiter.</string>
+    <string name="error_health_connect_busy_title">Health Connect ausgelastet</string>
     <string name="error_restored_title">Neu verbinden</string>
     <string name="error_restored">Die Verbindung ist nicht mit auf dieses Handy gekommen. Bitte verbinde dich neu.</string>
 

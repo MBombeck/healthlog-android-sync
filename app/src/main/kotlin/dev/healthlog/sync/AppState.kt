@@ -77,6 +77,9 @@ object SyncError {
 
     /** The phone was restored from a backup: the pairing came along, its key did not. */
     const val RESTORED = "restored"
+    /** Health Connect did not answer: it is starting, migrating or busy. */
+    const val HEALTH_CONNECT_BUSY = "health_connect_busy"
+
 
     /**
      * The server takes types the user has not allowed; everything else syncs.
@@ -107,7 +110,7 @@ object SyncError {
         sealedToken != null && keyPresent == false
 
     /** Problems the app waits out by itself; a later run gets past them without the user. */
-    val transient = setOf(OFFLINE, SERVER, RATE_LIMITED)
+    val transient = setOf(OFFLINE, SERVER, RATE_LIMITED, HEALTH_CONNECT_BUSY)
 
     /**
      * The error the status card shows for the stored [code], or null. The

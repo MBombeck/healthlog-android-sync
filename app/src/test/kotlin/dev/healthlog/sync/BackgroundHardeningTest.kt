@@ -1,5 +1,7 @@
 package dev.healthlog.sync
 
+import androidx.work.ExistingWorkPolicy
+import androidx.work.WorkInfo
 import dev.healthlog.sync.api.ApiException
 import dev.healthlog.sync.api.BatchResponse
 import dev.healthlog.sync.api.HealthLogApi
@@ -7,10 +9,12 @@ import dev.healthlog.sync.api.ItemResult
 import dev.healthlog.sync.api.WireRecord
 import dev.healthlog.sync.health.HealthConnectErrors
 import dev.healthlog.sync.health.HealthConnectFailure
+import dev.healthlog.sync.sync.Ask
 import dev.healthlog.sync.sync.Batch
 import dev.healthlog.sync.sync.InMemorySyncStore
 import dev.healthlog.sync.sync.RefusalBrake
 import dev.healthlog.sync.sync.ScopedSyncStore
+import dev.healthlog.sync.sync.SyncWorker
 import dev.healthlog.sync.sync.TypeState
 import dev.healthlog.sync.sync.halves
 import dev.healthlog.sync.sync.size
@@ -24,11 +28,14 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.io.IOException
 import java.time.Instant
+import java.util.UUID
 
 class BackgroundHardeningTest {
 
     private fun batch(vararg ids: String) =
         Batch(ids.map { WireRecord(type = "WeightRecord", id = it, dataOrigin = "com.example") }, emptyList(), emptyList())
+
+    private fun work(state: WorkInfo.State, attempt: Int = 0) = WorkInfo(UUID.randomUUID(), state, emptySet(), runAttemptCount = attempt)
 
     /** A server that refuses every batch containing one of [poison] with [code]. */
     private class Server(val poison: Set<String>, val code: Int = 422) {
@@ -148,14 +155,44 @@ class BackgroundHardeningTest {
     }
 
     @Test
-    fun `opening the app never replaces a run, a tap only one that is not running`() {
-        val keep = androidx.work.ExistingWorkPolicy.KEEP
-        val replace = androidx.work.ExistingWorkPolicy.REPLACE
+    fun `a run at work is never cancelled, and a new one waits behind it only when it has to`() {
         // REPLACE cancels the work it replaces, a running first import included.
-        assertEquals(keep, dev.healthlog.sync.sync.SyncWorker.manualPolicy(tapped = false, running = false))
-        assertEquals(keep, dev.healthlog.sync.sync.SyncWorker.manualPolicy(tapped = false, running = true))
-        assertEquals(keep, dev.healthlog.sync.sync.SyncWorker.manualPolicy(tapped = true, running = true))
-        assertEquals(replace, dev.healthlog.sync.sync.SyncWorker.manualPolicy(tapped = true, running = false))
+        val running = listOf(work(WorkInfo.State.RUNNING, attempt = 1))
+        assertEquals(ExistingWorkPolicy.KEEP, SyncWorker.policy(Ask.OPEN, running))
+        assertEquals(ExistingWorkPolicy.KEEP, SyncWorker.policy(Ask.NOW, running))
+        // A changed setting, and the follow-up a run plans while it is still running itself.
+        assertEquals(ExistingWorkPolicy.APPEND_OR_REPLACE, SyncWorker.policy(Ask.AFTER, running))
+        // One more behind it is enough.
+        assertEquals(ExistingWorkPolicy.KEEP, SyncWorker.policy(Ask.AFTER, running + work(WorkInfo.State.BLOCKED)))
+    }
+
+    @Test
+    fun `a waiting run is left alone when the app opens and replaced by anything newer`() {
+        val waiting = listOf(work(WorkInfo.State.ENQUEUED))
+        assertEquals(ExistingWorkPolicy.KEEP, SyncWorker.policy(Ask.OPEN, waiting))
+        assertEquals(ExistingWorkPolicy.REPLACE, SyncWorker.policy(Ask.NOW, waiting))
+        assertEquals(ExistingWorkPolicy.REPLACE, SyncWorker.policy(Ask.AFTER, waiting))
+    }
+
+    @Test
+    fun `a run that waits for its retry never holds a new one back`() {
+        val retrying = listOf(work(WorkInfo.State.ENQUEUED, attempt = 6))
+        for (ask in Ask.entries) assertEquals(ask.name, ExistingWorkPolicy.REPLACE, SyncWorker.policy(ask, retrying))
+        // Finished runs are no longer in the way either.
+        val done = listOf(work(WorkInfo.State.SUCCEEDED, attempt = 1), work(WorkInfo.State.CANCELLED))
+        for (ask in Ask.entries) assertEquals(ask.name, ExistingWorkPolicy.REPLACE, SyncWorker.policy(ask, done))
+    }
+
+    @Test
+    fun `the hourly run goes back to its hour after two retries, a one-time run keeps trying`() {
+        assertEquals(listOf(true, true, false, false), (0..3).map { SyncWorker.retries(SyncWorker.TRIGGER_PERIODIC, it) })
+        assertTrue((0..9).all { SyncWorker.retries(SyncWorker.TRIGGER_CONTINUE, it) && SyncWorker.retries(SyncWorker.TRIGGER_MANUAL, it) })
+    }
+
+    @Test
+    fun `a Health Connect that does not answer is waited out without a notification`() {
+        assertFalse(SyncError.shouldNotify(SyncError.HEALTH_CONNECT_BUSY, lastNotified = null))
+        assertNull(SyncError.shown(SyncError.HEALTH_CONNECT_BUSY, running = true, online = true))
     }
 
     @Test
@@ -205,14 +242,6 @@ class BackgroundHardeningTest {
         assertEquals("https://dontkillmyapp.com/xiaomi", DontKillMyApp.url("POCO"))
         assertEquals("https://dontkillmyapp.com", DontKillMyApp.url("Fairphone"))
         assertEquals("https://dontkillmyapp.com", DontKillMyApp.url(null))
-    }
-
-    @Test
-    fun `a changed setting queues a run behind the one at work`() {
-        assertEquals(
-            androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE,
-            dev.healthlog.sync.sync.SyncWorker.manualPolicy(tapped = false, running = true, settingChanged = true),
-        )
     }
 
     @Test

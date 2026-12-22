@@ -30,6 +30,8 @@ import kotlinx.serialization.Serializable
  * expired: only records written since then go out, and the counts stay those
  * of the first import. [missingBelow] is set when a window was read without
  * the history permission: from there down the history may have gaps.
+ * [ownFrom] is where this phone's history of a summed type starts, kept while
+ * [backfillFloor] is that of a second read.
  */
 @Serializable
 data class TypeState(
@@ -52,6 +54,7 @@ data class TypeState(
     val appLevel: Boolean = false,
     val modifiedSince: Long? = null,
     val missingBelow: Long? = null,
+    val ownFrom: Long? = null,
     /** Workouts only ([SyncEngine.WORKOUT_FOLLOW_STATE]): the sessions sent lately, by id. */
     val sessions: Map<String, SentSession> = emptyMap(),
     /** Workouts only: the sessions whose GPS track is still to come, by id, with their start. */
@@ -65,6 +68,7 @@ data class TypeState(
         backfillWindowStart = null,
         backfillDone = false,
         modifiedSince = null,
+        ownFrom = ownFrom ?: backfillFloor,
     )
 
     /** This state with its counts at zero, for a history read again as a whole. */

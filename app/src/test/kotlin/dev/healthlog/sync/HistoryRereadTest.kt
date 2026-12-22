@@ -162,6 +162,18 @@ class HistoryRereadTest {
     }
 
     @Test
+    fun `an old import without the history is completed even when its token expired meanwhile`() = runTest {
+        val phone = cutOff(weight).apply { visibleFrom = Instant.EPOCH; expired = true }
+        val floor = Instant.parse("2026-10-29T00:00:00Z").toEpochMilli()
+        val store = InMemorySyncStore().apply {
+            save("WeightRecord", TypeState(changesToken = "t9", lastSyncedAt = daysAgo(1).toEpochMilli(), backfillCursor = floor, backfillFloor = floor, backfillDone = true))
+        }
+        val server = Server()
+        run(phone, store, server)
+        assertTrue(server.ids().containsAll(listOf("early that day", "old")))
+    }
+
+    @Test
     fun `a type that was empty without the permission is read once it is there`() = runTest {
         val phone = Phone().apply { records += rec("old", daysAgo(400)); visibleFrom = daysAgo(30) }
         val store = InMemorySyncStore()
@@ -294,6 +306,24 @@ class HistoryRereadTest {
         val server = Server()
         run(phone, store, server, steps, history = false, state = clears)
         assertEquals("2026-10-30", server.cleared().min())
+    }
+
+    @Test
+    fun `reading again after an expired token clears thirty days before the gap, but nothing from before this phone`() = runTest {
+        // Another phone sent the days before the first of October; one old entry came to this phone later.
+        val phone = Phone().apply { records += rec("old", daysAgo(400), steps) }
+        val paired = Instant.parse("2026-10-01T00:00:00Z").toEpochMilli()
+        for ((floor, first) in listOf(paired to "2026-10-01", 0L to "2026-09-15")) {
+            phone.expired = true
+            val store = InMemorySyncStore().apply {
+                save("StepsRecord", live.copy(lastSyncedAt = lastSync.toEpochMilli(), backfillFloor = floor))
+                save(SyncEngine.HISTORY_STATE, TypeState(backfillDone = true))
+            }
+            val server = Server()
+            run(phone, store, server, steps, state = clears)
+            assertEquals(first, server.cleared().min())
+            assertEquals("2026-11-28", server.cleared().max())
+        }
     }
 
     @Test

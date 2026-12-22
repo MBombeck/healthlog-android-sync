@@ -16,6 +16,7 @@ import dev.healthlog.sync.sync.SyncEngine
 import dev.healthlog.sync.sync.TypeState
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -186,6 +187,21 @@ class WorkoutFollowTest {
         val sent = run(watch, store)
         assertEquals(listOf("autumn", "spring"), sent.map { it.id })
         sent.forEach { assertNotNull(it.route) }
+        assertTrue(store.openRoutes().isEmpty())
+    }
+
+    @Test
+    fun `more tracks than one run fetches are left to a run soon after`() = runTest {
+        val count = SyncEngine.ROUTES_PER_RUN + 3
+        val watch = Watch().apply { (1..count).forEach { add("w$it", now.minus(Duration.ofDays(3L + it)), withTrack = true) } }
+        val store = paired()
+        suspend fun result() = SyncEngine(watch, store, { null }, { now }, ZoneOffset.UTC).run(listOf(exercise), server, now.plusSeconds(3600))
+        // Held back, there is no use in asking again soon.
+        assertFalse(result().pending)
+        watch.inFront = true
+        assertTrue(result().pending)
+        assertEquals(3, store.openRoutes().size)
+        assertFalse(result().pending)
         assertTrue(store.openRoutes().isEmpty())
     }
 

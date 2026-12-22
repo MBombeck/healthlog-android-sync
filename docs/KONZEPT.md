@@ -339,7 +339,7 @@ Aus dem ersten Bericht von einem echten Gerät (Android 13, Samsung Health als Q
 
 **Verlauf später erlaubt.** Je Typ merkt sich die App, bis wohin sie ohne Verlaufsberechtigung gelesen hat. Ist die Berechtigung da, liest sie von dort weiter bis zum ältesten Record; das Änderungs-Token bleibt.
 
-**Geleerte Tage.** Löscht jemand die letzten Daten eines Tages, hat dieser Tag keine Summe mehr. Bei Wasser sendet die App dafür eine 0. Bei den übrigen Summen wäre eine 0 eine Messung, deshalb sendet sie `value: 0` mit `cleared: true`, und das nur an einen Server, der unter `capabilities` den Eintrag `day-total-clear` nennt. Er nimmt dann seine gespeicherte Summe dieses Tages zurück; ein späterer Wert bringt sie wieder. Nie geleert werden Tage, die die App nicht lesen darf, und Tage vor dem Beginn ihres eigenen Verlaufs.
+**Geleerte Tage.** Löscht jemand die letzten Daten eines Tages, hat dieser Tag keine Summe mehr. Bei Wasser sendet die App dafür eine 0. Bei den übrigen Summen wäre eine 0 eine Messung, deshalb sendet sie `value: 0` mit `cleared: true`, und das nur an einen Server, der unter `capabilities` den Eintrag `day-total-clear` nennt. Er nimmt dann seine gespeicherte Summe dieses Tages zurück; ein späterer Wert bringt sie wieder. Nie geleert werden Tage, die die App nicht lesen darf, und Tage vor dem Beginn des Verlaufs auf diesem Telefon: Die hat ein anderes gesendet.
 
 **GPS-Routen.** Health Connect gibt die Route eines Trainings nur heraus, wenn die App offen ist und der Nutzer zugestimmt hat. Zurückgehaltene Routen stehen in einer Liste und gehen beim nächsten Lauf mit offener App hinaus. Nennt der Server in `GET /state` das Feld `storesRoutes: false`, bleiben sie auf dem Telefon und in der Liste.
 

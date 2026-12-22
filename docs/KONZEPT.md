@@ -118,7 +118,7 @@ Für jeden Typ mit Token liest er `getChanges` in einer Schleife bis `hasMore = 
 
 Für Summentypen (Schritte, aktive Kalorien, Distanz, Stockwerke) schickt die App keine Einzel-Records, sondern Tagessummen über `aggregate()`, neu berechnet für jeden Tag, den eine Änderung berührt. Der Grund: Nur Health Connect selbst kennt die Prioritätenliste des Nutzers und rechnet Handy und Uhr nicht doppelt. Googles Doku rät ausdrücklich dazu. Das ist die einzige Stelle, an der die App mehr tut als weiterreichen.
 
-Verfällt ein Token (nach 30 Tagen ohne Lauf, etwa nach langer Funkstille), liest die App ab dem letzten erfolgreichen Zeitpunkt neu und holt sich ein frisches Token. Der Server entdoppelt über `hc:<uuid>`.
+Verfällt ein Token (nach 30 Tagen ohne Lauf, etwa nach langer Funkstille), holt sich die App ein frisches Token und liest den Verlauf noch einmal, in denselben Fenstern und mit demselben gespeicherten Stand wie der Erstimport. Gesendet wird, was Health Connect seit dem letzten Lauf aufgenommen oder geändert hat (`lastModifiedTime`), gleich wann gemessen wurde. Löschungen aus der Lücke bleiben dabei unerkannt, nur Tagessummen stimmen danach. Der Server entdoppelt über `hc:<uuid>`.
 
 Herzfrequenz kommt als Serie mit vielen Samples je Record. Die App schickt die Samples roh, der Server legt wie beim Import minütliche Werte für 90 Tage und stündliche davor an. Bei einem Erstimport mit Verlauf über Jahre ist das viel; dafür begrenzt der Server über den Zustandsendpunkt, wie weit die App für Puls zurückgeht.
 
@@ -335,6 +335,12 @@ Aus dem ersten Bericht von einem echten Gerät (Android 13, Samsung Health als Q
 
 **Status.** Ein Fehler aus einem früheren Lauf verschwindet, sobald ein Lauf seine Prüfungen bestanden hat, nicht erst an dessen Ende. Ob gerade synchronisiert wird, liest die Oberfläche aus WorkManager, der Fortschritt des Erstimports rückt nach jedem Durchgang weiter.
 
-**Änderungsprotokoll.** Ein verfallenes Token liest ohne Verlaufsberechtigung höchstens 30 Tage zurück, weil Health Connect weiter zurück verweigert und der Typ sonst für immer hinge. Ein langes Protokoll hält sich an das Zeitbudget des Laufs und wird im nächsten fortgesetzt.
+**Änderungsprotokoll.** Ein verfallenes Token liest ohne Verlaufsberechtigung höchstens 30 Tage zurück, weil Health Connect weiter zurück nichts herausgibt. Ein langes Protokoll hält sich an das Zeitbudget des Laufs und wird im nächsten fortgesetzt.
+
+**Verlauf später erlaubt.** Je Typ merkt sich die App, bis wohin sie ohne Verlaufsberechtigung gelesen hat. Ist die Berechtigung da, liest sie von dort weiter bis zum ältesten Record; das Änderungs-Token bleibt.
+
+**Geleerte Tage.** Löscht jemand die letzten Daten eines Tages, hat dieser Tag keine Summe mehr. Bei Wasser sendet die App dafür eine 0. Bei den übrigen Summen wäre eine 0 eine Messung, deshalb sendet sie `value: 0` mit `cleared: true`, und das nur an einen Server, der unter `capabilities` den Eintrag `day-total-clear` nennt. Er nimmt dann seine gespeicherte Summe dieses Tages zurück; ein späterer Wert bringt sie wieder. Nie geleert werden Tage, die die App nicht lesen darf, und Tage vor dem Beginn ihres eigenen Verlaufs.
+
+**GPS-Routen.** Health Connect gibt die Route eines Trainings nur heraus, wenn die App offen ist und der Nutzer zugestimmt hat. Zurückgehaltene Routen stehen in einer Liste und gehen beim nächsten Lauf mit offener App hinaus. Nennt der Server in `GET /state` das Feld `storesRoutes: false`, bleiben sie auf dem Telefon und in der Liste.
 
 **Neue Typen.** Körperwasser, Knochenmasse, Achtsamkeit, Mahlzeiten mit Nährstoffen und Stockwerke als Tagessumme, jeweils nur, wenn der Server sie in seinem Zustand nennt.

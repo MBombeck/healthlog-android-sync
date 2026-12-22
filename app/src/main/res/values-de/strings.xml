@@ -109,6 +109,13 @@
     <string name="notification_progress_title">Deine früheren Daten werden übertragen</string>
     <string name="notification_progress_text">Das passiert einmal nach dem Verbinden.</string>
 
+    <!-- GPS-Routen der Trainings, die Health Connect erst nach einer Erlaubnis herausgibt -->
+    <string name="routes_title">Trainingsrouten</string>
+    <plurals name="routes_open">
+        <item quantity="one">%1$d Training wartet auf seine Route.</item>
+        <item quantity="other">%1$d Trainings warten auf ihre Route.</item>
+    </plurals>
+
     <!-- Bildschirmzeit, aus dem Nutzungszugriff von Android -->
     <string name="screen_time_title">Bildschirmzeit</string>
     <string name="screen_time_off">Mit Nutzungszugriff gehen Minuten pro Tag, Entsperrungen und App-Kategorien an deinen Server.</string>

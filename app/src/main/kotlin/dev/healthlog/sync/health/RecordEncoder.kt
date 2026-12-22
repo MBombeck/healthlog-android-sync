@@ -11,6 +11,7 @@ import androidx.health.connect.client.records.BodyWaterMassRecord
 import androidx.health.connect.client.records.BoneMassRecord
 import androidx.health.connect.client.records.CervicalMucusRecord
 import androidx.health.connect.client.records.DistanceRecord
+import androidx.health.connect.client.records.ExerciseRoute
 import androidx.health.connect.client.records.ExerciseRouteResult
 import androidx.health.connect.client.records.ExerciseSegment
 import androidx.health.connect.client.records.ExerciseSessionRecord
@@ -302,13 +303,24 @@ object RecordEncoder {
     }
 
     /**
-     * The session's GPS track, thinned evenly to [MAX_WORKOUT_POINTS]; null
-     * when Health Connect holds none or wants the user's consent for this
-     * session first (a background read never gets that).
+     * The session's GPS track; null when Health Connect holds none or does not
+     * hand it over with this read ([routeWithheld]).
      */
-    internal fun route(record: ExerciseSessionRecord): List<WireRoutePoint>? {
-        val data = record.exerciseRouteResult as? ExerciseRouteResult.Data ?: return null
-        val points = data.exerciseRoute.route
+    internal fun route(record: ExerciseSessionRecord): List<WireRoutePoint>? =
+        (record.exerciseRouteResult as? ExerciseRouteResult.Data)?.let { route(it.exerciseRoute) }
+
+    /**
+     * Whether the session has a GPS track this read did not bring. Health
+     * Connect gives a track written by another app only while this app is
+     * open, and only with the user's consent; a background read never gets it,
+     * whatever was allowed.
+     */
+    fun routeWithheld(record: Record): Boolean =
+        record is ExerciseSessionRecord && record.exerciseRouteResult is ExerciseRouteResult.ConsentRequired
+
+    /** A GPS track, thinned evenly to [MAX_WORKOUT_POINTS]; null without a point. */
+    fun route(route: ExerciseRoute): List<WireRoutePoint>? {
+        val points = route.route
         if (points.isEmpty()) return null
         return thin(points, MAX_WORKOUT_POINTS).map {
             WireRoutePoint(it.time.iso(), it.latitude, it.longitude, it.altitude?.inMeters)

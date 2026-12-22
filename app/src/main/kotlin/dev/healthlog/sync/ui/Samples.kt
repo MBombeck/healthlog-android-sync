@@ -65,9 +65,10 @@ object Samples {
         online: Boolean = true,
         rows: List<TypeProgress> = emptyList(),
         paused: Int? = null,
+        routes: Int = 0,
     ) = StatusContent(
         s, p, MainActions(),
-        online = online, importRows = rows, pausedHours = paused, now = NOW, confirmDisconnect = confirm,
+        online = online, importRows = rows, openRoutes = routes, pausedHours = paused, now = NOW, confirmDisconnect = confirm,
     )
 
     val all = listOf(
@@ -106,6 +107,7 @@ object Samples {
         ScreenSample("22-screen-time-on") {
             Paired(synced.copy(screenTimeWanted = true, screenTimeApps = true), p = granted.copy(usageAccess = true))
         },
+        ScreenSample("23-routes-to-allow") { Paired(synced.copy(routesWanted = true), routes = 12) },
     )
 }
 
@@ -134,3 +136,4 @@ private fun Show(i: Int) = HealthLogTheme { Samples.all[i].content() }
 @PreviewLightDark @Composable private fun StatusRarelyStarted() = Show(19)
 @PreviewLightDark @Composable private fun ScreenTimeOff() = Show(20)
 @PreviewLightDark @Composable private fun ScreenTimeOn() = Show(21)
+@PreviewLightDark @Composable private fun RoutesToAllow() = Show(22)

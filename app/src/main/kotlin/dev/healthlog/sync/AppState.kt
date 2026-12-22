@@ -44,6 +44,8 @@ data class Status(
     val screenTimeWanted: Boolean = false,
     /** App names go with the screen time. Off until the user switches it on. */
     val screenTimeApps: Boolean = false,
+    /** The server takes GPS tracks of workouts. Written by every run. */
+    val routesWanted: Boolean = false,
     /** When a run last sent something; [lastSuccessAt] is when one last checked. */
     val lastDataAt: Long? = null,
     /** Runs that sent something, newest first; see [RunLog]. */
@@ -75,11 +77,11 @@ object SyncError {
     const val APP_TOO_OLD = "app_too_old"
     const val RATE_LIMITED = "rate_limited"
 
-    /** The phone was restored from a backup: the pairing came along, its key did not. */
-    const val RESTORED = "restored"
     /** Health Connect did not answer: it is starting, migrating or busy. */
     const val HEALTH_CONNECT_BUSY = "health_connect_busy"
 
+    /** The phone was restored from a backup: the pairing came along, its key did not. */
+    const val RESTORED = "restored"
 
     /**
      * The server takes types the user has not allowed; everything else syncs.
@@ -171,6 +173,7 @@ class AppState(private val context: Context) {
         val standbyBucket = intPreferencesKey("standby_bucket")
         val screenTimeWanted = intPreferencesKey("screen_time_wanted")
         val screenTimeApps = intPreferencesKey("screen_time_apps")
+        val routesWanted = intPreferencesKey("routes_wanted")
         val lastDataAt = longPreferencesKey("last_data_at")
         val runs = stringPreferencesKey("runs")
         val sources = stringPreferencesKey("sources")
@@ -203,6 +206,7 @@ class AppState(private val context: Context) {
         standbyBucket = p[Keys.standbyBucket],
         screenTimeWanted = p[Keys.screenTimeWanted] == 1,
         screenTimeApps = p[Keys.screenTimeApps] == 1,
+        routesWanted = p[Keys.routesWanted] == 1,
         lastDataAt = p[Keys.lastDataAt],
         runs = runs(p),
         sources = sources(p),
@@ -391,6 +395,10 @@ class AppState(private val context: Context) {
 
     suspend fun recordScreenTimeWanted(wanted: Boolean) {
         context.appDataStore.edit { it[Keys.screenTimeWanted] = if (wanted) 1 else 0 }
+    }
+
+    suspend fun recordRoutesWanted(wanted: Boolean) {
+        context.appDataStore.edit { it[Keys.routesWanted] = if (wanted) 1 else 0 }
     }
 
     /** The types a run reads, written when it starts; see [importScope]. */

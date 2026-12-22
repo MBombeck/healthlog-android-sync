@@ -6,16 +6,19 @@ import dev.healthlog.sync.api.ApiException
 import dev.healthlog.sync.api.HealthLogApi
 import dev.healthlog.sync.api.VersionInfo
 import dev.healthlog.sync.api.PairRequest
+import dev.healthlog.sync.api.WireRoutePoint
 import dev.healthlog.sync.sync.DataStoreSyncStore
 import dev.healthlog.sync.sync.ImportProgress
 import dev.healthlog.sync.sync.ScopedSyncStore
 import dev.healthlog.sync.sync.TypeProgress
+import dev.healthlog.sync.sync.SyncEngine
 import dev.healthlog.sync.sync.SyncStore
 import dev.healthlog.sync.sync.SyncWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import java.util.concurrent.ConcurrentHashMap
 
 /** The few shared objects, created once. No DI framework needed at this size. */
 class SyncApp : Application() {
@@ -38,6 +41,23 @@ class SyncApp : Application() {
             ImportProgress.all(scope.types, ScopedSyncStore.of(states, id))
         }.distinctUntilChanged()
     }
+
+    /** The workouts whose GPS track is still to come, newest first; see [SyncEngine.sendOpenRoutes]. */
+    val openRoutes: Flow<List<String>> by lazy {
+        combine(appState.importScope, dataStoreSyncStore.states()) { scope, states ->
+            val id = scope.pairingId ?: return@combine emptyList()
+            ScopedSyncStore.of(states, id)[SyncEngine.WORKOUT_FOLLOW_STATE]?.openRoutes.orEmpty()
+                .entries.sortedByDescending { it.value }.map { it.key }
+        }.distinctUntilChanged()
+    }
+
+    /**
+     * GPS tracks the user gave for a single workout, by its id, until a run has
+     * sent them. Health Connect hands such a track over once and holds it back
+     * again on the next read. In memory only: a track lost with the process is
+     * still on the list and can be given again.
+     */
+    val sharedRoutes = ConcurrentHashMap<String, List<WireRoutePoint>>()
     val api by lazy { HealthLogApi() }
 
     sealed interface PairResult {
@@ -95,6 +115,7 @@ class SyncApp : Application() {
     suspend fun disconnect() {
         SyncWorker.cancelAll(this)
         syncStore.clear()
+        sharedRoutes.clear()
         appState.clear()
     }
 }

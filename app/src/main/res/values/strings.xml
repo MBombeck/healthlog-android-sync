@@ -126,6 +126,13 @@
     <string name="screen_time_allow">Allow usage access</string>
     <string name="screen_time_settings">Usage access</string>
 
+    <!-- GPS tracks of workouts, which Health Connect holds back until the user allows them -->
+    <string name="routes_title">Workout routes</string>
+    <plurals name="routes_open">
+        <item quantity="one">%1$d workout is waiting for its route.</item>
+        <item quantity="other">%1$d workouts are waiting for their route.</item>
+    </plurals>
+
     <!-- Privacy policy, also shown by Health Connect -->
     <string name="privacy_subtitle">Your data goes to your server and nowhere else.</string>
     <string name="privacy_server_title">Only your server</string>

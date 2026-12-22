@@ -229,14 +229,15 @@ class HydrationCycleTest {
     }
 
     @Test
-    fun `a hydration deletion recounts the last week and clears the emptied days`() = runTest {
+    fun `a hydration deletion recounts the last thirty days and clears the emptied ones`() = runTest {
         val store = InMemorySyncStore().apply { save("HydrationRecord", dev.healthlog.sync.sync.TypeState(changesToken = "t0", backfillDone = true)) }
         val kept = LocalDate.parse("2026-11-26")
         val source = Source(mapOf(kept to 1.5), ChangesPage(emptyList(), listOf(uuid), "t1", hasMore = false))
         val sent = runOnce(source, store = store)
         val byDay = sent.flatMap { it.aggregates }.associate { it.day!! to it.value!! }
 
-        assertEquals(7, byDay.size)
+        assertEquals(30, byDay.size)
+        assertEquals("2026-10-30", byDay.keys.min())
         assertEquals(1.5, byDay["2026-11-26"]!!, 0.0)
         assertTrue(byDay.filterKeys { it != "2026-11-26" }.values.all { it == 0.0 })
         // A summed type's deletion is a recount, never a record delete.

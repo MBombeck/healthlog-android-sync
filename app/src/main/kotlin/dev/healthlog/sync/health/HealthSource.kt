@@ -2,11 +2,23 @@ package dev.healthlog.sync.health
 
 import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.api.WireRecord
+import dev.healthlog.sync.api.WireRoutePoint
 import java.time.Instant
 import java.time.LocalDate
 
-/** A record already in wire form, with its sample count for the batch limit. */
-data class SourceRecord(val wire: WireRecord, val samples: Int = 0)
+/**
+ * A record already in wire form, with its sample count for the batch limit.
+ * [routeWithheld] says the exercise session has a GPS track that Health
+ * Connect did not hand over with this read.
+ */
+data class SourceRecord(val wire: WireRecord, val samples: Int = 0, val routeWithheld: Boolean = false) {
+    /** This session with [route] in place of what it had; null holds its track back. */
+    fun withRoute(route: List<WireRoutePoint>?) = SourceRecord(
+        wire.copy(route = route),
+        samples - (wire.route?.size ?: 0) + (route?.size ?: 0),
+        routeWithheld = route == null,
+    )
+}
 
 data class ChangesPage(
     val upserts: List<SourceRecord>,

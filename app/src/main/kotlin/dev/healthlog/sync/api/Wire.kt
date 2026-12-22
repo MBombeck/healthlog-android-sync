@@ -103,6 +103,12 @@ data class StateResponse(
      * capability is listed here.
      */
     val capabilities: List<String> = emptyList(),
+    /**
+     * Whether the account keeps the GPS tracks of its workouts. A server that
+     * does not say so (null) gets them as before; it drops them while the
+     * account does not keep them.
+     */
+    val storesRoutes: Boolean? = null,
 ) {
     /** Records may carry `device`. */
     val takesOrigin: Boolean get() = RECORD_ORIGIN in capabilities
@@ -119,11 +125,18 @@ data class StateResponse(
     /** An exercise session may carry `totals`, `samples` and `route`. */
     val takesWorkoutDetail: Boolean get() = WORKOUT_DETAIL in capabilities
 
+    /** GPS tracks are worth reading, and worth asking the user for. */
+    val takesRoutes: Boolean get() = takesWorkoutDetail && storesRoutes != false
+
+    /** A day total may carry `cleared`: nothing is left on that day, and the server takes its stored total back. */
+    val clearsDayTotals: Boolean get() = DAY_TOTAL_CLEAR in capabilities
+
     companion object {
         const val RECORD_ORIGIN = "record-origin"
         const val RECORD_DETAIL = "record-detail"
         const val GZIP = "gzip"
         const val WORKOUT_DETAIL = "workout-detail"
+        const val DAY_TOTAL_CLEAR = "day-total-clear"
     }
 }
 
@@ -280,6 +293,8 @@ data class WireAggregate(
     val value: Double? = null,
     /** A total computed earlier than the stored one is answered `stale`. */
     val computedAt: String? = null,
+    /** With a [value] of 0: the day has no data left. Only with [StateResponse.DAY_TOTAL_CLEAR]. */
+    val cleared: Boolean? = null,
     /** The local hour, `YYYY-MM-DDTHH`. */
     val hour: String? = null,
     val zoneOffsetSeconds: Int? = null,

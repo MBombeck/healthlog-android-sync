@@ -114,6 +114,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val serverState = app.api.state(server, pairing.token)
             val screenTimeWanted = WireAggregate.SCREEN_TIME in serverState.wantedAggregates
             state.recordScreenTimeWanted(screenTimeWanted)
+            state.recordRoutesWanted(serverState.takesRoutes)
             // Types the user has not allowed are left out; the rest syncs.
             val selection = RecordKinds.select(granted, serverState) { RecordKinds.isAvailable(it, client.features) }
             val plan = plan(
@@ -168,6 +169,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     if (state.pairingId() == pairing.id) state.recordBackfillProgress(done, total)
                 },
                 screenTime = screenTime,
+                sharedRoutes = app.sharedRoutes,
             )
             val result = engine.run(
                 kinds, serverState,
@@ -245,11 +247,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
     }
 
-    /** Records [code] and notifies once if only the user can fix it. */
-    private suspend fun fail(state: AppState, code: String, result: Result): Result {
     /** Every run that may simply be tried again ends here; see [retries]. */
     private fun tryAgain(trigger: String): Result = if (retries(trigger, runAttemptCount)) Result.retry() else Result.success()
 
+    /** Records [code] and notifies once if only the user can fix it. */
+    private suspend fun fail(state: AppState, code: String, result: Result): Result {
         state.recordError(code)
         if (state.claimNotification(code)) Notifier.problem(applicationContext, code)
         return result
@@ -324,8 +326,6 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         fun foregroundWanted(trigger: String, backfillPending: Boolean, appInFront: Boolean): Boolean =
             backfillPending && (trigger == TRIGGER_MANUAL || appInFront)
 
-        private suspend fun wifiOnly(context: Context): Boolean =
-            (context.applicationContext as SyncApp).appState.wifiOnly()
         /**
          * Whether a run that failed for now asks WorkManager for a retry.
          * [attempt] counts the retries before it. The wait doubles each time,
@@ -335,6 +335,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
          */
         fun retries(trigger: String, attempt: Int): Boolean = trigger != TRIGGER_PERIODIC || attempt < 2
 
+        private suspend fun wifiOnly(context: Context): Boolean =
+            (context.applicationContext as SyncApp).appState.wifiOnly()
 
         /**
          * Enqueues the hourly run. UPDATE keeps an existing schedule and only
@@ -424,9 +426,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         private suspend fun enqueue(
             context: Context,
             trigger: String,
+            ask: Ask,
             delaySeconds: Long,
             wifiOnly: Boolean,
-            ask: Ask,
             expedited: Boolean = false,
         ) {
             val request = OneTimeWorkRequestBuilder<SyncWorker>()

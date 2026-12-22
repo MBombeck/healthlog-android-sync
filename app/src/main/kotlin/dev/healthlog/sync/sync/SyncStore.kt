@@ -23,6 +23,13 @@ import kotlinx.serialization.Serializable
  * items: held (new, updated or unchanged), or not stored with its reason.
  * [counted] says they cover the type's whole backfill; an import begun by an
  * app version that did not count yet has only part of it.
+ *
+ * A history can be read a second time, from the top or from further down
+ * ([again]); the change token stays, so no change or deletion is missed
+ * meanwhile. [modifiedSince] is set when that is because the change token
+ * expired: only records written since then go out, and the counts stay those
+ * of the first import. [missingBelow] is set when a window was read without
+ * the history permission: from there down the history may have gaps.
  */
 @Serializable
 data class TypeState(
@@ -43,7 +50,26 @@ data class TypeState(
      */
     val completeThrough: String? = null,
     val appLevel: Boolean = false,
+    val modifiedSince: Long? = null,
+    val missingBelow: Long? = null,
+    /** Workouts only ([SyncEngine.WORKOUT_FOLLOW_STATE]): the sessions sent lately, by id. */
+    val sessions: Map<String, SentSession> = emptyMap(),
+    /** Workouts only: the sessions whose GPS track is still to come, by id, with their start. */
+    val openRoutes: Map<String, Long> = emptyMap(),
 ) {
+    /** This state with the history from [cursor] down to be read once more. */
+    fun again(cursor: Long): TypeState = copy(
+        backfillCursor = cursor,
+        backfillFloor = null,
+        backfillPageToken = null,
+        backfillWindowStart = null,
+        backfillDone = false,
+        modifiedSince = null,
+    )
+
+    /** This state with its counts at zero, for a history read again as a whole. */
+    fun uncounted(): TypeState = copy(backfillSent = 0, counted = false, stored = 0, skipped = emptyMap())
+
     /** This state with [added] counted on top; unchanged without it. */
     fun counting(added: Tally?): TypeState {
         if (added == null) return this
@@ -51,6 +77,10 @@ data class TypeState(
         return copy(stored = sum.stored, skipped = sum.skipped)
     }
 }
+
+/** A workout the server has: a hash of the detail it went with, and when that was last compared with Health Connect. */
+@Serializable
+data class SentSession(val hash: Int, val checkedAt: Long)
 
 interface SyncStore {
     suspend fun load(type: String): TypeState

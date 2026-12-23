@@ -37,7 +37,7 @@
     <string name="status_waits_wifi">Waiting for Wi-Fi</string>
     <string name="status_waits_wifi_text">\"Only on Wi-Fi\" is switched on.</string>
     <string name="status_retry">The network was gone</string>
-    <string name="status_retry_at">Next try %1$s.</string>
+    <string name="status_retry_at">Next try: %1$s</string>
     <string name="status_choose_data">Choose your data</string>
     <string name="status_backfill">First import running</string>
     <string name="status_backfill_text">Earlier data moves over in the background.</string>
@@ -68,7 +68,8 @@
     <string name="battery_vendor_help">Maker tips</string>
     <string name="battery_open">Settings</string>
 
-    <string name="status_last_sync">Last sync %1$s</string>
+    <!-- Relative times come with a capital first letter, so they follow a colon -->
+    <string name="status_last_sync">Last sync: %1$s</string>
     <string name="wifi_only">Only on Wi-Fi</string>
     <plurals name="paused_hours">
         <item quantity="one">No sync for %1$d hour</item>
@@ -228,8 +229,8 @@
     <string name="type_weight">Weight</string>
     <string name="type_wheelchair_pushes">Wheelchair pushes</string>
     <string name="history">History</string>
-    <string name="status_last_data">New data %1$s</string>
-    <string name="status_source_quiet">%1$s last wrote to Health Connect %2$s</string>
+    <string name="status_last_data">New data: %1$s</string>
+    <string name="status_source_quiet">%1$s last wrote to Health Connect: %2$s</string>
     <string name="version_line" translatable="false">HealthLog Sync %1$s</string>
     <string name="history_sources">Apps writing to Health Connect</string>
     <string name="history_runs">Recent syncs</string>

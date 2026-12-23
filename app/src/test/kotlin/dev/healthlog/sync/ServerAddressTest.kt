@@ -1,7 +1,9 @@
 package dev.healthlog.sync
 
 import dev.healthlog.sync.api.ApiException
+import dev.healthlog.sync.api.BatchRequest
 import dev.healthlog.sync.api.HealthLogApi
+import dev.healthlog.sync.api.Phase
 import dev.healthlog.sync.api.hostLabel
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
@@ -57,6 +59,46 @@ class ServerAddressTest {
             server.enqueue(MockResponse().setBody("<html><title>Sign in</title></html>"))
             val e = runCatching { HealthLogApi().version(server.url("/")) }.exceptionOrNull()
             assertEquals(ApiException.Failed::class.java, e?.javaClass)
+        }
+    }
+
+    @Test
+    fun `only HealthLog itself can say that the phone is no longer paired`() = runTest {
+        MockWebServer().use { server ->
+            for (page in listOf("", "<html>Sign in</html>", """{"error":"unauthorized"}""", """{"status":"KO"}""")) {
+                server.enqueue(MockResponse().setResponseCode(401).setBody(page))
+                val e = runCatching { HealthLogApi().state(server.url("/"), "t") }.exceptionOrNull()
+                assertEquals(page, 401, (e as? ApiException.Failed)?.code)
+            }
+            server.enqueue(MockResponse().setResponseCode(401).setBody("""{"data":null,"error":"This device is no longer paired"}"""))
+            val e = runCatching { HealthLogApi().state(server.url("/"), "t") }.exceptionOrNull()
+            assertEquals(ApiException.Unauthorized::class.java, e?.javaClass)
+        }
+    }
+
+    @Test
+    fun `health data follows no redirect to an address nobody entered`() = runTest {
+        MockWebServer().use { elsewhere ->
+            MockWebServer().use { server ->
+                for (code in listOf(301, 302, 307, 308)) {
+                    server.enqueue(MockResponse().setResponseCode(code).setHeader("Location", elsewhere.url("/api/health-connect/batch")))
+                    val e = runCatching { HealthLogApi().batch(server.url("/"), "t", BatchRequest(Phase.LIVE)) }.exceptionOrNull()
+                    assertEquals(code, (e as? ApiException.Failed)?.code)
+                }
+            }
+            assertEquals(0, elsewhere.requestCount)
+        }
+    }
+
+    @Test
+    fun `every request says which version of the app sent it`() = runTest {
+        MockWebServer().use { server ->
+            repeat(3) { server.enqueue(MockResponse().setBody("""{"data":{}}""")) }
+            val api = HealthLogApi()
+            api.version(server.url("/"))
+            api.state(server.url("/"), "t")
+            api.batch(server.url("/"), "t", BatchRequest(Phase.LIVE))
+            repeat(3) { assertEquals("HealthLogSync/${BuildConfig.VERSION_NAME}", server.takeRequest().getHeader("User-Agent")) }
         }
     }
 }

@@ -108,6 +108,26 @@ class OxygenGzipTest {
     }
 
     @Test
+    fun `a compressed batch that something on the way spoils goes once more as it is`() = runTest {
+        val web = MockWebServer().apply { start() }
+        try {
+            for (code in listOf(400, 415)) {
+                web.enqueue(MockResponse().setResponseCode(code))
+                web.enqueue(MockResponse().setBody("""{"data":{"accepted":3,"results":[]},"error":null}"""))
+                assertEquals(3, HealthLogApi().batch(web.url("/"), "t", BatchRequest(phase = Phase.LIVE), gzip = true).accepted)
+                assertEquals("gzip", web.takeRequest().getHeader("Content-Encoding"))
+                assertNull(web.takeRequest().getHeader("Content-Encoding"))
+            }
+            // Any other refusal is about what is in it.
+            web.enqueue(MockResponse().setResponseCode(422))
+            assertTrue(runCatching { HealthLogApi().batch(web.url("/"), "t", BatchRequest(phase = Phase.LIVE), gzip = true) }.isFailure)
+            assertEquals(5, web.requestCount)
+        } finally {
+            web.shutdown()
+        }
+    }
+
+    @Test
     fun `a gzip batch carries the same JSON and the same idempotency key`() = runTest {
         val web = MockWebServer().apply { start() }
         try {

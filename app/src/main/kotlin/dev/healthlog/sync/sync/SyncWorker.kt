@@ -211,12 +211,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     val wait = lastSent + spacing - System.currentTimeMillis()
                     if (wait > 0) delay(wait)
                     lastSent = System.currentTimeMillis()
-                    val response = app.api.batch(
-                        server, pairing.token,
-                        BatchRequest(batch.phase, batch.records, batch.aggregates, batch.deletes),
-                        gzip = serverState.takesGzip,
-                    )
-                    if (!response.settled()) throw ApiException.RetryLater(200, null)
+                    val request = BatchRequest(batch.phase, batch.records, batch.aggregates, batch.deletes)
+                    val response = app.api.batch(server, pairing.token, request, gzip = serverState.takesGzip)
+                    if (!response.settled(request)) throw ApiException.RetryLater(200, null)
                     response
                 },
                 onBackfillPass = { done, total ->

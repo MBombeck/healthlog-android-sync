@@ -1,5 +1,6 @@
 package dev.healthlog.sync.api
 
+import dev.healthlog.sync.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.KSerializer
 import kotlinx.coroutines.withContext
@@ -25,7 +26,7 @@ import javax.net.ssl.SSLPeerUnverifiedException
 
 /** Why a call to the server did not succeed, in the terms the worker acts on. */
 sealed class ApiException(message: String, cause: Throwable? = null) : Exception(message, cause) {
-    /** 401: token revoked or expired. The user has to pair again. */
+    /** 401 from HealthLog itself: token revoked or expired. The user has to pair again. */
     class Unauthorized : ApiException("unauthorized")
 
     /** 429, 503 or another 5xx: try again later, after [retryAfterSeconds] if given. */
@@ -90,20 +91,27 @@ class HealthLogApi(
      * [gzip] compresses the body, for a server that lists the `gzip`
      * capability; heart-rate JSON shrinks about tenfold. The idempotency key
      * is the hash of the JSON either way, so a retry hits the same answer.
+     * When a proxy on the way spoils the compressed body, it goes once more
+     * as it is.
      */
     suspend fun batch(server: HttpUrl, token: String, request: BatchRequest, gzip: Boolean = false): BatchResponse {
         val body = encodeBatch(request)
-        val builder = Request.Builder()
+        val plain = Request.Builder()
             .url(server.resolve(BATCH)!!)
             .header("Authorization", "Bearer $token")
             .header("Idempotency-Key", idempotencyKey(body))
+            .post(body.toRequestBody(JSON))
+            .build()
+        val parse = { text: String -> data(BatchResponse.serializer(), text) ?: BatchResponse() }
         if (gzip) {
-            builder.header("Content-Encoding", "gzip").post(gzipped(body).toRequestBody(JSON))
-        } else {
-            builder.post(body.toRequestBody(JSON))
+            val packed = plain.newBuilder().header("Content-Encoding", "gzip").post(gzipped(body).toRequestBody(JSON)).build()
+            try {
+                return execute(packed, parse)
+            } catch (e: ApiException.Failed) {
+                if (e.code != 400 && e.code != 415) throw e
+            }
         }
-        val call = builder.build()
-        return execute(call) { data(BatchResponse.serializer(), it) ?: BatchResponse() }
+        return execute(plain, parse)
     }
 
     private suspend fun <T> execute(request: Request, parse: (String) -> T): T = withContext(Dispatchers.IO) {
@@ -120,7 +128,7 @@ class HealthLogApi(
                 // A login page of something in front of HealthLog, for instance.
                 throw ApiException.Failed(response.code, "not an answer from HealthLog")
             }
-            response.code == 401 -> throw ApiException.Unauthorized()
+            response.code == 401 && isEnvelope(text) -> throw ApiException.Unauthorized()
             response.code == 429 || response.code >= 500 ->
                 throw ApiException.RetryLater(response.code, retryAfterSeconds(response.header("Retry-After")))
             else -> serverError(text).let { e -> throw ApiException.Failed(response.code, e?.message, e?.code) }
@@ -141,7 +149,14 @@ class HealthLogApi(
         const val BATCH = "api/health-connect/batch"
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
+        /** Which version is speaking, for the server's log and for a server that has outgrown it. */
+        private val USER_AGENT = "HealthLogSync/${BuildConfig.VERSION_NAME}"
+
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .addInterceptor { it.proceed(it.request().newBuilder().header("User-Agent", USER_AGENT).build()) }
+            // Health data and the pairing code go to the address the user
+            // entered and to no other, whatever answers there.
+            .followRedirects(false)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)

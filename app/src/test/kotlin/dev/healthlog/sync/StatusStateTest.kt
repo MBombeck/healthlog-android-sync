@@ -1,5 +1,9 @@
 package dev.healthlog.sync
 
+import dev.healthlog.sync.api.StateResponse
+import dev.healthlog.sync.api.WireAggregate
+import dev.healthlog.sync.health.DataGroup
+import dev.healthlog.sync.health.RecordKinds
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -57,6 +61,99 @@ class StatusStateTest {
         state.putOff("MAKER")
         state.putOff("UNUSED")
         assertEquals(setOf("MAKER", "UNUSED"), state.status.first().putOff)
+    }
+
+    @Test
+    fun `a new connection has to be agreed to, and one in use from before the app asked goes on`() = runBlocking {
+        assertFalse(state.status.first().agreed)
+        // Screen time that went out is no yes to health data.
+        state.recordSuccess(at = 1_000, sent = 1, backfillPending = false)
+        assertFalse(state.status.first().agreed)
+
+        state.agree(offered = setOf(DataGroup.BODY), on = setOf(DataGroup.BODY))
+        assertTrue(state.status.first().agreed)
+        state.savePairing("https://new.example.org/", "sealed too")
+        assertFalse(state.status.first().agreed)
+
+        // A run of the old connection that is still going is no yes to the new one.
+        state.recordImportTypes(state.pairingId(), setOf("WeightRecord"))
+        assertFalse(state.status.first().agreed)
+        assertEquals(setOf(DataGroup.CYCLE), state.status.first().groupsOff)
+
+        // As an update finds it, with nothing about agreeing stored: in use, or never.
+        assertTrue(AppState.agreed(stored = null, healthRead = true, lastSuccessAt = null))
+        assertTrue(AppState.agreed(stored = null, healthRead = false, lastSuccessAt = 1_000))
+        assertFalse(AppState.agreed(stored = null, healthRead = false, lastSuccessAt = null))
+    }
+
+    @Test
+    fun `a run stops sending once a group is switched off or the phone is paired again, and writes nothing for the new pairing`() = runBlocking {
+        val old = state.pairingId()!!
+        state.agree(offered = setOf(DataGroup.BODY, DataGroup.SLEEP), on = setOf(DataGroup.BODY))
+        val off = state.status.first().groupsOff
+        assertTrue(state.stillAllows(old, off))
+        state.agree(offered = setOf(DataGroup.BODY, DataGroup.SLEEP), on = setOf(DataGroup.BODY, DataGroup.SLEEP))
+        assertTrue(state.stillAllows(old, off))
+        state.agree(offered = setOf(DataGroup.BODY, DataGroup.SLEEP), on = setOf(DataGroup.SLEEP))
+        assertFalse(state.stillAllows(old, off))
+
+        state.savePairing("https://new.example.org/", "sealed too")
+        assertFalse(state.stillAllows(old, state.status.first().groupsOff))
+        state.recordImportTypes(old, setOf("WeightRecord"))
+        state.recordOffer(old, StateResponse(wantedTypes = listOf("WeightRecord")))
+        assertFalse(state.status.first().healthRead)
+        assertNull(state.status.first().usefulTypes)
+    }
+
+    @Test
+    fun `a group keeps its switch while the server does not offer it`() = runBlocking {
+        state.agree(offered = setOf(DataGroup.BODY, DataGroup.CYCLE), on = setOf(DataGroup.BODY))
+        assertEquals(setOf(DataGroup.CYCLE), state.status.first().groupsOff)
+        state.agree(offered = setOf(DataGroup.BODY, DataGroup.SLEEP), on = setOf(DataGroup.SLEEP))
+        assertEquals(setOf(DataGroup.BODY, DataGroup.CYCLE), state.status.first().groupsOff)
+        state.agree(offered = setOf(DataGroup.BODY, DataGroup.CYCLE), on = setOf(DataGroup.BODY, DataGroup.CYCLE))
+        assertTrue(state.status.first().groupsOff.isEmpty())
+    }
+
+    @Test
+    fun `the cycle stays off for a connection until the user has switched it on there`() = runBlocking {
+        val everything = RecordKinds.permissions(RecordKinds.all)
+        val offer = StateResponse(wantedTypes = listOf("WeightRecord", "MenstruationFlowRecord", "SexualActivityRecord"))
+        suspend fun read() = state.status.first().let { s -> RecordKinds.select(everything, offer) { it.group !in s.groupsOff }.kinds.map { it.name } }
+
+        // Not offered when the user chose; the server lists it later, and the last connection left the permissions.
+        state.agree(offered = setOf(DataGroup.BODY), on = setOf(DataGroup.BODY))
+        assertEquals(listOf("WeightRecord"), read())
+        val offered = RecordKinds.chosen(RecordKinds.useful(offer), emptySet())
+        assertEquals(setOf(DataGroup.BODY), RecordKinds.preset(offered, state.status.first().groupsOff, everything))
+
+        val both = setOf(DataGroup.BODY, DataGroup.CYCLE)
+        state.agree(offered = both, on = both)
+        assertEquals(3, read().size)
+        // Not offered for a while, it keeps what was chosen; a new connection asks again.
+        state.agree(offered = setOf(DataGroup.BODY), on = setOf(DataGroup.BODY))
+        assertEquals(3, read().size)
+        state.savePairing("https://new.example.org/", "sealed too")
+        assertEquals(listOf("WeightRecord"), read())
+    }
+
+    @Test
+    fun `screen time that goes out before the user chose leaves the first import to come`() = runBlocking {
+        state.recordSuccess(at = 1_000, sent = 1, backfillPending = false)
+        // Nothing is being imported yet, and the screen does not say so.
+        assertFalse(state.status.first().backfillPending)
+        state.agree(offered = setOf(DataGroup.BODY), on = setOf(DataGroup.BODY))
+        state.recordImportTypes(state.pairingId(), setOf("WeightRecord"))
+        assertTrue(state.status.first().backfillPending)
+    }
+
+    @Test
+    fun `what the server takes is kept for the screens, and an answer without any type changes nothing`() = runBlocking {
+        assertNull(state.status.first().usefulTypes)
+        state.recordOffer(state.pairingId(), StateResponse(wantedTypes = listOf("WeightRecord", "SomethingNewRecord"), wantedAggregates = listOf(WireAggregate.STEPS)))
+        assertEquals(setOf("StepsRecord", "WeightRecord"), state.status.first().usefulTypes)
+        state.recordOffer(state.pairingId(), StateResponse())
+        assertEquals(setOf("StepsRecord", "WeightRecord"), state.status.first().usefulTypes)
     }
 
     @Test

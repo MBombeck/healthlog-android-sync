@@ -1,0 +1,18 @@
+HealthLog Sync bringt deine Gesundheitsdaten zu HealthLog, der persönlichen Gesundheitsakte auf deinem eigenen Server. Die App liest, was du in Health Connect freigibst, und schickt es dorthin, etwa stündlich und auch, wenn sie geschlossen ist.
+
+Du brauchst einen eigenen HealthLog-Server (privat kostenlos, healthlog.dev). Ohne ihn hat diese App nichts, womit sie sich verbinden kann.
+
+WAS SIE MITBRINGT
+Schritte, Strecken, Trainings und Energie. Puls, Blutdruck, Blutzucker, Sauerstoff und Temperatur. Schlaf mit seinen Phasen. Gewicht und Körperzusammensetzung. Mahlzeiten und Wasser. Deinen Zyklus, wenn du ihn einschaltest. Du wählst zuerst die Gruppen, und Health Connect fragt dich, bevor etwas gelesen wird.
+
+DEIN VERLAUF KOMMT MIT
+Der erste Lauf überträgt auch deine früheren Werte, die neueste Woche zuerst. Du siehst, welcher Datentyp schon fertig ist.
+
+NUR DEIN SERVER
+Deine Daten gehen verschlüsselt an den Server, mit dem du die App verbunden hast, und sonst nirgendwohin. Keine Werbung, keine Analyse, kein Konto bei uns. Der Code ist offen: github.com/MBombeck/healthlog-android-sync
+
+Diagramme und Berichte findest du in HealthLog, das du im Browser öffnest.
+
+HealthLog Sync ist kein Medizinprodukt und dient nicht dazu, Krankheiten zu diagnostizieren, zu behandeln, zu heilen oder ihnen vorzubeugen. Hol dir bei gesundheitlichen Fragen bitte ärztlichen Rat.
+
+Läuft ab Android 9. Unter Android 9 bis 13 brauchst du zusätzlich die App Health Connect. Health Connect ist eine Marke von Google LLC. Dieses Projekt ist von Google unabhängig.

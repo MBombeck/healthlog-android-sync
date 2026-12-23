@@ -99,8 +99,17 @@ class UsageStatsScreenTime(
     }
 }
 
-/** The special access "Usage access" the user grants in the system settings; there is no dialog for it. */
+/**
+ * The special access "Usage access" the user grants in the system settings;
+ * there is no dialog for it. The Play build has its own object of this name
+ * that offers nothing.
+ */
 object UsageAccess {
+    /** Whether this build has screen time at all. */
+    const val OFFERED = true
+
+    fun source(context: Context, appLevel: suspend () -> Boolean): ScreenTimeSource? = UsageStatsScreenTime(context, appLevel)
+
     fun granted(context: Context): Boolean {
         val ops = context.getSystemService(AppOpsManager::class.java) ?: return false
         val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

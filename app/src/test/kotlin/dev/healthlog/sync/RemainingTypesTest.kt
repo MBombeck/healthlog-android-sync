@@ -202,7 +202,7 @@ class RemainingTypesTest {
 
     @Test
     fun `a 1_50 server is neither asked for the new types nor sent them`() {
-        val s = RecordKinds.select(RecordKinds.permissions(), server150)
+        val s = RecordKinds.select(RecordKinds.permissions(RecordKinds.all), server150)
         val names = s.kinds.map { it.name }
         newTypes.forEach { assertFalse(it, it in names) }
         // Nothing is reported missing for a type the server does not want.
@@ -219,14 +219,14 @@ class RemainingTypesTest {
 
     @Test
     fun `a 1_51 server gets every new type the user allowed`() {
-        val names = RecordKinds.select(RecordKinds.permissions(), server151).kinds.map { it.name }
+        val names = RecordKinds.select(RecordKinds.permissions(RecordKinds.all), server151).kinds.map { it.name }
         assertTrue(names.toString(), names.containsAll(newTypes))
     }
 
     @Test
     fun `an existing user who has not allowed the new types is told once, the rest syncs`() {
         val denied = newTypes.map { kind(it).readPermission }.toSet()
-        val s = RecordKinds.select(RecordKinds.permissions() - denied, server151)
+        val s = RecordKinds.select(RecordKinds.permissions(RecordKinds.all) - denied, server151)
         assertEquals(newTypes.toSet(), s.missing)
         assertTrue(s.kinds.any { it.name == "WeightRecord" })
         assertEquals(s.missing, SyncError.untold(s.missing, told = emptySet()))
@@ -238,11 +238,6 @@ class RemainingTypesTest {
         val s = RecordKinds.select(emptySet(), server151) { it.feature == null }
         assertFalse("SkinTemperatureRecord" in s.missing)
         assertTrue("HeightRecord" in s.missing)
-    }
-
-    @Test
-    fun `total energy is still never read`() {
-        assertFalse(RecordKinds.wanted(kind("TotalCaloriesBurnedRecord"), server151))
     }
 
     @Test

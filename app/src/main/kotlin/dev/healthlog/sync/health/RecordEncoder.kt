@@ -35,7 +35,6 @@ import androidx.health.connect.client.records.SexualActivityRecord
 import androidx.health.connect.client.records.SkinTemperatureRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
-import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.WheelchairPushesRecord
@@ -181,7 +180,6 @@ object RecordEncoder {
             is StepsRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
             is ActiveCaloriesBurnedRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
             is DistanceRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
-            is TotalCaloriesBurnedRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
             is FloorsClimbedRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
             is HydrationRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
             is WheelchairPushesRecord -> base.span(record.startTime, record.startZoneOffset, record.endTime, record.endZoneOffset)
@@ -361,7 +359,6 @@ object RecordEncoder {
         is StepsRecord -> r.startTime
         is ActiveCaloriesBurnedRecord -> r.startTime
         is DistanceRecord -> r.startTime
-        is TotalCaloriesBurnedRecord -> r.startTime
         is FloorsClimbedRecord -> r.startTime
         is WheelchairPushesRecord -> r.startTime
         is BasalMetabolicRateRecord -> r.time

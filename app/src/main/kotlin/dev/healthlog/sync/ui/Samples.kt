@@ -8,6 +8,7 @@ import dev.healthlog.sync.Status
 import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.health.Readiness
+import dev.healthlog.sync.health.RecordKind
 import dev.healthlog.sync.health.RecordKinds
 import dev.healthlog.sync.sync.Net
 import dev.healthlog.sync.sync.TypeProgress
@@ -85,6 +86,12 @@ object Samples {
     private fun Link(replaces: String? = null, problem: SyncApp.PairResult? = null) =
         LinkCard(SERVER, replaces, busy = false, problem = problem, onConnect = {}, onDrop = {})
 
+    @Composable
+    private fun Data(offered: List<RecordKind>?, problem: String? = null) = DataContent(
+        "healthlog.example.org", offered, RecordKinds.preset(offered.orEmpty(), off = emptySet(), granted = emptySet()), problem,
+        onContinue = {}, onRetry = {}, onPrivacy = {},
+    )
+
     val all = listOf(
         ScreenSample("01-pair-scan") { Pairing() },
         ScreenSample("02-pair-typed") { Pairing(SERVER, CODE) },
@@ -102,7 +109,7 @@ object Samples {
         ScreenSample("12-error-app-too-old") { Paired(synced.copy(lastError = SyncError.APP_TOO_OLD)) },
         ScreenSample("13-error-health-connect-missing") { HealthConnectGateContent(Readiness.INSTALL_OR_UPDATE, paired = false, MainActions()) },
         ScreenSample("14-disconnect-confirm") { Paired(confirm = true) },
-        ScreenSample("15-privacy") { PrivacyContent() },
+        ScreenSample("15-privacy") { PrivacyContent(onFull = {}) },
         ScreenSample("16-error-health-connect-outdated") { HealthConnectGateContent(Readiness.FEATURES_MISSING, paired = true, MainActions()) },
         ScreenSample("17-error-health-connect-unsupported") { HealthConnectGateContent(Readiness.UNSUPPORTED, paired = false, MainActions()) },
         ScreenSample("18-status-syncing") {
@@ -128,7 +135,7 @@ object Samples {
         },
         ScreenSample("26-pair-link-while-connected") { Paired(top = { Link(replaces = "https://old.example.org") }) },
         ScreenSample("27-status-choose-data") {
-            Paired(synced.copy(lastSuccessAt = null, backfillPending = true), p = nothingAllowed)
+            Paired(synced.copy(lastSuccessAt = null, backfillPending = true, agreed = false), p = nothingAllowed)
         },
         ScreenSample("28-error-permissions-gone") { Paired(monthsAgo, p = nothingAllowed.copy(hibernates = true), paused = 120 * 24) },
         ScreenSample("29-error-server-unreachable") { Paired(hoursAgo.copy(lastError = SyncError.SERVER_UNREACHABLE)) },
@@ -143,6 +150,8 @@ object Samples {
         ScreenSample("34-background-unused") { Paired(p = granted.copy(hibernates = true)) },
         ScreenSample("35-status-starting") { Paired(hoursAgo, work = Work(queued = true, startsNow = true)) },
         ScreenSample("36-pair-link-same-server") { Paired(top = { Link(replaces = SERVER) }) },
+        ScreenSample("37-choose-data") { Data(RecordKinds.all) },
+        ScreenSample("38-choose-data-no-answer") { Data(offered = null, problem = SyncError.SERVER_UNREACHABLE) },
     )
 }
 

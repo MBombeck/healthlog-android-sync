@@ -25,6 +25,8 @@
 
 HealthLog Sync is a small Android app that does one thing: it reads what you allow in Health Connect and sends it to the HealthLog server you run yourself, in a homelab, on a NAS or on a small VPS. There are no charts, no medications and no coach in it. To look at your data you use HealthLog on the web, which works well on a phone too. Think of it as a feeder, not a second HealthLog.
 
+HealthLog Sync is not a medical device and does not diagnose, treat, cure, or prevent any medical condition. Please ask a healthcare professional for medical advice, diagnosis or treatment.
+
 On Android, Health Connect is where Samsung Health, Withings, Oura, Garmin, Fitbit, blood pressure and glucose apps put their data. Reading Health Connect gets you roughly what HealthKit gives the [iOS app](https://github.com/MBombeck/healthlog-ios).
 
 ## Screens
@@ -50,7 +52,7 @@ The newest build is always at the same address:
 
 Releases from v0.1.1 on carry a **signed release build**, so a newer release installs over an older one and keeps your pairing. The v0.1.0 preview was a debug build with a throwaway key; if you installed that one, uninstall it once and pair again.
 
-A Google Play version follows later. Play re-signs apps with Google's key, so the GitHub APK and the Play version can't update each other; pick one.
+A Google Play version follows later, without screen time. Play re-signs apps with Google's key, so the GitHub APK and the Play version can't update each other; pick one.
 
 ## Requirements
 
@@ -75,13 +77,13 @@ Without the Play Store (for example a custom ROM without Google apps) there is n
 
 In HealthLog on the web, open Settings, Integrations, and choose to connect an Android device. The server shows a QR code, valid for ten minutes; scan it with the phone's camera and the app opens and asks whether to connect to that server, named by its host. Any web page can open such a link, so check the name; nothing is sent before you tap Connect. On a phone that is already connected it says that the new connection replaces the old one, also for another account on the same server. You can also type the address and the code. No password ever touches the app. The token the app gets can read the sync state and send batches, nothing else. It lasts a year, and every sync near its end moves that out, so a phone in use never expires. Disconnecting the phone in HealthLog's settings stops it at once.
 
-Then the app opens Health Connect, where you choose the data types; the first sync starts once you have. It also asks for two extra permissions, and says why: reading in the background (so it syncs without being opened) and reading your history (so the first run brings over more than the last 30 days).
+Then the app says what it will do: which data goes to which server, that it happens about once an hour with the app closed too, and that the first run brings your whole history. Below that you pick the groups: activity and workouts, body and vitals, sleep and mindfulness, food and water, and, on its own and off until you switch it on, cycle and sexual activity. Only what your server takes is offered. "Continue to Health Connect" then opens Health Connect, which asks for the types in the groups you left on and for two extra permissions: reading in the background and reading your history. No health data is read before that button, also when the phone still has the permissions from an earlier connection. "Choose data" in the access card opens the same screen later; a group you switch off there is no longer read, even if Health Connect would still allow it.
 
 ## What it syncs
 
 What the server takes, and it says so in its sync state, so the app needs no update when that list grows on the server side: weight, body fat and lean mass, blood pressure, resting heart rate, HRV (RMSSD), oxygen saturation, respiratory rate, blood glucose, body temperature and VO2 max as readings; heart rate as a series; sleep with its stages; exercise sessions; steps, active energy and distance as day totals. From HealthLog 1.50.0 on, also hydration as a day total (litres), menstruation flow and period records, which become cycle days, body water and bone mass, mindfulness sessions, meals with their nutrients, and floors climbed as a day total. From HealthLog 1.51.0 on, also intermenstrual bleeding, basal body temperature, ovulation tests, cervical mucus and sexual activity, which land on the day's cycle log; skin temperature, which becomes the night's deviation from the wearable's baseline; height, which fills an empty profile height; and resting energy and wheelchair pushes as day totals. An older server is not asked for these, so the app reads them only once the server lists them.
 
-Also from HealthLog 1.51.0 on, each workout brings its energy, distance, steps, elevation gained, heart rate (lowest, mean, highest), pause time and heart-rate curve, and its GPS track when your server says it keeps routes and you allow it. Health Connect gives a track to another app only while that app is open, and only with your permission: the app keeps a list of the workouts whose track is still to come, shows a card with their number, and "Allow" opens Health Connect's own dialog, where you can share this one route or all of them. With all allowed, the tracks of workouts synced in the background go out the next time you open the app. Workouts synced before are read once more the first time the app meets such a server, so they get their detail too. Heart rate, energy and distance often reach Health Connect after the workout itself, so the app looks at each workout again for two days and sends it once more when they have changed. Every reading also says how it was recorded (automatically, by you, or during an activity), and sleep, workouts and mindfulness sessions keep their title and note. Oxygen saturation older than 90 days goes out as hourly means, like heart rate, and batches go compressed.
+Also from HealthLog 1.51.0 on, each workout brings its energy, distance, steps, elevation gained, heart rate (lowest, mean, highest), pause time and heart-rate curve, and its GPS track when your server says it keeps routes and you allow it. Health Connect gives a track to another app only while that app is open, and only with your permission: the app keeps a list of the workouts whose track is still to come, shows a card with their number, and "Allow" opens Health Connect's own dialog, where you can share this one route or all of them. With all allowed, the tracks of workouts synced in the background go out the next time you open the app. Workouts synced before are read once more the first time the app meets such a server, so they get their detail too, and once more when you later allow one of the types that detail is read from. Heart rate, energy and distance often reach Health Connect after the workout itself, so the app looks at each workout again for two days and sends it once more when they have changed. Every reading also says how it was recorded (automatically, by you, or during an activity), and sleep, workouts and mindfulness sessions keep their title and note. Oxygen saturation older than 90 days goes out as hourly means, like heart rate, and batches go compressed.
 
 - The first run reads your full history in small steps that survive restarts. It takes turns: the latest week of every data type first, then the week before for every type, and so on, so recent days are complete long before the oldest data has arrived. The status shows that a sync is running and how many data types are done. If you start it from the app, it runs as a foreground service with a notification, so it keeps going when you close the app.
 - If you allow the history only later, the next run reads what is older than the last 30 days, without starting over.
@@ -90,13 +92,15 @@ Also from HealthLog 1.51.0 on, each workout brings its energy, distance, steps, 
 - Every record says where it came from: the app that wrote it, the kind of device and, when Health Connect knows them, the device's maker and model. Maker and model only go to a server that announces it takes them. Day totals have no single origin, because Health Connect merges the apps.
 - Hydration goes out the same way, one total per local day. When a change or a deletion leaves a day without any water, the app sends 0 for it, so the day is cleared on the server too. The server stores it only while its Nutrients module is on, and cycle days only while cycle tracking is on.
 - A server only gets what it lists in its sync state, so an older one is never sent a type it can't take. After a server update the next run picks the new types up, history included. A type the server stops listing, for instance while its module is off, is forgotten; when the server lists it again, its history is read from the start.
-- If you leave a data type out in Health Connect that the server takes, everything else still syncs. The app tells you once per type, not on every run; the access card shows the count.
+- If you leave a data type out in Health Connect that the server takes, everything else still syncs. The app tells you once per type, not on every run; the access card counts the types your server takes in the groups you left on. A group switched off in the app is your choice and never reported as missing.
 - The server decides how records map into HealthLog. When that mapping changes, the app doesn't need an update.
 - The app reads. It never writes to Health Connect. Exercise routes (GPS tracks) are fetched only for a server that says it keeps them, and only once you allow them.
 
 ## Screen time
 
-When the server takes screen time (the HealthLog module is on), the app shows a "Screen time" card. It stays off until you allow usage access in Android's settings; everything else syncs without it. Once allowed, each day goes out as one total: minutes in front, minutes after 21:00, unlocks, and minutes per app category. Launchers and the system UI are left out. App names and packages go along only with "Include app names" switched on; switching it off sends the last week again without them.
+Only in the APK from GitHub. Google Play reserves a view of the installed apps for an app's main purpose, so the Play build has no screen time and asks for neither usage access nor the list of apps.
+
+When the server takes screen time, the app shows a "Screen time" card. It stays off until you allow usage access in Android's settings; everything else syncs without it. Once allowed, each day goes out as one total: minutes in front, minutes after 21:00, unlocks, and minutes per app category. Launchers and the system UI are left out. App names and packages go along only with "Include app names" switched on; switching it off sends the last week again without them.
 
 Android keeps its usage events for about a week, so the first sync brings over the last seven days and no more. Today is sent on every run and overwritten on the server. The figures are counted from Android's usage events and can differ a little from Digital Wellbeing, which has rules of its own.
 
@@ -112,7 +116,7 @@ When something only you can fix happens (the server revoked the token, a permiss
 
 ## Privacy
 
-Your data goes from Health Connect to the server you paired with, over HTTPS, and nowhere else. The app has no analytics, no ads, no crash reporting, no Google Play services and no Firebase. The developer receives nothing.
+Your data goes from Health Connect to the server you paired with, over HTTPS, and nowhere else. The app has no analytics, no ads, no crash reporting, no Google Play services and no Firebase, and it sends nothing to the developer. [docs/privacy.md](docs/privacy.md) is the full privacy policy and names everything the app sends; a test compares it with the code.
 
 The access token is narrow: it can send Health Connect data and read the sync settings, nothing more. It is stored encrypted with a key that lives in the Android Keystore and never leaves the phone. Revoke it in HealthLog under Settings at any time. Disconnecting in the app deletes the token, its key and the local sync progress; data already on your server stays there.
 
@@ -128,7 +132,10 @@ cd healthlog-android-sync
 ./gradlew testGithubDebugUnitTest   # unit tests
 ./gradlew lintGithubDebug           # lint
 ./gradlew assembleGithubDebug       # app/build/outputs/apk/github/debug/app-github-debug.apk
+./gradlew bundlePlayRelease         # app/build/outputs/bundle/playRelease/app-play-release.aab
 ```
+
+There are two builds from the same code. `github` is the APK on the releases page. `play` is for Google Play and leaves out what Play's rules don't allow: screen time and the direct dialog for the battery exemption, for which it opens the system's list. The store texts are in [`play/`](play), and [`play/permissions.md`](play/permissions.md) has the reason for every permission.
 
 The debug build installs next to a release build and allows plain HTTP, so an emulator can talk to a local server at `http://10.0.2.2:3000`.
 
@@ -136,14 +143,14 @@ A release build is signed when these environment variables are set, and unsigned
 
 ```sh
 SIGNING_STORE_FILE=/path/to/release.jks SIGNING_STORE_PASSWORD=... \
-SIGNING_KEY_ALIAS=... SIGNING_KEY_PASSWORD=... ./gradlew assembleRelease
+SIGNING_KEY_ALIAS=... SIGNING_KEY_PASSWORD=... ./gradlew assembleGithubRelease
 ```
 
 The Gradle wrapper JAR is the official one; CI checks it against Gradle's published checksums on every run.
 
 ## Releases
 
-A tag `vX.Y.Z` on `main` starts the [release workflow](.github/workflows/release.yml). It runs the unit tests, builds the APK, and attaches `healthlog-sync.apk` and `healthlog-sync.apk.sha256` to the GitHub release of that tag, which becomes the latest release. The file name stays the same from release to release, so the download link above never changes. With the signing secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) in place it builds the signed release APK; without them, the debug preview described above.
+A tag `vX.Y.Z` on `main` starts the [release workflow](.github/workflows/release.yml). It runs the unit tests, builds the APK, and attaches `healthlog-sync.apk` and `healthlog-sync.apk.sha256` to the GitHub release of that tag, which becomes the latest release. The file name stays the same from release to release, so the download link above never changes. With the signing secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) in place it builds the signed release APK; without them, the debug preview described above. A signed run also keeps the bundle for Google Play as a workflow artifact; it is not attached to the release.
 
 ## How it works
 

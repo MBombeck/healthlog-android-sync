@@ -1,5 +1,6 @@
 package dev.healthlog.sync
 
+import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.records.ExerciseRoute
 import androidx.health.connect.client.records.ExerciseRouteResult
 import androidx.health.connect.client.records.ExerciseSegment
@@ -13,6 +14,8 @@ import dev.healthlog.sync.api.WireRecord
 import dev.healthlog.sync.api.WireSample
 import dev.healthlog.sync.api.WireWorkoutTotals
 import dev.healthlog.sync.health.ChangesPage
+import dev.healthlog.sync.health.DataGroup
+import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.HealthSource
 import dev.healthlog.sync.health.RecordEncoder
 import dev.healthlog.sync.health.RecordKind
@@ -30,6 +33,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.reflect.Proxy
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -62,6 +66,30 @@ class WorkoutDetailTest {
         assertEquals(start.plusSeconds(2_999).toString(), route.last().time)
         assertEquals(100.0, route.first().alt!!, 0.0)
         assertEquals(RecordEncoder.MAX_WORKOUT_POINTS, RecordEncoder.sampleCount(record))
+    }
+
+    /** A Health Connect that refuses every read and keeps count of what it was asked. */
+    private val asked = mutableListOf<String>()
+    private val refusing = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(HealthConnectClient::class.java)) { _, method, _ ->
+        asked += method.name
+        throw SecurityException("not allowed")
+    } as HealthConnectClient
+
+    @Test
+    fun `a workout is not read for a type of a group the user switched off`() = runTest {
+        val session = SourceRecord(RecordEncoder.encode(exercise, run())!!)
+        assertEquals(session, HealthConnectSource(refusing).workoutDetail(session))
+        assertEquals(5, asked.count { it == "aggregate" })
+        assertEquals(1, asked.count { it == "readRecords" })
+
+        asked.clear()
+        val body = RecordKinds.all.filter { it.group == DataGroup.BODY }.map { it.type }.toSet()
+        HealthConnectSource(refusing, leftOut = body).workoutDetail(session)
+        assertEquals(listOf("aggregate", "aggregate", "aggregate", "aggregate"), asked)
+
+        asked.clear()
+        HealthConnectSource(refusing, leftOut = RecordKinds.all.filter { it.inWorkouts }.map { it.type }.toSet()).workoutDetail(session)
+        assertEquals(emptyList<String>(), asked)
     }
 
     @Test
@@ -194,6 +222,43 @@ class WorkoutDetailTest {
         sent.clear()
         engine.run(listOf(exercise), new, now.plusSeconds(3600))
         assertTrue(sent.flatMap { it.records }.isEmpty())
+    }
+
+    @Test
+    fun `a type of the detail that can be read only later brings the workouts once more`() = runTest {
+        val source = History(listOf(SourceRecord(RecordEncoder.encode(exercise, run())!!)))
+        val done = TypeState(changesToken = "t", backfillDone = true, counted = true, stored = 1)
+        val now = start.plus(Duration.ofDays(1))
+        val server = StateResponse(wantedTypes = listOf(exercise.name), capabilities = listOf("workout-detail"))
+        suspend fun InMemorySyncStore.sent(readable: Set<String>, kinds: List<RecordKind> = listOf(exercise)): List<String> {
+            val sent = mutableListOf<Batch>()
+            SyncEngine(source, this, { sent += it; null }, { now }, ZoneOffset.UTC).run(kinds, server, now.plusSeconds(3600), workoutTypes = readable)
+            return sent.flatMap { it.records }.map { it.id }
+        }
+        val steps = setOf("StepsRecord")
+        val all = steps + "ElevationGainedRecord" + "HeartRateRecord"
+
+        // Connected before the server took the climb, so nobody was asked for it; allowed after the update.
+        val store = InMemorySyncStore().apply { save(exercise.name, done) }
+        assertEquals(listOf(uuid), store.sent(steps))
+        assertEquals(emptyList<String>(), store.sent(steps))
+        assertEquals(listOf(uuid), store.sent(steps + "ElevationGainedRecord"))
+        // The group with the heart rate off, then on.
+        assertEquals(listOf(uuid), store.sent(all))
+        assertEquals(emptyList<String>(), store.sent(all))
+        assertEquals(emptyList<String>(), store.sent(all - "HeartRateRecord"))
+        assertEquals(listOf(uuid), store.sent(all))
+        // The workouts themselves off and on again: nothing went out without its detail meanwhile.
+        assertEquals(emptyList<String>(), store.sent(setOf("HeartRateRecord"), kinds = emptyList()))
+        assertEquals(emptyList<String>(), store.sent(all))
+
+        // Read by a version that did not keep the types: what is allowed now is taken as known.
+        val older = InMemorySyncStore().apply {
+            save(exercise.name, done)
+            save(SyncEngine.WORKOUT_DETAIL_STATE, TypeState(backfillDone = true))
+        }
+        assertEquals(emptyList<String>(), older.sent(steps))
+        assertEquals(listOf(uuid), older.sent(all))
     }
 
     @Test

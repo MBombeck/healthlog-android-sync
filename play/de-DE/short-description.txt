@@ -1,0 +1,1 @@
+Schickt deine Health-Connect-Daten an deinen eigenen HealthLog-Server.

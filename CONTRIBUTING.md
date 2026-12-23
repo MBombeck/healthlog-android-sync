@@ -10,9 +10,10 @@ You need JDK 17 and the Android SDK with platform 36. Gradle and every library v
 ./gradlew testGithubDebugUnitTest   # unit tests
 ./gradlew lintGithubDebug           # lint, errors fail the build
 ./gradlew assembleGithubDebug assembleGithubRelease
+./gradlew testPlayDebugUnitTest lintPlayDebug bundlePlayRelease   # the build for Google Play
 ```
 
-CI runs the same three steps on every pull request and every push to `main`. A pull request is merged only when CI is green.
+CI runs the same steps on every pull request and every push to `main`. A pull request is merged only when CI is green.
 
 The sync logic is written against the `HealthSource` interface, so the engine is tested with a fake and needs no device or emulator. New behaviour in `sync/`, `api/` or `health/` comes with a unit test that fails when the rule it checks is broken. A bug fix comes with a regression test that fails without the fix.
 
@@ -22,7 +23,7 @@ For a run on a device, the debug build (`dev.healthlog.sync.debug`) installs nex
 
 The app is a feeder. It reads Health Connect and hands records to the server with their id, origin and time zone; the server decides what they mean. Changes that move mapping logic into the app, add screens beyond pairing, status and permissions, or add a dependency need a good reason and an issue first.
 
-Every Health Connect permission must be one the app actually uses, because each one has to be justified in the Play declaration.
+Every Health Connect permission must be one the app actually uses, because each one has to be justified in the Play declaration. A new one needs its reason in `play/permissions.md`, and whatever a change sends has to be named in `docs/privacy.md`; tests compare both with the code.
 
 ## Dependencies
 

@@ -141,9 +141,16 @@ class SyncEngine(
     /**
      * [history] says whether the user allowed reading further back than 30
      * days; without it Health Connect refuses a read that reaches further, or
-     * leaves the older records out without saying so.
+     * leaves the older records out without saying so. [workoutTypes] are the
+     * types a workout's detail can be read from, see [rereadWorkouts].
      */
-    suspend fun run(kinds: List<RecordKind>, server: StateResponse, deadline: Instant, history: Boolean = true): RunResult {
+    suspend fun run(
+        kinds: List<RecordKind>,
+        server: StateResponse,
+        deadline: Instant,
+        history: Boolean = true,
+        workoutTypes: Set<String> = emptySet(),
+    ): RunResult {
         sentRecords = 0; sentAggregates = 0; sentDeletes = 0
         working.clear()
         answered.clear()
@@ -155,7 +162,7 @@ class SyncEngine(
         forgetUnlisted(server)
         settleHistories()
         healNutrition(server)
-        rereadWorkouts(server)
+        rereadWorkouts(kinds, server, workoutTypes)
         followed = store.load(WORKOUT_FOLLOW_STATE)
         val started = clock()
         val skip = server.skipPackages.toSet()
@@ -297,19 +304,26 @@ class SyncEngine(
 
     /**
      * Reads the workout history again, once, when the server first takes a
-     * session's sums, curve and route (`workout-detail`, HealthLog 1.51).
-     * Sessions sent before went out bare, and Health Connect hands a session
-     * over again only when it changes, so without this they would keep only
-     * their sport and times. The server finds each stored session by its id
-     * and fills in the detail. It also finds the sessions whose GPS track is
-     * still to come. [WORKOUT_DETAIL_STATE] remembers that it ran.
+     * session's sums, curve and route (`workout-detail`, HealthLog 1.51), and
+     * once more whenever a type they are read from joins the [readable] ones:
+     * the climb, say, which nobody is asked for before the server takes it, or
+     * the heart rate after its group was off. Sessions sent before went out
+     * without it, and Health Connect hands a session over again only when it
+     * changes. The server finds each stored session by its id, fills in the
+     * detail and keeps what a session does not mention. It also finds the
+     * sessions whose GPS track is still to come. [WORKOUT_DETAIL_STATE]
+     * remembers what could be read; a run without workouts leaves it alone.
      */
-    private suspend fun rereadWorkouts(server: StateResponse) {
-        if (!server.takesWorkoutDetail) return
-        if (store.load(WORKOUT_DETAIL_STATE).backfillDone) return
-        val st = store.load(RecordEncoder.EXERCISE)
-        if (st != TypeState()) store.save(RecordEncoder.EXERCISE, st.again(dayAfter(clock())).uncounted())
-        store.save(WORKOUT_DETAIL_STATE, TypeState(backfillDone = true))
+    private suspend fun rereadWorkouts(kinds: List<RecordKind>, server: StateResponse, readable: Set<String>) {
+        if (!server.takesWorkoutDetail || kinds.none { it.name == RecordEncoder.EXERCISE }) return
+        val mark = store.load(WORKOUT_DETAIL_STATE)
+        val known = mark.detailTypes ?: readable
+        if (!mark.backfillDone || !known.containsAll(readable)) {
+            val st = store.load(RecordEncoder.EXERCISE)
+            if (st != TypeState()) store.save(RecordEncoder.EXERCISE, st.again(dayAfter(clock())).uncounted())
+        }
+        val now = TypeState(backfillDone = true, detailTypes = readable)
+        if (mark != now) store.save(WORKOUT_DETAIL_STATE, now)
     }
 
     /**
@@ -627,24 +641,24 @@ class SyncEngine(
     /**
      * Hands a session with its detail to the batcher. Once the server has it,
      * [noteSent] remembers what it went with and whether its track is still to
-     * come. While the account keeps no tracks, the track stays on the phone. A
-     * server that does not say whether it does gets the track a read happens to
-     * bring, and the workout stays on the list.
+     * come. A track leaves the phone only for a server that says it keeps
+     * them ([StateResponse.takesRoutes]); until then the workout stays on the
+     * list.
      */
     private suspend fun addSession(full: SourceRecord, ctx: Ctx): List<WireRecord> {
         val shared = sharedRoutes[full.wire.id]
         val session = when {
-            full.wire.route != null && ctx.server.storesRoutes == false -> full.withRoute(null)
-            full.routeWithheld && shared != null && ctx.server.takesRoutes -> full.withRoute(shared)
+            !ctx.server.takesRoutes -> if (full.wire.route == null) full else full.withRoute(null)
+            full.routeWithheld && shared != null -> full.withRoute(shared)
             else -> full
         }
         val parts = ctx.batcher.add(session)
-        if (sentSessions.isEmpty()) ctx.batcher.afterSent { noteSent(ctx.server.takesRoutes) }
+        if (sentSessions.isEmpty()) ctx.batcher.afterSent { noteSent() }
         sentSessions += session
         return parts
     }
 
-    private suspend fun noteSent(keepsRoutes: Boolean) {
+    private suspend fun noteSent() {
         val now = clock()
         val sessions = followed.sessions.toMutableMap()
         val routes = followed.openRoutes.toMutableMap()
@@ -652,9 +666,8 @@ class SyncEngine(
             val id = session.wire.id
             val start = session.wire.startTime?.let(Instant::parse) ?: continue
             if (start >= now.minus(FOLLOW_FOR)) sessions[id] = SentSession(detailHash(session), now.toEpochMilli())
-            val track = session.wire.route != null
-            if (session.routeWithheld || (track && !keepsRoutes)) routes[id] = start.toEpochMilli() else routes -= id
-            if (track && keepsRoutes) sharedRoutes.remove(id)
+            if (session.routeWithheld) routes[id] = start.toEpochMilli() else routes -= id
+            if (session.wire.route != null) sharedRoutes.remove(id)
         }
         sentSessions.clear()
         follow(followed.copy(sessions = sessions, openRoutes = routes))
@@ -892,7 +905,7 @@ class SyncEngine(
 
         /**
          * Where the store keeps that the workout history was read again for
-         * `workout-detail` ([rereadWorkouts]). Named anew when the app began to
+         * `workout-detail`, and from which types ([rereadWorkouts]). Named anew when the app began to
          * keep a list of open GPS tracks, so a history read before that is read
          * once more to fill it.
          */

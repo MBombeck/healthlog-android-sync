@@ -118,7 +118,7 @@ class ConnectionNoticeTest {
     fun `a new pairing keeps the settings, drops the old outcome, and an old run says nothing about it`() = runBlocking {
         state.setWifiOnly(true)
         state.setScreenTimeApps(true)
-        state.recordImportTypes(setOf("WeightRecord"))
+        state.recordImportTypes(pairing, setOf("WeightRecord"))
         state.putOff("MAKER")
         state.recordSuccess(at = hour, sent = 5, backfillPending = false, dropped = 2)
         fails(SyncError.SERVER, 2)

@@ -1,10 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!--
         GitHub build only: the battery card opens the system dialog that
         exempts the app in one tap instead of the full list. Play allows this
-        only where periodic sync is not the app's purpose, so a Play build
+        only where periodic sync is not the app's purpose, so the Play build
         leaves it out.
     -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!--
+        GitHub build only: screen time. Special access the user grants in
+        Settings > Apps > Special app access > Usage access; the app works
+        without it. Play reserves a view of the installed apps for an app's
+        main purpose, so the Play build has neither this nor the queries.
+    -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+
+    <queries>
+        <!--
+            Home screens are left out of the screen time, and apps with a
+            launcher icon give their category (and name, with that switch on).
+        -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
 </manifest>

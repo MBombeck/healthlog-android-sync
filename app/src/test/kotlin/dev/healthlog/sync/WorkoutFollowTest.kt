@@ -267,12 +267,12 @@ class WorkoutFollowTest {
     }
 
     @Test
-    fun `a server that does not say whether it keeps tracks is sent what a read brings, and the list stays`() = runTest {
+    fun `a server that does not say whether it keeps tracks is sent none, and the list stays`() = runTest {
         val silent = server.copy(storesRoutes = null)
         assertFalse(silent.takesRoutes)
         val watch = Watch().apply { inFront = true; add("run", now.minus(Duration.ofDays(3)), withTrack = true) }
         val store = paired()
-        assertEquals(track, run(watch, store, silent).single().route)
+        assertNull(run(watch, store, silent).single().route)
         assertEquals(setOf("run"), store.openRoutes())
         assertTrue(run(watch, store, silent).isEmpty())
 

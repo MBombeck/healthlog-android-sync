@@ -15,7 +15,7 @@ sealed interface Standing {
     /** [code] is one of [SyncError]. */
     data class Problem(val code: String) : Standing
 
-    /** Paired, and nothing allowed in Health Connect yet. */
+    /** Paired, and the user has not agreed to what goes where yet, or allowed nothing in Health Connect. */
     data object ChooseData : Standing
     data object Running : Standing
     data object Starting : Standing
@@ -44,11 +44,13 @@ sealed interface Standing {
             // Screen time alone will do for a user who never chose more.
             val screenTime = perms.usageAccess && s.screenTimeWanted
             val nothingAllowed = perms.checked && !anyType && (!screenTime || SyncWorker.accessLost(anyType, s.healthRead))
+            // Permissions the last connection left count for nothing before the user has agreed to this one.
+            val unasked = !s.agreed && (anyType || !screenTime)
             val needsUser = code in SyncError.needsUser
             return when {
                 // Never allowed anything since pairing is a step to take; taken back later is a
                 // problem. What the first run met on its way to the server comes after that step.
-                SyncWorker.awaitsGrant(!nothingAllowed, s.lastSuccessAt) && (!needsUser || wayOut(code!!) == Way.PERMISSIONS) -> ChooseData
+                (unasked || SyncWorker.awaitsGrant(!nothingAllowed, s.lastSuccessAt)) && (!needsUser || wayOut(code!!) == Way.PERMISSIONS) -> ChooseData
                 needsUser -> Problem(code!!)
                 nothingAllowed -> Problem(SyncError.NO_PERMISSION)
                 work.running -> Running

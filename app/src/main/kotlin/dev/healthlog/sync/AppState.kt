@@ -247,6 +247,7 @@ class AppState(private val context: Context) {
         val agreed = intPreferencesKey("agreed")
         val usefulTypes = stringSetPreferencesKey("useful_types")
         val groupsOff = stringSetPreferencesKey("groups_off")
+        val importHeldUntil = longPreferencesKey("import_held_until")
     }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -506,6 +507,18 @@ class AppState(private val context: Context) {
             it[Keys.backfillTotal] = total
         }
     }
+
+    /** The first import stays out of the foreground until [until], or until the user opens the app or syncs; see [releaseImport]. */
+    suspend fun holdImport(until: Long = Long.MAX_VALUE) {
+        context.appDataStore.edit { it[Keys.importHeldUntil] = until }
+    }
+
+    suspend fun releaseImport() {
+        context.appDataStore.edit { it.remove(Keys.importHeldUntil) }
+    }
+
+    suspend fun importHeld(now: Long = System.currentTimeMillis()): Boolean =
+        now < (context.appDataStore.data.first()[Keys.importHeldUntil] ?: 0)
 
     suspend fun wifiOnly(): Boolean = context.appDataStore.data.first()[Keys.wifiOnly] == 1
 

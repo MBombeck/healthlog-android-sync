@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- One notification for problems only the user can fix (token revoked, permission withdrawn). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- The first import, when the user starts it, runs as a dataSync foreground service. -->
+    <!-- The first import runs as a dataSync foreground service, which the user can pause in its notification. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!--
@@ -129,7 +129,7 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- The hourly run after an app update. -->
+        <!-- "Pause" in the notification of the first import, and the hourly run after an app update. -->
         <receiver
             android:name=".sync.SyncReceiver"
             android:exported="false">

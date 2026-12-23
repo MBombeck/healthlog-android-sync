@@ -120,6 +120,19 @@ class StandingTest {
     }
 
     @Test
+    fun `before the user has agreed the card asks, whatever the phone still allows from the last connection`() {
+        val fresh = synced.copy(lastSuccessAt = null, agreed = false)
+        assertEquals(Standing.ChooseData, standing(s = fresh))
+        assertEquals(Standing.ChooseData, standing(work = running, s = fresh))
+        for (code in SyncError.transient) assertEquals(code, Standing.ChooseData, standing(code, s = fresh))
+        assertEquals(Standing.Problem(SyncError.UNAUTHORIZED), standing(SyncError.UNAUTHORIZED, s = fresh))
+        // Screen time has a consent of its own and goes out meanwhile; health data that is allowed still waits.
+        val sending = synced.copy(agreed = false, screenTimeWanted = true)
+        assertEquals(Standing.Idle, standing(perms = none.copy(usageAccess = true), s = sending))
+        assertEquals(Standing.ChooseData, standing(perms = allowed.copy(usageAccess = true), s = sending))
+    }
+
+    @Test
     fun `Sync now is never offered for what the user has to fix first`() {
         for (code in SyncError.needsUser) assertNotEquals(code, Way.SYNC, wayOut(code))
         assertEquals(Way.PERMISSIONS, wayOut(SyncError.NO_PERMISSION))

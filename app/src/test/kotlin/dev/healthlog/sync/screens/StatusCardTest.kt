@@ -109,12 +109,12 @@ class StatusCardTest {
     fun `right after pairing the card asks for the data instead of showing an error`() {
         var opened = 0
         val nothing = perms.copy(grantedTypes = 0, background = false, history = false, checked = true)
-        show(afterDrop.copy(lastError = null), nothing, actions = MainActions(onPermissions = { opened++ }))
+        show(afterDrop.copy(lastError = null), nothing, actions = MainActions(onChooseData = { opened++ }))
         compose.onNodeWithText("Choose your data").assertExists()
         compose.onNodeWithText("No data allowed").assertDoesNotExist()
         compose.onNodeWithText("Sync now").assertDoesNotExist()
         // One button for it, not one per card.
-        compose.onNodeWithText("Choose in Health Connect").performClick()
+        compose.onNodeWithText("Choose data").performClick()
         assertEquals(1, opened)
     }
 
@@ -122,9 +122,9 @@ class StatusCardTest {
     fun `permissions taken back later are an error with the way to them`() {
         var opened = 0
         val nothing = perms.copy(grantedTypes = 0, background = false, history = false, checked = true)
-        show(hoursAgo, nothing, actions = MainActions(onPermissions = { opened++ }))
+        show(hoursAgo, nothing, actions = MainActions(onChooseData = { opened++ }))
         compose.onNodeWithText("No data allowed").assertExists()
-        compose.onNodeWithText("Choose in Health Connect").performClick()
+        compose.onNodeWithText("Choose data").performClick()
         assertEquals(1, opened)
     }
 

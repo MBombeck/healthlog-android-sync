@@ -15,7 +15,7 @@ concurrency:
 jobs:
   apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -45,7 +45,7 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
 
-      - name: Build signed release APK
+      - name: Build signed release APK and Play bundle
         if: steps.signing.outputs.present == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -55,7 +55,7 @@ jobs:
         run: |
           export SIGNING_STORE_FILE="$RUNNER_TEMP/release.jks"
           echo "$KEYSTORE_BASE64" | base64 --decode > "$SIGNING_STORE_FILE"
-          ./gradlew --no-daemon testGithubReleaseUnitTest assembleGithubRelease \
+          ./gradlew --no-daemon testGithubReleaseUnitTest testPlayReleaseUnitTest assembleGithubRelease bundlePlayRelease \
             -PversionName="${{ steps.version.outputs.name }}" -PversionCode="${{ steps.version.outputs.code }}"
           rm -f "$SIGNING_STORE_FILE"
           cp app/build/outputs/apk/github/release/app-github-release.apk healthlog-sync.apk
@@ -108,4 +108,15 @@ jobs:
           path: |
             healthlog-sync.apk
             healthlog-sync.apk.sha256
+          retention-days: 30
+
+      # For the upload to Google Play by hand. Not part of the GitHub release,
+      # where nobody can install it.
+      - name: Upload Play bundle as workflow artifact
+        if: steps.signing.outputs.present == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: healthlog-sync-play-${{ steps.version.outputs.name }}
+          path: app/build/outputs/bundle/playRelease/app-play-release.aab
+          if-no-files-found: error
           retention-days: 30

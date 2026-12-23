@@ -392,14 +392,14 @@ class RecordEncoderTest {
 
     @Test
     fun `the new types are read once the server lists them`() {
-        val names = RecordKinds.select(RecordKinds.permissions(), serverWithNewTypes).kinds.map { it.name }
+        val names = RecordKinds.select(RecordKinds.permissions(RecordKinds.all), serverWithNewTypes).kinds.map { it.name }
         assertEquals((newTypes + listOf("FloorsClimbedRecord", "StepsRecord", "WeightRecord")).sorted(), names.sorted())
     }
 
     @Test
     fun `a new type the user has not allowed is left out and named once, the rest syncs`() {
         val denied = listOf("NutritionRecord", "BoneMassRecord", "FloorsClimbedRecord").map { kind(it).readPermission }.toSet()
-        val s = RecordKinds.select(RecordKinds.permissions() - denied, serverWithNewTypes)
+        val s = RecordKinds.select(RecordKinds.permissions(RecordKinds.all) - denied, serverWithNewTypes)
         val names = s.kinds.map { it.name }
 
         assertEquals(listOf("BodyWaterMassRecord", "MindfulnessSessionRecord", "StepsRecord", "WeightRecord"), names.sorted())
@@ -432,7 +432,7 @@ class RecordEncoderTest {
         val names = RecordKinds.all.map { it.name }
         assertEquals(names.size, names.toSet().size)
         RecordKinds.all.forEach { assertTrue(it.readPermission.startsWith("android.permission.health.READ_")) }
-        assertTrue(RecordKinds.permissions().contains(RecordKinds.BACKGROUND))
+        assertTrue(RecordKinds.permissions(RecordKinds.all).contains(RecordKinds.BACKGROUND))
         RecordEncoder.SUPPORTED.forEach { assertTrue(it, RecordKinds.byName(it) != null) }
     }
 }

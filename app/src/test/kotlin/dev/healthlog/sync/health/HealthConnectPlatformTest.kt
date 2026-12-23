@@ -46,10 +46,8 @@ class HealthConnectPlatformTest {
     /** Each health permission has to be explained to Google Play, so one nobody uses is as wrong as a missing one. */
     @Test
     fun declaresExactlyTheHealthPermissionsItUses() {
-        // The sums and the curve of a workout, see HealthConnectSource.workoutDetail.
-        val inWorkouts = setOf("ActiveCaloriesBurnedRecord", "DistanceRecord", "StepsRecord", "ElevationGainedRecord", "HeartRateRecord")
         val used = RecordKinds.all.filter {
-            RecordEncoder.supports(it) || HealthConnectSource.dailyMetric(it) != null || it.name in inWorkouts
+            RecordEncoder.supports(it) || HealthConnectSource.dailyMetric(it) != null || it.inWorkouts
         }
         assertEquals("types nothing reads", emptyList<String>(), (RecordKinds.all - used.toSet()).map { it.name })
         val declared = MergedManifest.permissions.filter { it.startsWith("android.permission.health.") }
@@ -105,7 +103,7 @@ class HealthConnectPlatformTest {
     @Test
     fun permissionRequestGoesToTheRightHealthConnect() {
         val intent = PermissionController.createRequestPermissionResultContract()
-            .createIntent(context, RecordKinds.permissions())
+            .createIntent(context, RecordKinds.permissions(RecordKinds.all))
         if (playStoreApp) {
             assertEquals("androidx.health.ACTION_REQUEST_PERMISSIONS", intent.action)
             assertEquals(HealthConnectGate.PROVIDER, intent.`package`)

@@ -27,13 +27,12 @@ import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.api.ApiException
 import dev.healthlog.sync.api.BatchRequest
-import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.health.HealthConnectErrors
 import dev.healthlog.sync.health.HealthConnectGate
 import dev.healthlog.sync.health.HealthConnectFailure
 import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.RecordKinds
-import dev.healthlog.sync.screen.UsageStatsScreenTime
+import dev.healthlog.sync.screen.UsageAccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -136,32 +135,37 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         return try {
             var granted = client.permissionController.getGrantedPermissions()
             fun backgroundOk() = trigger == TRIGGER_MANUAL || RecordKinds.BACKGROUND in granted
-            val before = state.status.first()
+            var status = state.status.first()
             fun planFor(kindsAllowed: Boolean, screenTime: Boolean): RunPlan {
-                val anyAllowed = RecordKinds.anyAllowed(granted)
+                val anyAllowed = status.agreed &&
+                    RecordKinds.anyAllowed(granted, RecordKinds.chosen(status.usefulTypes, status.groupsOff))
                 return plan(
                     kindsAllowed, backgroundOk(), screenTime,
-                    awaitsGrant = awaitsGrant(anyAllowed, before.lastSuccessAt),
-                    accessLost = accessLost(anyAllowed, before.healthRead),
+                    awaitsGrant = awaitsGrant(anyAllowed, status.lastSuccessAt),
+                    accessLost = accessLost(anyAllowed, status.healthRead),
                 )
             }
-            val screenTime = UsageStatsScreenTime(applicationContext) { state.screenTimeApps() }
+            val screenTime = UsageAccess.source(applicationContext) { state.screenTimeApps() }
+            val usageAccess = screenTime?.granted() == true
             // Without background reading and without screen time there is
             // nothing to do, and no reason to ask the server.
-            if (!backgroundOk() && !screenTime.granted()) {
+            if (!backgroundOk() && !usageAccess) {
                 return stop(state, pairing.id, planFor(kindsAllowed = false, screenTime = false))
             }
             val serverState = app.api.state(server, pairing.token)
             state.recordAnswer()
             // Again, because the server may take its time and the first run after
-            // pairing goes on while the user chooses. No other run would follow.
+            // pairing goes on while the user chooses.
             granted = client.permissionController.getGrantedPermissions()
-            val screenTimeWanted = WireAggregate.SCREEN_TIME in serverState.wantedAggregates
-            state.recordScreenTimeWanted(screenTimeWanted)
-            state.recordRoutesWanted(serverState.takesRoutes)
+            state.recordOffer(serverState)
+            status = state.status.first()
             // Types the user has not allowed are left out; the rest syncs.
-            val selection = RecordKinds.select(granted, serverState) { RecordKinds.isAvailable(it, client.features) }
-            val plan = planFor(kindsAllowed = selection.kinds.isNotEmpty(), screenTime = screenTimeWanted && screenTime.granted())
+            // Before the user has agreed there is nothing to read, and nothing
+            // is missing either.
+            val selection = RecordKinds.select(granted, serverState) {
+                status.agreed && it.group !in status.groupsOff && RecordKinds.isAvailable(it, client.features)
+            }
+            val plan = planFor(kindsAllowed = selection.kinds.isNotEmpty(), screenTime = status.screenTimeWanted && usageAccess)
             if (plan.scope == RunScope.NOTHING) return stop(state, pairing.id, plan)
             // Screen time alone: Health Connect is not read in this run.
             val kinds = if (plan.scope == RunScope.ALL) selection.kinds else emptyList()
@@ -193,7 +197,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             var lastSent = 0L
             val store = ScopedSyncStore(app.syncStore, pairing.id)
             val engine = SyncEngine(
-                source = HealthConnectSource(client),
+                source = HealthConnectSource(client, leftOut = RecordKinds.all.filter { it.group in status.groupsOff }.map { it.type }.toSet()),
                 store = store,
                 send = { batch ->
                     // Data read for one pairing never goes out under another.
@@ -413,7 +417,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
         /**
          * The user asked for a sync. [expedited] is for the first run after
-         * pairing: it starts at once even when the user leaves the app straight
+         * pairing, and after choosing the data: it starts at once even when the user leaves the app straight
          * away, as long as Android's quota allows, and as an ordinary run
          * otherwise.
          */
@@ -425,12 +429,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             enqueue(context, TRIGGER_MANUAL, Ask.OPEN, delaySeconds = 0, wifiOnly = wifiOnly(context))
 
         /**
-         * Something that changes what is sent (app names in the screen time, a
-         * GPS track the user gave) came in: it goes out even when a run started
-         * before.
+         * Something that changes what is sent (the choice of data, app names in
+         * the screen time, a GPS track the user gave) came in: it goes out even
+         * when a run started before. For [expedited] see [syncNow].
          */
-        suspend fun syncAfterChange(context: Context) =
-            enqueue(context, TRIGGER_MANUAL, Ask.AFTER, delaySeconds = 0, wifiOnly = wifiOnly(context))
+        suspend fun syncAfterChange(context: Context, expedited: Boolean = false) =
+            enqueue(context, TRIGGER_MANUAL, Ask.AFTER, delaySeconds = 0, wifiOnly = wifiOnly(context), expedited = expedited)
 
         /**
          * What a new one-time run does to those of its name, [there]. A run at

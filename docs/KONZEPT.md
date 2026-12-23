@@ -344,3 +344,13 @@ Aus dem ersten Bericht von einem echten Gerät (Android 13, Samsung Health als Q
 **GPS-Routen.** Health Connect gibt die Route eines Trainings nur heraus, wenn die App offen ist und der Nutzer zugestimmt hat. Zurückgehaltene Routen stehen in einer Liste und gehen beim nächsten Lauf mit offener App hinaus. Das alles nur, wenn der Server in `GET /state` das Feld `storesRoutes: true` nennt. Bei `false` bleiben die Routen auf dem Telefon und in der Liste. Fehlt das Feld, geht eine Route mit, die ein Lesen ohnehin bringt; gefragt wird nicht, und das Training bleibt in der Liste, weil der Server sie bei ausgeschalteter Routenspeicherung still verwirft.
 
 **Neue Typen.** Körperwasser, Knochenmasse, Achtsamkeit, Mahlzeiten mit Nährstoffen und Stockwerke als Tagessumme, jeweils nur, wenn der Server sie in seinem Zustand nennt.
+
+## Nachtrag 23.12.: Freigabe, Play-Variante, Datenschutz
+
+**Erst der Text, dann der Dialog.** Vor dem Dialog von Health Connect steht ein eigener Schirm: was gelesen wird, an welchen Server es geht, dass das auch bei geschlossener App passiert und dass der ganze Verlauf mitkommt. Google verlangt diesen Hinweis unmittelbar vor der Anfrage. Darunter wählt der Nutzer Gruppen; angeboten wird nur, was der Server in `GET /state` nennt. Die Zustimmung gilt je Kopplung: Vorher liest die App keine Gesundheitsdaten, auch wenn die Berechtigungen einer früheren Kopplung noch da sind. Eine Kopplung von vor diesem Stand, die schon gelesen hat, läuft weiter.
+
+**Zyklus getrennt und aus.** Der Server nennt die Zyklustypen, sobald im Profil „weiblich“ steht. Dass er sie nennt, beweist also keinen Wunsch. Die Gruppe steht deshalb sichtbar für sich und ist aus, bis sie jemand einschaltet; war etwas davon schon erlaubt, ist sie an. Eine ausgeschaltete Gruppe wird nicht gelesen, auch nicht für die Details eines Trainings, und nicht als fehlend gemeldet.
+
+**Nur Typen mit Zweck.** Leistung, Geschwindigkeit, Gesamtenergie und die beiden Frequenzen sind aus Katalog und Manifest heraus, weil sie niemand las. Kommt eines davon später mit Zweck zurück, braucht es eine neue Freigabe durch den Nutzer und eine neue Erklärung bei Google.
+
+**Zwei Varianten.** `github` ist die APK mit Bildschirmzeit und direktem Akku-Dialog, `play` das Bundle ohne beides. Die Unterschiede liegen in `src/github` und `src/play` unter denselben Namen. Begründungen je Berechtigung stehen in `play/permissions.md`, die Store-Texte daneben, die Datenschutzerklärung in `docs/privacy.md`; Tests vergleichen alle drei mit dem Code.

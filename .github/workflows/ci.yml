@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -31,24 +31,25 @@ jobs:
       # Also renders every screen, light and dark, with Robolectric (see the screenshots artifact).
       # The release variant runs too, because the release workflow runs it before building.
       - name: Unit tests
-        run: ./gradlew --no-daemon testGithubDebugUnitTest testGithubReleaseUnitTest
+        run: ./gradlew --no-daemon testGithubDebugUnitTest testGithubReleaseUnitTest testPlayDebugUnitTest testPlayReleaseUnitTest
 
       - name: Lint
-        run: ./gradlew --no-daemon lintGithubDebug
+        run: ./gradlew --no-daemon lintGithubDebug lintPlayDebug
 
-      - name: Build debug and release APKs
-        run: ./gradlew --no-daemon assembleGithubDebug assembleGithubRelease
+      - name: Build the APKs for GitHub and the bundle for Google Play
+        run: ./gradlew --no-daemon assembleGithubDebug assembleGithubRelease assemblePlayDebug bundlePlayRelease
 
       - name: Test summary
         if: always()
         run: |
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import glob, xml.etree.ElementTree as ET
-          t = f = s = 0
-          for p in glob.glob("app/build/test-results/testGithubDebugUnitTest/*.xml"):
-              r = ET.parse(p).getroot()
-              t += int(r.get("tests")); f += int(r.get("failures")) + int(r.get("errors")); s += int(r.get("skipped"))
-          print(f"Unit tests: {t} run, {f} failed, {s} skipped")
+          for variant in ("GithubDebug", "PlayRelease"):
+              t = f = s = 0
+              for p in glob.glob(f"app/build/test-results/test{variant}UnitTest/*.xml"):
+                  r = ET.parse(p).getroot()
+                  t += int(r.get("tests")); f += int(r.get("failures")) + int(r.get("errors")); s += int(r.get("skipped"))
+              print(f"Unit tests, {variant}: {t} run, {f} failed, {s} skipped\n")
           PY
           cat "$GITHUB_STEP_SUMMARY"
 
@@ -74,4 +75,12 @@ jobs:
         with:
           name: healthlog-sync-debug
           path: app/build/outputs/apk/github/debug/*.apk
+          retention-days: 14
+
+      # Unsigned: it shows that the bundle builds, and what is in it.
+      - name: Upload Play bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: healthlog-sync-play-bundle
+          path: app/build/outputs/bundle/playRelease/*.aab
           retention-days: 14

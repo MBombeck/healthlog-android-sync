@@ -55,8 +55,18 @@
     <string name="access_hint_none">Wähle in Health Connect, was die App lesen darf.</string>
     <string name="access_hint_background">Ohne Hintergrund synchronisiert die App nur, wenn sie offen ist.</string>
     <string name="access_hint_history">Ohne Verlauf kommen nur die letzten 30 Tage mit.</string>
-    <string name="permissions_open">In Health Connect wählen</string>
-    <string name="permissions_change">In Health Connect ändern</string>
+    <string name="permissions_open">Daten auswählen</string>
+
+    <string name="data_disclosure">HealthLog Sync liest die Daten, die du hier auswählst, aus Health Connect und schickt sie an deinen Server %1$s, damit du sie in HealthLog siehst. Das passiert etwa stündlich, auch wenn die App geschlossen ist oder nicht benutzt wird. Beim ersten Mal schickt sie deinen ganzen Verlauf.</string>
+    <string name="data_continue">Weiter zu Health Connect</string>
+    <string name="data_asking">Einen Moment</string>
+    <string name="data_asking_text">Die App fragt deinen Server, was er annimmt.</string>
+    <string name="try_again">Noch einmal versuchen</string>
+    <string name="group_activity">Aktivität und Trainings</string>
+    <string name="group_body">Körper und Vitalwerte</string>
+    <string name="group_sleep">Schlaf und Achtsamkeit</string>
+    <string name="group_nutrition">Essen und Trinken</string>
+    <string name="group_cycle">Zyklus und Sexualität</string>
 
     <string name="battery_title">Akku-Beschränkung</string>
     <string name="battery_hint">Manche Handys stoppen Apps im Hintergrund.</string>
@@ -93,7 +103,7 @@
     <string name="hc_update">Health Connect aktualisieren</string>
     <string name="hc_settings">Health Connect öffnen</string>
 
-    <string name="privacy">Datenschutz</string>
+    <string name="privacy">Datenschutzerklärung</string>
     <string name="disconnect">Verbindung trennen</string>
     <string name="disconnect_action">Trennen</string>
     <string name="disconnect_title">Verbindung trennen?</string>
@@ -153,17 +163,28 @@
 
     <string name="privacy_subtitle">Deine Daten gehen an deinen Server und sonst nirgendwohin.</string>
     <string name="privacy_server_title">Nur dein Server</string>
-    <string name="privacy_server">Die App schickt, was du in Health Connect freigibst, an den HealthLog-Server, mit dem du sie verbunden hast.</string>
+    <string name="privacy_server">Die App schickt, was du auswählst, an den HealthLog-Server, mit dem du sie verbunden hast, damit du es dort siehst.</string>
+    <string name="privacy_sent_title">Was sie schickt</string>
+    <string name="privacy_sent">Was du in Health Connect freigibst; Zyklus und Sexualität nur, wenn du sie einschaltest. Mit dabei sind Titel und Notizen von Schlaf, Trainings und Achtsamkeit, Namen von Mahlzeiten und die App und das Gerät, von denen ein Wert stammt.</string>
+    <string name="privacy_routes">Die GPS-Strecke eines Trainings nur, wenn du sie in Health Connect erlaubst und dein Server Routen speichert.</string>
+    <string name="privacy_background_title">Hintergrund und Verlauf</string>
+    <string name="privacy_background">Die App liest und schickt etwa stündlich, auch wenn sie geschlossen ist. Beim ersten Mal kommt dein ganzer Verlauf mit.</string>
+    <string name="privacy_phone_title">Dein Handy</string>
+    <string name="privacy_phone">Beim Verbinden bekommt dein Server Hersteller und Modell des Handys, die Version der App und eine zufällige Kennung dieser Installation.</string>
     <string name="privacy_screen_time_title">Bildschirmzeit</string>
-    <string name="privacy_screen_time">Nur mit Nutzungszugriff: Minuten pro Tag, Entsperrungen und App-Kategorien. App-Namen nur mit ihrem Schalter.</string>
+    <string name="privacy_screen_time">Nur mit Nutzungszugriff: Minuten pro Tag und nach 21 Uhr, Entsperrungen und App-Kategorien. App-Namen nur mit ihrem Schalter.</string>
     <string name="privacy_nobody_title">Niemand sonst</string>
-    <string name="privacy_nobody">Keine Analyse, keine Werbung, keine Google-Dienste, und der Entwickler bekommt nichts.</string>
+    <string name="privacy_nobody">Keine Analyse, keine Werbung, keine Google-Dienste. Die App schickt dem Entwickler nichts.</string>
     <string name="privacy_encrypted_title">Verschlüsselt</string>
     <string name="privacy_encrypted">Die Daten gehen über HTTPS, der Zugangsschlüssel liegt versiegelt im Android-Keystore.</string>
     <string name="privacy_readonly_title">Nur lesen</string>
     <string name="privacy_readonly">Die App schreibt nie nach Health Connect.</string>
     <string name="privacy_disconnect_title">Trennen</string>
     <string name="privacy_disconnect">Löscht Schlüssel und Sync-Stand auf dem Handy; Daten auf dem Server verwaltest du in HealthLog.</string>
+    <string name="privacy_medical_title">Kein Medizinprodukt</string>
+    <string name="privacy_medical">HealthLog Sync dient nicht dazu, Krankheiten zu diagnostizieren, zu behandeln, zu heilen oder ihnen vorzubeugen. Hol dir bei gesundheitlichen Fragen bitte ärztlichen Rat.</string>
+    <string name="privacy_contact_title">Fragen</string>
+    <string name="privacy_full">Vollständige Datenschutzerklärung</string>
     <string name="privacy_source_title">Offener Quellcode</string>
 
     <!-- Import des Verlaufs je Datentyp: der erste und jedes spätere Nachlesen -->
@@ -194,7 +215,6 @@
     <string name="type_body_water">Körperwasser</string>
     <string name="type_bone_mass">Knochenmasse</string>
     <string name="type_cervical_mucus">Zervixschleim</string>
-    <string name="type_cycling_cadence">Trittfrequenz</string>
     <string name="type_distance">Strecke</string>
     <string name="type_elevation_gained">Höhenmeter</string>
     <string name="type_exercise">Trainings</string>
@@ -211,16 +231,12 @@
     <string name="type_nutrition">Ernährung</string>
     <string name="type_ovulation_test">Ovulationstests</string>
     <string name="type_oxygen_saturation">Sauerstoffsättigung</string>
-    <string name="type_power">Leistung</string>
     <string name="type_respiratory_rate">Atemfrequenz</string>
     <string name="type_resting_heart_rate">Ruhepuls</string>
     <string name="type_sexual_activity">Sexuelle Aktivität</string>
     <string name="type_skin_temperature">Hauttemperatur</string>
     <string name="type_sleep">Schlaf</string>
-    <string name="type_speed">Geschwindigkeit</string>
-    <string name="type_steps_cadence">Schrittfrequenz</string>
     <string name="type_steps">Schritte</string>
-    <string name="type_total_calories">Gesamtenergie</string>
     <string name="type_vo2_max">VO2max</string>
     <string name="type_weight">Gewicht</string>
     <string name="type_wheelchair_pushes">Rollstuhlschübe</string>

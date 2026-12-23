@@ -36,6 +36,8 @@ class LinkCardTest {
     private val asked = mutableListOf<Pair<String, String>>()
     private val attempt = MutableStateFlow<SyncApp.PairAttempt?>(null)
 
+    private val choosing = MutableStateFlow(false)
+
     /** Null: the server takes its time. */
     private var answer: SyncApp.PairResult? = SyncApp.PairResult.CodeInvalid
 
@@ -57,6 +59,8 @@ class LinkCardTest {
                     permissions = MutableStateFlow(PermissionSummary()),
                     pausedHours = MutableStateFlow(null),
                     attempt = attempt,
+                    choosing = choosing,
+                    offerProblem = MutableStateFlow(null),
                     onPair = { s, c ->
                         asked += s to c
                         attempt.value = SyncApp.PairAttempt(s, c, answer)
@@ -129,6 +133,15 @@ class LinkCardTest {
         compose.onNodeWithText("new.example.org").assertDoesNotExist()
         compose.onNodeWithText("Not synced yet").assertExists()
         assertTrue(asked.isEmpty())
+    }
+
+    @Test
+    fun `a link that comes in while the user chooses the data is asked about first`() {
+        choosing.value = true
+        show("https://new.example.org", paired = true)
+        compose.onNodeWithText("Connect to this server?").assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("sends it to your server home.example.org", substring = true).assertExists()
     }
 
     @Test

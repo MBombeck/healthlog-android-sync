@@ -3,7 +3,6 @@ package dev.healthlog.sync
 import androidx.work.NetworkType
 import dev.healthlog.sync.sync.SyncWorker
 import dev.healthlog.sync.ui.Background
-import dev.healthlog.sync.ui.BatteryExemption
 import dev.healthlog.sync.ui.Fix
 import dev.healthlog.sync.ui.Hold
 import dev.healthlog.sync.ui.Vendor
@@ -71,8 +70,7 @@ class BackgroundReliabilityTest {
     }
 
     @Test
-    fun `the GitHub build asks with the system dialog, a build without it opens the list`() {
-        assertTrue(BatteryExemption.DIRECT_DIALOG)
+    fun `a build with the system dialog asks with it, one without opens the list`() {
         assertEquals(Fix.ALLOW, card(exempt = false, directDialog = true)!!.primary)
         assertEquals(Fix.BATTERY_SETTINGS, card(exempt = false, directDialog = false)!!.primary)
     }

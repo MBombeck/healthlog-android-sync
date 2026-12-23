@@ -12,7 +12,6 @@ import androidx.health.connect.client.records.BodyTemperatureRecord
 import androidx.health.connect.client.records.BodyWaterMassRecord
 import androidx.health.connect.client.records.BoneMassRecord
 import androidx.health.connect.client.records.CervicalMucusRecord
-import androidx.health.connect.client.records.CyclingPedalingCadenceRecord
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ElevationGainedRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
@@ -29,17 +28,13 @@ import androidx.health.connect.client.records.MindfulnessSessionRecord
 import androidx.health.connect.client.records.NutritionRecord
 import androidx.health.connect.client.records.OvulationTestRecord
 import androidx.health.connect.client.records.OxygenSaturationRecord
-import androidx.health.connect.client.records.PowerRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.RespiratoryRateRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SexualActivityRecord
 import androidx.health.connect.client.records.SkinTemperatureRecord
 import androidx.health.connect.client.records.SleepSessionRecord
-import androidx.health.connect.client.records.SpeedRecord
-import androidx.health.connect.client.records.StepsCadenceRecord
 import androidx.health.connect.client.records.StepsRecord
-import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.WheelchairPushesRecord
@@ -47,7 +42,25 @@ import dev.healthlog.sync.api.StateResponse
 import kotlin.reflect.KClass
 
 /**
- * One Health Connect data type the app reads.
+ * What the user switches on or off as one before Health Connect asks for each
+ * type, in the order shown. The names are stored.
+ */
+enum class DataGroup {
+    ACTIVITY, BODY, SLEEP, NUTRITION, CYCLE;
+
+    /**
+     * Shown apart from the rest and off until the user switches it on. That
+     * the server lists the cycle types proves no wish: it does so for every
+     * account whose profile says female.
+     */
+    val sensitive: Boolean get() = this == CYCLE
+}
+
+/**
+ * One Health Connect data type the app reads. Each has a use: its records go
+ * out ([RecordEncoder.supports]), its day totals do ([summed]), or it is part
+ * of a workout's detail ([inWorkouts]). A type without one is not in the list,
+ * because every permission has to be explained, to the user and to Google Play.
  *
  * [name] is the wire name and the key of the stored sync state. It is spelled
  * out instead of taken from the class, because R8 renames classes in release
@@ -76,6 +89,9 @@ import kotlin.reflect.KClass
 data class RecordKind(
     val name: String,
     val type: KClass<out Record>,
+    val group: DataGroup,
+    /** A workout's sums or curve are read from this type; see [HealthConnectSource.workoutDetail]. */
+    val inWorkouts: Boolean = false,
     val summed: Boolean = false,
     val feature: Int? = null,
     val clearsEmptyDays: Boolean = false,
@@ -90,52 +106,47 @@ data class RecordKind(
 
 object RecordKinds {
     val all: List<RecordKind> = listOf(
-        RecordKind("ActiveCaloriesBurnedRecord", ActiveCaloriesBurnedRecord::class, summed = true),
-        RecordKind("BasalBodyTemperatureRecord", BasalBodyTemperatureRecord::class),
-        RecordKind("BasalMetabolicRateRecord", BasalMetabolicRateRecord::class, summed = true, totalWithoutRecords = true),
-        RecordKind("BloodGlucoseRecord", BloodGlucoseRecord::class),
-        RecordKind("BloodPressureRecord", BloodPressureRecord::class),
-        RecordKind("BodyFatRecord", BodyFatRecord::class),
-        RecordKind("BodyTemperatureRecord", BodyTemperatureRecord::class),
-        RecordKind("BodyWaterMassRecord", BodyWaterMassRecord::class),
-        RecordKind("BoneMassRecord", BoneMassRecord::class),
-        RecordKind("CervicalMucusRecord", CervicalMucusRecord::class),
-        RecordKind("CyclingPedalingCadenceRecord", CyclingPedalingCadenceRecord::class),
-        RecordKind("DistanceRecord", DistanceRecord::class, summed = true),
-        RecordKind("ElevationGainedRecord", ElevationGainedRecord::class),
-        RecordKind("ExerciseSessionRecord", ExerciseSessionRecord::class),
-        RecordKind("FloorsClimbedRecord", FloorsClimbedRecord::class, summed = true),
-        RecordKind("HeartRateRecord", HeartRateRecord::class),
-        RecordKind("HeartRateVariabilityRmssdRecord", HeartRateVariabilityRmssdRecord::class),
-        RecordKind("HeightRecord", HeightRecord::class),
-        RecordKind("HydrationRecord", HydrationRecord::class, summed = true, clearsEmptyDays = true),
-        RecordKind("IntermenstrualBleedingRecord", IntermenstrualBleedingRecord::class),
-        RecordKind("LeanBodyMassRecord", LeanBodyMassRecord::class),
-        RecordKind("MenstruationFlowRecord", MenstruationFlowRecord::class),
-        RecordKind("MenstruationPeriodRecord", MenstruationPeriodRecord::class),
+        RecordKind("ActiveCaloriesBurnedRecord", ActiveCaloriesBurnedRecord::class, DataGroup.ACTIVITY, inWorkouts = true, summed = true),
+        RecordKind("BasalBodyTemperatureRecord", BasalBodyTemperatureRecord::class, DataGroup.CYCLE),
+        RecordKind("BasalMetabolicRateRecord", BasalMetabolicRateRecord::class, DataGroup.BODY, summed = true, totalWithoutRecords = true),
+        RecordKind("BloodGlucoseRecord", BloodGlucoseRecord::class, DataGroup.BODY),
+        RecordKind("BloodPressureRecord", BloodPressureRecord::class, DataGroup.BODY),
+        RecordKind("BodyFatRecord", BodyFatRecord::class, DataGroup.BODY),
+        RecordKind("BodyTemperatureRecord", BodyTemperatureRecord::class, DataGroup.BODY),
+        RecordKind("BodyWaterMassRecord", BodyWaterMassRecord::class, DataGroup.BODY),
+        RecordKind("BoneMassRecord", BoneMassRecord::class, DataGroup.BODY),
+        RecordKind("CervicalMucusRecord", CervicalMucusRecord::class, DataGroup.CYCLE),
+        RecordKind("DistanceRecord", DistanceRecord::class, DataGroup.ACTIVITY, inWorkouts = true, summed = true),
+        RecordKind("ElevationGainedRecord", ElevationGainedRecord::class, DataGroup.ACTIVITY, inWorkouts = true),
+        RecordKind("ExerciseSessionRecord", ExerciseSessionRecord::class, DataGroup.ACTIVITY),
+        RecordKind("FloorsClimbedRecord", FloorsClimbedRecord::class, DataGroup.ACTIVITY, summed = true),
+        RecordKind("HeartRateRecord", HeartRateRecord::class, DataGroup.BODY, inWorkouts = true),
+        RecordKind("HeartRateVariabilityRmssdRecord", HeartRateVariabilityRmssdRecord::class, DataGroup.BODY),
+        RecordKind("HeightRecord", HeightRecord::class, DataGroup.BODY),
+        RecordKind("HydrationRecord", HydrationRecord::class, DataGroup.NUTRITION, summed = true, clearsEmptyDays = true),
+        RecordKind("IntermenstrualBleedingRecord", IntermenstrualBleedingRecord::class, DataGroup.CYCLE),
+        RecordKind("LeanBodyMassRecord", LeanBodyMassRecord::class, DataGroup.BODY),
+        RecordKind("MenstruationFlowRecord", MenstruationFlowRecord::class, DataGroup.CYCLE),
+        RecordKind("MenstruationPeriodRecord", MenstruationPeriodRecord::class, DataGroup.CYCLE),
         RecordKind(
-            "MindfulnessSessionRecord", MindfulnessSessionRecord::class,
+            "MindfulnessSessionRecord", MindfulnessSessionRecord::class, DataGroup.SLEEP,
             feature = HealthConnectFeatures.FEATURE_MINDFULNESS_SESSION,
         ),
-        RecordKind("NutritionRecord", NutritionRecord::class),
-        RecordKind("OvulationTestRecord", OvulationTestRecord::class),
-        RecordKind("OxygenSaturationRecord", OxygenSaturationRecord::class),
-        RecordKind("PowerRecord", PowerRecord::class),
-        RecordKind("RespiratoryRateRecord", RespiratoryRateRecord::class),
-        RecordKind("RestingHeartRateRecord", RestingHeartRateRecord::class),
-        RecordKind("SexualActivityRecord", SexualActivityRecord::class),
+        RecordKind("NutritionRecord", NutritionRecord::class, DataGroup.NUTRITION),
+        RecordKind("OvulationTestRecord", OvulationTestRecord::class, DataGroup.CYCLE),
+        RecordKind("OxygenSaturationRecord", OxygenSaturationRecord::class, DataGroup.BODY),
+        RecordKind("RespiratoryRateRecord", RespiratoryRateRecord::class, DataGroup.BODY),
+        RecordKind("RestingHeartRateRecord", RestingHeartRateRecord::class, DataGroup.BODY),
+        RecordKind("SexualActivityRecord", SexualActivityRecord::class, DataGroup.CYCLE),
         RecordKind(
-            "SkinTemperatureRecord", SkinTemperatureRecord::class,
+            "SkinTemperatureRecord", SkinTemperatureRecord::class, DataGroup.BODY,
             feature = HealthConnectFeatures.FEATURE_SKIN_TEMPERATURE,
         ),
-        RecordKind("SleepSessionRecord", SleepSessionRecord::class),
-        RecordKind("SpeedRecord", SpeedRecord::class),
-        RecordKind("StepsCadenceRecord", StepsCadenceRecord::class),
-        RecordKind("StepsRecord", StepsRecord::class, summed = true),
-        RecordKind("TotalCaloriesBurnedRecord", TotalCaloriesBurnedRecord::class, summed = true),
-        RecordKind("Vo2MaxRecord", Vo2MaxRecord::class),
-        RecordKind("WeightRecord", WeightRecord::class),
-        RecordKind("WheelchairPushesRecord", WheelchairPushesRecord::class, summed = true),
+        RecordKind("SleepSessionRecord", SleepSessionRecord::class, DataGroup.SLEEP),
+        RecordKind("StepsRecord", StepsRecord::class, DataGroup.ACTIVITY, inWorkouts = true, summed = true),
+        RecordKind("Vo2MaxRecord", Vo2MaxRecord::class, DataGroup.ACTIVITY),
+        RecordKind("WeightRecord", WeightRecord::class, DataGroup.BODY),
+        RecordKind("WheelchairPushesRecord", WheelchairPushesRecord::class, DataGroup.ACTIVITY, summed = true),
     )
 
     fun byName(name: String): RecordKind? = all.firstOrNull { it.name == name }
@@ -162,6 +173,29 @@ object RecordKinds {
         }
 
     /**
+     * The names of the types that are of use to this server: those it wants,
+     * and those a workout's detail is read from when it takes that.
+     */
+    fun useful(state: StateResponse): Set<String> {
+        val detail = state.takesWorkoutDetail && RecordEncoder.EXERCISE in state.wantedTypes
+        return all.filter { wanted(it, state) || (it.inWorkouts && detail) }.map { it.name }.toSet()
+    }
+
+    /**
+     * The types the app asks for and counts: [useful] to the server (null as
+     * long as it has not said) and in no group the user switched [off].
+     */
+    fun chosen(useful: Set<String>?, off: Set<DataGroup>): List<RecordKind> =
+        all.filter { (useful == null || it.name in useful) && it.group !in off }
+
+    /**
+     * The groups of [offered] that are on when the user comes to choose. A
+     * sensitive one is on only when the user allowed some of it before.
+     */
+    fun preset(offered: List<RecordKind>, off: Set<DataGroup>, granted: Set<String>): Set<DataGroup> =
+        offered.filter { it.group !in off && (!it.group.sensitive || it.readPermission in granted) }.map { it.group }.toSet()
+
+    /**
      * The types a run reads: wanted by the server, allowed by the user and
      * supported by this Health Connect. [Selection.missing] are the wanted and
      * supported ones the user has not allowed; the rest syncs without them.
@@ -184,8 +218,8 @@ object RecordKinds {
 
     data class Selection(val kinds: List<RecordKind>, val missing: Set<String>)
 
-    /** Whether the app may read any type at all. */
-    fun anyAllowed(granted: Set<String>): Boolean = all.any { it.readPermission in granted }
+    /** Whether the app may read any of [kinds]. */
+    fun anyAllowed(granted: Set<String>, kinds: List<RecordKind>): Boolean = kinds.any { it.readPermission in granted }
 
     const val BACKGROUND = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
     const val HISTORY = HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY
@@ -198,7 +232,7 @@ object RecordKinds {
      */
     const val ROUTES = "android.permission.health.READ_EXERCISE_ROUTES"
 
-    /** Everything the app asks for in one Health Connect dialog. */
-    fun permissions(kinds: List<RecordKind> = all): Set<String> =
+    /** What Health Connect's dialog asks for when the user chose [kinds]. */
+    fun permissions(kinds: List<RecordKind>): Set<String> =
         kinds.map { it.readPermission }.toSet() + BACKGROUND + HISTORY
 }

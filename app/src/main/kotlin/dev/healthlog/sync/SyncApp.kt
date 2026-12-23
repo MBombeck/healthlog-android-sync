@@ -8,6 +8,7 @@ import dev.healthlog.sync.api.VersionInfo
 import dev.healthlog.sync.api.PairRequest
 import dev.healthlog.sync.api.WireRoutePoint
 import dev.healthlog.sync.auth.TokenVault
+import dev.healthlog.sync.health.RecordKinds
 import dev.healthlog.sync.sync.Connectivity
 import dev.healthlog.sync.sync.DataStoreSyncStore
 import dev.healthlog.sync.sync.ImportProgress
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.util.concurrent.ConcurrentHashMap
 
 /** The few shared objects, created once. No DI framework needed at this size. */
@@ -155,9 +157,9 @@ class SyncApp : Application() {
                 appState.savePairing(server.toString(), sealed)
                 Notifier.clearProblem(this)
                 SyncWorker.schedulePeriodic(this)
-                // Expedited, so the first import gets going even if the user
-                // leaves the app right after connecting. When nothing is allowed
-                // in Health Connect yet, the run ends at once and says nothing.
+                // Asks the server what it takes. It reads nothing in Health
+                // Connect before the user has seen where the data goes and
+                // agreed, also when the last connection left the permissions.
                 SyncWorker.syncNow(this, expedited = true)
             }
             PairResult.Ok
@@ -177,9 +179,45 @@ class SyncApp : Application() {
         }
     }
 
+    private val offers = MutableStateFlow<String?>(null)
+
+    /** What kept the server from saying what it takes, one of [SyncError]. */
+    val offerProblem: StateFlow<String?> = offers.asStateFlow()
+    private var asking: Job? = null
+
+    /**
+     * Asks the server what it takes, for the screen where the user chooses. A
+     * run does the same, but it may have to wait for Wi-Fi.
+     */
+    fun askOffer() {
+        if (asking?.isActive == true) return
+        offers.value = null
+        asking = scope.launch { offers.value = offer() }
+    }
+
+    /** Null when the server has answered, else the problem. */
+    internal suspend fun offer(): String? {
+        val pairing = appState.pairing() ?: return SyncError.RESTORED
+        return try {
+            val state = api.state(pairing.server.toHttpUrl(), pairing.token)
+            if (appState.pairingId() == pairing.id) appState.recordOffer(state)
+            if (RecordKinds.useful(state).isEmpty()) SyncError.SERVER_REFUSED else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException.Unauthorized) {
+            SyncError.UNAUTHORIZED
+        } catch (e: Exception) {
+            when {
+                e is ApiException.Failed && e.code == 426 -> SyncError.APP_TOO_OLD
+                else -> SyncWorker.setback(e, Connectivity.now(this).online)?.error ?: SyncError.SERVER_REFUSED
+            }
+        }
+    }
+
     /** Forgets the connection, and drops an attempt at another one that is still at work: it must not bring the phone back. */
     suspend fun disconnect() {
         pairing?.cancel()
+        asking?.cancel()
         attempts.value = null
         storing.withLock {
             SyncWorker.cancelAll(this)

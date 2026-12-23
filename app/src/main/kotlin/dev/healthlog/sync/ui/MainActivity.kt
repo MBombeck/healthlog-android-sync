@@ -27,16 +27,20 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.api.PairingLink
+import dev.healthlog.sync.health.DataGroup
 import dev.healthlog.sync.health.RecordEncoder
+import dev.healthlog.sync.health.RecordKind
 import dev.healthlog.sync.health.RecordKinds
 import dev.healthlog.sync.screen.UsageAccess
 import dev.healthlog.sync.sync.Connectivity
 import dev.healthlog.sync.sync.Notifier
 import dev.healthlog.sync.sync.SyncWorker
 import dev.healthlog.sync.ui.theme.HealthLogTheme
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -49,7 +53,11 @@ class MainActivity : ComponentActivity() {
     private val pausedHours = MutableStateFlow<Int?>(null)
     private lateinit var requestPermissions: ActivityResultLauncher<Set<String>>
 
-    /** When the user tapped for the permission request; 0 when the app opened it by itself. */
+    /** The screen before Health Connect's dialog is open, see [DataContent]. */
+    private val choosing = MutableStateFlow(false)
+
+    /** What the last permission request asked for, and when. */
+    private var asked = emptySet<String>()
     private var askedAt = 0L
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
@@ -76,17 +84,27 @@ class MainActivity : ComponentActivity() {
             // After two refusals Health Connect answers at once and shows
             // nothing; its settings are the way that is left then.
             val shown = SystemClock.elapsedRealtime() - askedAt > REQUEST_SHOWN_MS
-            if (askedAt != 0L && !shown && !granted.containsAll(RecordKinds.permissions())) open(HealthConnectGate.settingsIntent())
-            askedAt = 0L
+            if (!shown && !granted.containsAll(asked)) open(HealthConnectGate.settingsIntent())
+            asked = emptySet()
+            // After a run that may have started before the user chose, and
+            // expedited: it gets going even if the user leaves the app now.
+            lifecycleScope.launch { SyncWorker.syncAfterChange(this@MainActivity, expedited = true) }
         }
         // The activity keeps the link until it is used or dropped. Its intent
         // comes again with every rebuild and must not bring a spent link back.
         if (savedInstanceState == null) intent?.pairingLink()?.let(::ask) else link.value = savedInstanceState.pairingLink()
         storeOffered = savedInstanceState?.getBoolean(STORE_OFFERED) ?: false
         askedRoute = savedInstanceState?.getString(ASKED_ROUTE)
+        choosing.value = savedInstanceState?.getBoolean(CHOOSING) ?: false
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 app.attempt.collect { if (it?.result == SyncApp.PairResult.Ok) paired(it) }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // What the server takes and what is switched on decide what the access card counts.
+                app.appState.status.map { it.usefulTypes to it.groupsOff }.distinctUntilChanged().drop(1).collect { refreshPermissions() }
             }
         }
 
@@ -102,15 +120,14 @@ class MainActivity : ComponentActivity() {
                     permissions = permissions,
                     pausedHours = pausedHours,
                     attempt = app.attempt,
+                    choosing = choosing,
+                    offerProblem = app.offerProblem,
                     onPair = app::pair,
                     actions = MainActions(
                         onSyncNow = { lifecycleScope.launch { SyncWorker.syncNow(this@MainActivity) } },
-                        // One contract for both: on Android 9 to 13 it opens the Play Store
-                        // app's permission screen, on 14 and later the system's.
-                        onPermissions = {
-                            askedAt = SystemClock.elapsedRealtime()
-                            requestPermissions.launch(RecordKinds.permissions())
-                        },
+                        onChooseData = ::chooseData,
+                        onData = ::goToHealthConnect,
+                        onDataBack = { choosing.value = false },
                         onHealthConnectSettings = { open(HealthConnectGate.settingsIntent()) },
                         onFix = ::fix,
                         onWifiOnly = { on ->
@@ -152,24 +169,32 @@ class MainActivity : ComponentActivity() {
         link.value = null
     }
 
-    /**
-     * The phone is paired: goes straight on to the next step, Health Connect's
-     * permissions, when they are still open.
-     */
-    private suspend fun paired(attempt: SyncApp.PairAttempt) {
+    /** The phone is paired: goes straight on to the next step, also when the last connection left permissions behind. */
+    private fun paired(attempt: SyncApp.PairAttempt) {
         app.forgetAttempt()
         // Another link that came in meanwhile is still a question.
         if (link.value == PairingLink(attempt.server, attempt.code)) link.value = null
-        val granted = try {
-            HealthConnectClient.getOrCreate(this).permissionController.getGrantedPermissions()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // Health Connect is busy; asking for what is there already does no harm.
-            emptySet()
-        }
-        if (RecordKinds.BACKGROUND !in granted || !RecordKinds.anyAllowed(granted)) {
-            requestPermissions.launch(RecordKinds.permissions())
+        chooseData()
+    }
+
+    private fun chooseData() {
+        choosing.value = true
+        app.askOffer()
+    }
+
+    /**
+     * The user has read where the data goes, picked the groups that are [on]
+     * and went on. One contract for all versions: on Android 9 to 13 it opens
+     * the Play Store app's permission screen, on 14 and later the system's.
+     */
+    private fun goToHealthConnect(on: Set<DataGroup>) {
+        lifecycleScope.launch {
+            val offered = permissions.value.offered(app.appState.status.first().usefulTypes ?: return@launch)
+            app.appState.agree(offered.map { it.group }.toSet(), on)
+            asked = RecordKinds.permissions(offered.filter { it.group in on })
+            askedAt = SystemClock.elapsedRealtime()
+            requestPermissions.launch(asked)
+            choosing.value = false
         }
     }
 
@@ -260,6 +285,7 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STORE_OFFERED, storeOffered)
         outState.putString(ASKED_ROUTE, askedRoute)
+        outState.putBoolean(CHOOSING, choosing.value)
         link.value?.let(outState::putPairingLink)
     }
 
@@ -282,7 +308,8 @@ class MainActivity : ComponentActivity() {
             SyncWorker.schedulePeriodic(this@MainActivity)
             // Behind the Health Connect gate the screen already says what is wrong.
             if (permissions.value.readiness == Readiness.READY) SyncWorker.syncOnOpen(this@MainActivity)
-            askForNotificationsOnce()
+            // Not in between what the user reads about the data and Health Connect's dialog.
+            if (status.agreed && !choosing.value) askForNotificationsOnce()
         }
     }
 
@@ -332,9 +359,11 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val client = HealthConnectClient.getOrCreate(this@MainActivity)
             val granted = client.permissionController.getGrantedPermissions()
-            // Only the types this phone's Health Connect has, so the count can
-            // reach its total on a phone without mindfulness or skin temperature.
-            val kinds = RecordKinds.all.filter { RecordKinds.isAvailable(it, client.features) }
+            // Only the types this phone's Health Connect has, the server takes
+            // and the user left on, so the count can reach its total.
+            val available = RecordKinds.all.filter { RecordKinds.isAvailable(it, client.features) }
+            val status = app.appState.status.first()
+            val kinds = RecordKinds.chosen(status.usefulTypes, status.groupsOff).filter { it in available }
             val summary = PermissionSummary(
                 readiness = Readiness.READY,
                 grantedTypes = kinds.count { it.readPermission in granted },
@@ -348,6 +377,8 @@ class MainActivity : ComponentActivity() {
                 vendorFix = vendorFix,
                 hibernates = hibernates,
                 checked = true,
+                granted = granted,
+                available = available,
             )
             permissions.value = summary
             // An error about permissions that are granted by now goes at once,
@@ -363,10 +394,11 @@ class MainActivity : ComponentActivity() {
 
 private const val STORE_OFFERED = "store_offered"
 private const val ASKED_ROUTE = "asked_route"
+private const val CHOOSING = "choosing"
 private const val LINK_SERVER = "link_server"
 private const val LINK_CODE = "link_code"
 
-/** Nobody reads and answers a screen of forty permissions in less. */
+/** Nobody reads and answers Health Connect's screen in less. */
 private const val REQUEST_SHOWN_MS = 1_000L
 
 /** The pairing link this intent brings, unless Android only replays it from the recent apps. */
@@ -402,4 +434,11 @@ data class PermissionSummary(
     val hibernates: Boolean = false,
     /** Health Connect has been asked; before that the counts above are only a start. */
     val checked: Boolean = false,
-)
+    /** Everything Health Connect has granted, by permission. */
+    val granted: Set<String> = emptySet(),
+    /** The types this phone's Health Connect has. */
+    val available: List<RecordKind> = RecordKinds.all,
+) {
+    /** What the user can pick from, for a server that has use for the types named in [useful]. */
+    fun offered(useful: Set<String>): List<RecordKind> = RecordKinds.chosen(useful, off = emptySet()).filter { it in available }
+}

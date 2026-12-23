@@ -38,13 +38,16 @@ android {
         }
     }
 
-    // One distribution today: the APK on GitHub releases. Its manifest adds
-    // REQUEST_IGNORE_BATTERY_OPTIMIZATIONS for the direct system dialog. A
-    // later Play flavour gets neither the permission nor the dialog, because
-    // Play allows it only where background sync is not the app's purpose.
+    // github is the APK on GitHub releases, play the bundle for Google Play.
+    // They differ where Play's rules leave no room: the direct dialog for the
+    // battery exemption and screen time are in src/github only, and src/play
+    // has the same objects with nothing behind them.
     flavorDimensions += "distribution"
     productFlavors {
         create("github") {
+            dimension = "distribution"
+        }
+        create("play") {
             dimension = "distribution"
         }
     }
@@ -85,8 +88,9 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
             // The screenshots need the test activity from ui-test-manifest,
-            // which only the debug build carries. Release runs everything else.
-            if (it.name.contains("Release")) it.exclude("**/screens/**")
+            // which only the debug build carries. The screens are the same in
+            // both flavours, so one variant draws them; the others run the rest.
+            if (it.name != "testGithubDebugUnitTest") it.exclude("**/screens/**")
             it.systemProperty("roborazzi.test.record", "true")
             it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
         }

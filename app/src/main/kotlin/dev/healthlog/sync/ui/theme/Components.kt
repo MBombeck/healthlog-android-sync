@@ -252,19 +252,23 @@ fun NavRow(label: String, onClick: () -> Unit, tone: Tone = Tone.Neutral) {
     }
 }
 
-/** A setting that is on or off; the whole line toggles it. */
+/** A setting that is on or off, with a line below it when [text] says what it covers; the whole row toggles it. */
 @Composable
-fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit, text: String? = null) {
     val c = HL.colors
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = Space.lg),
+            .padding(horizontal = Space.lg, vertical = if (text == null) 0.dp else Space.md),
+        horizontalArrangement = Arrangement.spacedBy(Space.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = c.textPrimary, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge, color = c.textPrimary)
+            if (text != null) Text(text, style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+        }
         Switch(
             checked = checked,
             onCheckedChange = null,

@@ -9,7 +9,12 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.healthlog.sync.api.StateResponse
+import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.auth.TokenVault
+import dev.healthlog.sync.health.DataGroup
+import dev.healthlog.sync.health.RecordKinds
+import dev.healthlog.sync.screen.UsageAccess
 import dev.healthlog.sync.sync.RunEntry
 import dev.healthlog.sync.sync.RunLog
 import dev.healthlog.sync.sync.SourceSeen
@@ -59,6 +64,16 @@ data class Status(
     val healthRead: Boolean = false,
     /** When Android last let an hourly run start on its own, whatever came of it. */
     val lastRunAt: Long? = null,
+    /**
+     * The user has read what goes where and went on to Health Connect, for
+     * this connection. No health data is read before, whatever the phone
+     * already allows. See [dev.healthlog.sync.ui.DataContent].
+     */
+    val agreed: Boolean = true,
+    /** The types that are of use to the server, see [RecordKinds.useful]; null until it was asked. */
+    val usefulTypes: Set<String>? = null,
+    /** The groups the user switched off. They are neither asked for nor read. */
+    val groupsOff: Set<DataGroup> = emptySet(),
 )
 
 /** See [AppState.importScope]. */
@@ -229,6 +244,9 @@ class AppState(private val context: Context) {
         val sources = stringPreferencesKey("sources")
         val putOff = stringSetPreferencesKey("put_off")
         val lastRunAt = longPreferencesKey("last_run_at")
+        val agreed = intPreferencesKey("agreed")
+        val usefulTypes = stringSetPreferencesKey("useful_types")
+        val groupsOff = stringSetPreferencesKey("groups_off")
     }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -265,7 +283,16 @@ class AppState(private val context: Context) {
         putOff = p[Keys.putOff].orEmpty(),
         healthRead = !p[Keys.importTypes].isNullOrEmpty(),
         lastRunAt = p[Keys.lastRunAt],
+        // A connection from before the app asked, and in use since: its sync goes on.
+        agreed = p[Keys.agreed] == 1 || !p[Keys.importTypes].isNullOrEmpty(),
+        usefulTypes = p[Keys.usefulTypes],
+        groupsOff = groupsOff(p),
     )
+
+    private fun groupsOff(p: Preferences): Set<DataGroup> {
+        val names = p[Keys.groupsOff].orEmpty()
+        return DataGroup.entries.filter { it.name in names }.toSet()
+    }
 
     /**
      * The pairing that scopes the per-type progress, and the types that were
@@ -332,8 +359,8 @@ class AppState(private val context: Context) {
         val id = UUID.randomUUID().toString()
         context.appDataStore.edit {
             // What the last pairing reached says nothing about this one. What
-            // the user set for this phone stays; sending app names was a yes
-            // to the old connection and is asked again.
+            // the user set for this phone stays; sending health data and app
+            // names was a yes to the old connection and is asked again.
             it.keepOnly(
                 Keys.installId, Keys.askedNotifications, Keys.wifiOnly,
                 Keys.standbyBucket, Keys.lastRunAt, Keys.putOff,
@@ -492,12 +519,25 @@ class AppState(private val context: Context) {
         context.appDataStore.edit { it[Keys.putOff] = it[Keys.putOff].orEmpty() + hint }
     }
 
-    suspend fun recordScreenTimeWanted(wanted: Boolean) {
-        context.appDataStore.edit { it[Keys.screenTimeWanted] = if (wanted) 1 else 0 }
+    /** What the server takes, for the screens. An answer that lists no type at all leaves the types as they were. */
+    suspend fun recordOffer(server: StateResponse) {
+        val useful = RecordKinds.useful(server)
+        context.appDataStore.edit {
+            if (useful.isNotEmpty()) it[Keys.usefulTypes] = useful
+            it[Keys.screenTimeWanted] = if (UsageAccess.OFFERED && WireAggregate.SCREEN_TIME in server.wantedAggregates) 1 else 0
+            it[Keys.routesWanted] = if (server.takesRoutes) 1 else 0
+        }
     }
 
-    suspend fun recordRoutesWanted(wanted: Boolean) {
-        context.appDataStore.edit { it[Keys.routesWanted] = if (wanted) 1 else 0 }
+    /**
+     * The user went on to Health Connect with [on] switched on of the groups
+     * in [offered]. A group that was not offered keeps what was set for it.
+     */
+    suspend fun agree(offered: Set<DataGroup>, on: Set<DataGroup>) {
+        context.appDataStore.edit {
+            it[Keys.agreed] = 1
+            it[Keys.groupsOff] = (groupsOff(it) - offered + (offered - on)).map { g -> g.name }.toSet()
+        }
     }
 
     /** The types a run reads, written when it starts to read them; see [importScope] and [Status.healthRead]. */

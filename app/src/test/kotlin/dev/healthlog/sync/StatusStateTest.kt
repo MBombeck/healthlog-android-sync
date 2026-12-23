@@ -1,5 +1,8 @@
 package dev.healthlog.sync
 
+import dev.healthlog.sync.api.StateResponse
+import dev.healthlog.sync.api.WireAggregate
+import dev.healthlog.sync.health.DataGroup
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -57,6 +60,43 @@ class StatusStateTest {
         state.putOff("MAKER")
         state.putOff("UNUSED")
         assertEquals(setOf("MAKER", "UNUSED"), state.status.first().putOff)
+    }
+
+    @Test
+    fun `a new connection has to be agreed to, and one in use from before the app asked goes on`() = runBlocking {
+        assertFalse(state.status.first().agreed)
+        // Screen time that went out is no yes to health data.
+        state.recordSuccess(at = 1_000, sent = 1, backfillPending = false)
+        assertFalse(state.status.first().agreed)
+
+        state.agree(offered = setOf(DataGroup.BODY), on = setOf(DataGroup.BODY))
+        assertTrue(state.status.first().agreed)
+        state.savePairing("https://new.example.org/", "sealed too")
+        assertFalse(state.status.first().agreed)
+
+        // As an update finds it: health data was read, and nothing about agreeing is stored.
+        state.recordImportTypes(setOf("WeightRecord"))
+        assertTrue(state.status.first().agreed)
+        assertTrue(state.status.first().groupsOff.isEmpty())
+    }
+
+    @Test
+    fun `a group keeps its switch while the server does not offer it`() = runBlocking {
+        state.agree(offered = setOf(DataGroup.BODY, DataGroup.CYCLE), on = setOf(DataGroup.BODY))
+        assertEquals(setOf(DataGroup.CYCLE), state.status.first().groupsOff)
+        state.agree(offered = setOf(DataGroup.BODY, DataGroup.SLEEP), on = setOf(DataGroup.SLEEP))
+        assertEquals(setOf(DataGroup.BODY, DataGroup.CYCLE), state.status.first().groupsOff)
+        state.agree(offered = setOf(DataGroup.BODY, DataGroup.CYCLE), on = setOf(DataGroup.BODY, DataGroup.CYCLE))
+        assertTrue(state.status.first().groupsOff.isEmpty())
+    }
+
+    @Test
+    fun `what the server takes is kept for the screens, and an answer without any type changes nothing`() = runBlocking {
+        assertNull(state.status.first().usefulTypes)
+        state.recordOffer(StateResponse(wantedTypes = listOf("WeightRecord", "SomethingNewRecord"), wantedAggregates = listOf(WireAggregate.STEPS)))
+        assertEquals(setOf("StepsRecord", "WeightRecord"), state.status.first().usefulTypes)
+        state.recordOffer(StateResponse())
+        assertEquals(setOf("StepsRecord", "WeightRecord"), state.status.first().usefulTypes)
     }
 
     @Test

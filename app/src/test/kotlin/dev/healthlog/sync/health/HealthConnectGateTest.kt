@@ -74,7 +74,7 @@ class HealthConnectGateTest {
             setOf(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND, HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_HISTORY),
             HealthConnectGate.REQUIRED_FEATURES.toSet(),
         )
-        assertTrue(RecordKinds.BACKGROUND in RecordKinds.permissions())
-        assertTrue(RecordKinds.HISTORY in RecordKinds.permissions())
+        assertTrue(RecordKinds.BACKGROUND in RecordKinds.permissions(RecordKinds.all))
+        assertTrue(RecordKinds.HISTORY in RecordKinds.permissions(RecordKinds.all))
     }
 }

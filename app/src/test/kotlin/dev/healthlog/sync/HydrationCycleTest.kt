@@ -272,7 +272,7 @@ class HydrationCycleTest {
 
     // ------------------------------------------------------------ server and permissions
 
-    private val all = RecordKinds.permissions()
+    private val all = RecordKinds.permissions(RecordKinds.all)
 
     /** What a 1.49 server lists in its state: no hydration, no cycle. */
     private val oldServer = StateResponse(

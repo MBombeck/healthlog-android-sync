@@ -1,6 +1,7 @@
 package dev.healthlog.sync.ui
 
 import android.text.format.DateUtils
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,8 +42,10 @@ import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.api.HealthLogApi
 import dev.healthlog.sync.api.PairingLink
 import dev.healthlog.sync.api.hostLabel
+import dev.healthlog.sync.health.DataGroup
 import dev.healthlog.sync.health.HealthConnectGate
 import dev.healthlog.sync.health.Readiness
+import dev.healthlog.sync.health.RecordKinds
 import dev.healthlog.sync.sync.ImportProgress
 import dev.healthlog.sync.sync.Net
 import dev.healthlog.sync.sync.RunLog
@@ -77,7 +80,12 @@ import java.time.ZoneId
 /** Everything the screens can ask the activity to do. */
 data class MainActions(
     val onSyncNow: () -> Unit = {},
-    val onPermissions: () -> Unit = {},
+    /** Opens the screen that says what goes where and lets the user pick, see [DataContent]. */
+    val onChooseData: () -> Unit = {},
+    /** The user went on from there to Health Connect, with these groups switched on. */
+    val onData: (Set<DataGroup>) -> Unit = {},
+    /** The user left that screen, which decides nothing. */
+    val onDataBack: () -> Unit = {},
     /** A button on the background card. */
     val onFix: (Fix) -> Unit = {},
     val onWifiOnly: (Boolean) -> Unit = {},
@@ -108,6 +116,8 @@ fun MainScreen(
     permissions: StateFlow<PermissionSummary>,
     pausedHours: StateFlow<Int?>,
     attempt: StateFlow<SyncApp.PairAttempt?>,
+    choosing: StateFlow<Boolean>,
+    offerProblem: StateFlow<String?>,
     onPair: (String, String) -> Unit,
     actions: MainActions,
 ) {
@@ -120,12 +130,28 @@ fun MainScreen(
     val routes by openRoutes.collectAsState(initial = emptyList())
     val paused by pausedHours.collectAsState()
     val pairing by attempt.collectAsState()
+    val choice by choosing.collectAsState()
+    val problem by offerProblem.collectAsState()
     val s = current
     when {
         s == null -> Page {}
         // Without a Health Connect that can read in the background and the
         // full history, the app does nothing else, paired or not.
         perms.readiness != Readiness.READY -> HealthConnectGateContent(perms.readiness, s.paired, actions)
+        // A pairing link that came in meanwhile is the more urgent question.
+        s.paired && choice && link == null -> {
+            BackHandler(onBack = actions.onDataBack)
+            val offered = s.usefulTypes?.let { perms.offered(it) }
+            DataContent(
+                host = s.server?.let(::hostOf).orEmpty(),
+                offered = offered,
+                preset = RecordKinds.preset(offered.orEmpty(), s.groupsOff, perms.granted),
+                problem = problem,
+                onContinue = actions.onData,
+                onRetry = actions.onChooseData,
+                onPrivacy = actions.onPrivacy,
+            )
+        }
         s.paired -> StatusContent(
             s, perms, actions,
             work = runs, net = network, importRows = importRows, openRoutes = routes.size, pausedHours = paused,
@@ -297,11 +323,11 @@ private fun PairProblem(p: SyncApp.PairResult) {
     }
 }
 
-/** While pairing nothing is tried again by itself, so these say what to do where the status card says "on its own". */
+/** While pairing and while choosing the data nothing is tried again by itself, so these say what to do where the status card says "on its own". */
 private fun pairErrorTitle(code: String): Int =
     if (code == SyncError.OFFLINE) R.string.pair_offline_title else errorTitle(code)
 
-private fun pairErrorText(code: String): Int = when (code) {
+internal fun pairErrorText(code: String): Int = when (code) {
     SyncError.OFFLINE -> R.string.pair_offline
     SyncError.SERVER_UNREACHABLE -> R.string.pair_unreachable
     else -> errorText(code)
@@ -390,7 +416,7 @@ fun StatusContent(
         background?.let { BackgroundCardView(it, actions) }
         // Only while the first import runs; once every type is in, the list is empty.
         if (s.backfillPending && importRows.isNotEmpty()) ImportCard(importRows)
-        AccessCard(perms, actions, asked = standing.asksForAccess)
+        AccessCard(perms, actions, asked = standing.asksForAccess, agreed = s.agreed)
         // Once allowed, a run with the app open brings them all; while one is at
         // work nothing says yet that a track is held back.
         if (s.routesWanted && openRoutes > 0 && !perms.routes && !work.running) RoutesCard(openRoutes, actions)
@@ -508,7 +534,7 @@ private fun StatusCard(s: Status, standing: Standing, actions: MainActions, now:
             Way.RECONNECT -> PrimaryButton(stringResource(R.string.reconnect), actions.onDisconnect)
             Way.GET_HEALTH_CONNECT -> PrimaryButton(stringResource(R.string.hc_open), actions.onInstallHealthConnect)
             Way.UPDATE_HEALTH_CONNECT -> PrimaryButton(stringResource(R.string.hc_update), actions.onInstallHealthConnect)
-            Way.PERMISSIONS -> PrimaryButton(stringResource(R.string.permissions_open), actions.onPermissions)
+            Way.PERMISSIONS -> PrimaryButton(stringResource(R.string.permissions_open), actions.onChooseData)
             Way.SYNC -> PrimaryButton(stringResource(R.string.sync_now), actions.onSyncNow, enabled = standing != Standing.Running)
             null -> Unit
         }
@@ -654,9 +680,13 @@ private fun skipText(group: SkipGroup): Int = when (group) {
     SkipGroup.OTHER -> R.string.skip_other
 }
 
-/** What the app may read. [asked]: the status card above already asks for more, so this one does not ask again. */
+/**
+ * What the app may read. [asked]: the status card above already asks for more,
+ * so this one does not ask again. Health Connect's own settings are offered
+ * once the user has [agreed]: they say nothing about where the data goes.
+ */
 @Composable
-private fun AccessCard(p: PermissionSummary, actions: MainActions, asked: Boolean) {
+private fun AccessCard(p: PermissionSummary, actions: MainActions, asked: Boolean, agreed: Boolean) {
     val complete = p.grantedTypes == p.totalTypes && p.background && p.history
     val on = stringResource(R.string.on)
     val off = stringResource(R.string.off)
@@ -679,16 +709,16 @@ private fun AccessCard(p: PermissionSummary, actions: MainActions, asked: Boolea
             else -> null
         }
         hint?.let { Text(stringResource(it), style = MaterialTheme.typography.bodyLarge, color = HL.colors.textSecondary) }
-        // Granting goes through the permission request. Changing goes to Health
-        // Connect's settings, because a request for what is already granted
-        // returns without showing anything, and after two refusals Health
-        // Connect stops showing the request at all.
-        if (complete) {
-            SecondaryButton(stringResource(R.string.permissions_change), actions.onHealthConnectSettings)
-        } else {
-            if (!asked) PrimaryButton(stringResource(R.string.permissions_open), actions.onPermissions)
-            SecondaryButton(stringResource(R.string.hc_settings), actions.onHealthConnectSettings)
+        // Choosing the groups leads to the permission request. Single types
+        // are taken back in Health Connect's settings, because a request for
+        // what is already granted returns without showing anything, and after
+        // two refusals Health Connect stops showing the request at all.
+        when {
+            asked -> Unit
+            complete -> SecondaryButton(stringResource(R.string.permissions_open), actions.onChooseData)
+            else -> PrimaryButton(stringResource(R.string.permissions_open), actions.onChooseData)
         }
+        if (agreed) SecondaryButton(stringResource(R.string.hc_settings), actions.onHealthConnectSettings)
     }
 }
 

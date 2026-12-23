@@ -43,8 +43,9 @@ import java.time.ZoneOffset
 /**
  * The Health Connect types a 1.51 server takes beyond 1.50: the five cycle
  * details, skin temperature, height, resting energy and wheelchair pushes.
- * Every shape is held to the server's strict schema (no unknown keys), and a
- * 1.50 server is never asked for or sent any of them.
+ * The server refuses unknown keys, so every shape is held to the keys its schema
+ * has, written down here by hand. A 1.50 server is never asked for or sent any
+ * of them.
  */
 class RemainingTypesTest {
     private val t = Instant.parse("2026-11-28T06:40:00Z")

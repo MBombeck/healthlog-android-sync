@@ -233,10 +233,10 @@ class BackgroundHardeningTest {
 
     @Test
     fun `a restored pairing without its key is orphaned, an unanswered keystore decides nothing`() {
-        assertTrue(SyncError.isOrphaned("sealed", keyPresent = false))
-        assertFalse(SyncError.isOrphaned("sealed", keyPresent = true))
-        assertFalse(SyncError.isOrphaned("sealed", keyPresent = null))
-        assertFalse(SyncError.isOrphaned(null, keyPresent = false))
+        assertTrue(SyncError.isOrphaned("sealed", opens = false))
+        assertFalse(SyncError.isOrphaned("sealed", opens = true))
+        assertFalse(SyncError.isOrphaned("sealed", opens = null))
+        assertFalse(SyncError.isOrphaned(null, opens = false))
     }
 
     @Test
@@ -274,6 +274,14 @@ class BackgroundHardeningTest {
         assertEquals(SyncError.HEALTH_CONNECT_BUSY, SyncWorker.reported(IllegalArgumentException("bpm must not be negative"), online = true))
         assertEquals(SyncError.SERVER_REFUSED, SyncWorker.reported(ApiException.Failed(400, null), online = true))
         assertEquals(SyncError.UNAUTHORIZED, SyncWorker.reported(ApiException.Unauthorized(), online = true))
+    }
+
+    @Test
+    fun `a token is given up only for what says it never opens again`() {
+        assertTrue(TokenVault.isFinal(AEADBadTagException()))
+        // The keystore is starting, busy or locked: next time it may answer.
+        assertFalse(TokenVault.isFinal(KeyStoreException("not found")))
+        assertFalse(TokenVault.isFinal(InvalidKeyException("Keystore operation failed")))
     }
 
     @Test

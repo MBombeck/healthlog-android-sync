@@ -182,12 +182,12 @@ object SyncError {
     }
 
     /**
-     * A stored token whose keystore key is gone for certain. When the keystore
-     * cannot answer ([keyPresent] null) nothing is decided, as on iOS, where a
-     * keychain that is not readable yet must not reset a pairing.
+     * A stored token that will never open again, see [TokenVault.opens]. When
+     * the keystore cannot answer ([opens] null) nothing is decided, as on iOS,
+     * where a keychain that is not readable yet must not reset a pairing.
      */
-    fun isOrphaned(sealedToken: String?, keyPresent: Boolean?): Boolean =
-        sealedToken != null && keyPresent == false
+    fun isOrphaned(sealedToken: String?, opens: Boolean?): Boolean =
+        sealedToken != null && opens == false
 
     /** Problems the app keeps trying to get past; a later run may, without anything changing on this phone. */
     val transient = setOf(OFFLINE, SERVER, RATE_LIMITED, HEALTH_CONNECT_BUSY, SERVER_UNREACHABLE, SERVER_REFUSED, CERTIFICATE)
@@ -339,7 +339,7 @@ class AppState(private val context: Context) {
      */
     suspend fun dropOrphanedPairing(): Boolean {
         val p = context.appDataStore.data.first()
-        if (!SyncError.isOrphaned(p[Keys.sealedToken], TokenVault.hasKey())) {
+        if (!SyncError.isOrphaned(p[Keys.sealedToken], p[Keys.sealedToken]?.let(TokenVault::opens))) {
             // A pairing from before pairing ids existed gets one now.
             if (p[Keys.sealedToken] != null && p[Keys.pairingId] == null) {
                 context.appDataStore.edit { it[Keys.pairingId] = UUID.randomUUID().toString() }

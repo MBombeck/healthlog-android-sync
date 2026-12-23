@@ -113,7 +113,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             cancelAll(applicationContext)
             return fail(state, null, SyncError.RESTORED, Result.success())
         }
-        val pairing = state.pairing() ?: return Result.success()
+        val pairing = state.pairing()
+            // Paired, but the keystore does not open the token just now.
+            ?: return if (state.status.first().paired && retries(trigger, runAttemptCount)) Result.retry() else Result.success()
         val server = pairing.server.toHttpUrl()
 
         // Queued before "only Wi-Fi" was switched on: wait for Wi-Fi like the rest.

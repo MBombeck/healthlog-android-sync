@@ -72,6 +72,8 @@ class BackgroundCardTest {
         val later = mutableListOf<Hold>()
         show(p = exempt.copy(vendorFix = Fix.NEVER_SLEEPING), actions = MainActions(onLater = { later += it }))
         compose.onNodeWithText("Sleeping apps").assertExists()
+        // Samsung has a list of that name too, and it does the opposite.
+        compose.onNodeWithText("list \"Never sleeping apps\"", substring = true).assertExists()
         compose.onNodeWithText("Later").performClick()
         assertEquals(listOf(Hold.MAKER), later)
     }

@@ -8,6 +8,8 @@ import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.health.Readiness
 import dev.healthlog.sync.sync.Net
 import dev.healthlog.sync.sync.Work
+import dev.healthlog.sync.ui.Fix
+import dev.healthlog.sync.ui.Hold
 import dev.healthlog.sync.ui.MainActions
 import dev.healthlog.sync.ui.PermissionSummary
 import dev.healthlog.sync.ui.StatusContent
@@ -124,5 +126,30 @@ class StatusCardTest {
         compose.onNodeWithText("No data allowed").assertExists()
         compose.onNodeWithText("Choose in Health Connect").performClick()
         assertEquals(1, opened)
+    }
+
+    private val monthsAgo = hoursAgo.copy(lastSuccessAt = System.currentTimeMillis() - 120 * 24 * 3_600_000L)
+
+    @Test
+    fun `permissions Android took back are explained, on any phone and after Later`() {
+        val taken = perms.copy(
+            grantedTypes = 0, background = false, history = false, checked = true,
+            hibernates = true, vendorFix = Fix.NEVER_SLEEPING, batteryUnrestricted = false,
+        )
+        show(monthsAgo.copy(putOff = setOf(Hold.UNUSED.name, Hold.MAKER.name)), taken, paused = 120 * 24)
+        compose.onNodeWithText("No data allowed").assertExists()
+        compose.onNodeWithText("No sync for 120 days").assertExists()
+        compose.onNodeWithText("Android pauses apps", substring = true).assertExists()
+        compose.onNodeWithText("App info").assertExists()
+        // It has happened, and Samsung's list takes no permissions away.
+        compose.onNodeWithText("Later").assertDoesNotExist()
+        compose.onNodeWithText("Samsung stops", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `permissions taken back on a phone that does not pause the app need no other reason`() {
+        show(monthsAgo, perms.copy(grantedTypes = 0, background = false, history = false, checked = true), paused = 120 * 24)
+        compose.onNodeWithText("No data allowed").assertExists()
+        compose.onNodeWithText("No sync", substring = true).assertDoesNotExist()
     }
 }

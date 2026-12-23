@@ -1,6 +1,7 @@
 package dev.healthlog.sync.screens
 
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -14,6 +15,7 @@ import dev.healthlog.sync.ui.MainActions
 import dev.healthlog.sync.ui.MainScreen
 import dev.healthlog.sync.ui.PermissionSummary
 import dev.healthlog.sync.ui.theme.HealthLogTheme
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
@@ -34,6 +36,7 @@ class LinkCardTest {
     private val link = MutableStateFlow<PairingLink?>(null)
     private val asked = mutableListOf<Pair<String, String>>()
     private var answer: SyncApp.PairResult = SyncApp.PairResult.CodeInvalid
+    private var exchange: suspend () -> SyncApp.PairResult = { answer }
 
     private fun show(server: String, paired: Boolean = false) {
         link.value = PairingLink(server, "hcp_1")
@@ -51,7 +54,7 @@ class LinkCardTest {
                     pairingLink = link,
                     permissions = MutableStateFlow(PermissionSummary()),
                     pausedHours = MutableStateFlow(null),
-                    onPair = { s, c -> asked += s to c; answer },
+                    onPair = { s, c -> asked += s to c; exchange() },
                     actions = MainActions(onDropLink = { link.value = null }),
                 )
             }
@@ -78,6 +81,15 @@ class LinkCardTest {
         compose.onNodeWithText("health.example.org", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Or type it in").assertExists()
         assertTrue(asked.isEmpty())
+    }
+
+    @Test
+    fun `Cancel is offered only while it can still keep the server out`() {
+        exchange = { awaitCancellation() }
+        show("https://health.example.org")
+        compose.onNodeWithText("Connect").performClick()
+        compose.onNodeWithText("Connect").assertIsNotEnabled()
+        compose.onNodeWithText("Cancel").assertIsNotEnabled()
     }
 
     @Test

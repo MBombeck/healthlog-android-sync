@@ -36,6 +36,24 @@ class StatusStateTest {
     }
 
     @Test
+    fun `a server that answers and then breaks off every upload is not said once per run`() = runBlocking {
+        val hour = 3_600_000L
+        state.recordSuccess(at = 0, sent = 1, backfillPending = false)
+        for (run in 1..72) {
+            // The server answers what the run asks first; the upload then fails.
+            state.clearError()
+            assertFalse("hour $run", state.claimNotification(SyncError.SERVER_UNREACHABLE, now = run * hour))
+            state.recordError(SyncError.SERVER_UNREACHABLE)
+        }
+    }
+
+    @Test
+    fun `a phone that was off for days says nothing at the first failed call`() = runBlocking {
+        state.recordSuccess(at = 0, sent = 1, backfillPending = false)
+        assertFalse(state.claimNotification(SyncError.SERVER_UNREACHABLE, now = 72 * 3_600_000L))
+    }
+
+    @Test
     fun `a background hint stays put off`() = runBlocking {
         state.putOff("MAKER")
         state.putOff("UNUSED")

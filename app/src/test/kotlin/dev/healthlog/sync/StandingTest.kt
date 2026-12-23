@@ -83,6 +83,13 @@ class StandingTest {
     }
 
     @Test
+    fun `a retry says nothing about the network when no run met a problem with it`() {
+        // After an outage the hourly run keeps its retry although a later run has
+        // synced; a run Android stopped, or one Health Connect held up, waits like this too.
+        for (work in listOf(Work(retryAt = 7_000), backoff)) assertEquals("$work", Standing.Idle, standing(work = work))
+    }
+
+    @Test
     fun `a running sync is past a transient problem but not past one the user must fix`() {
         for (code in SyncError.transient) assertEquals(code, Standing.Running, standing(code, running))
         for (code in SyncError.needsUser) assertEquals(code, Standing.Problem(code), standing(code, running))
@@ -94,6 +101,9 @@ class StandingTest {
         assertEquals(Standing.ChooseData, standing(perms = none, s = fresh))
         assertEquals(Standing.ChooseData, standing(SyncError.NO_PERMISSION, perms = none, s = fresh))
         assertEquals(Standing.ChooseData, standing(work = tapped, perms = none, s = fresh))
+        // The first run asks the server before anything is allowed; what it meets there changes nothing.
+        for (code in SyncError.transient) assertEquals(code, Standing.ChooseData, standing(code, perms = none, s = fresh))
+        assertEquals(Standing.Problem(SyncError.UNAUTHORIZED), standing(SyncError.UNAUTHORIZED, perms = none, s = fresh))
         // Taken back, by the user or by Android: said before the next run gets round to it.
         assertEquals(Standing.Problem(SyncError.NO_PERMISSION), standing(perms = none))
         // Not asked Health Connect yet: nothing is claimed.

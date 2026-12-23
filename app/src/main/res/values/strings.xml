@@ -176,7 +176,7 @@
 
     <!-- Privacy policy, also shown by Health Connect -->
     <string name="privacy_subtitle">Your data goes to your server and nowhere else.</string>
-    <string name="privacy_sent_title">What it sends</string>
+    <string name="privacy_sent_title">What the app sends</string>
     <string name="privacy_sent">The data you choose in the app and allow in Health Connect, so you can see it in HealthLog. In a new connection, cycle and sexual activity are off until you switch them on. Titles and notes of sleep, workouts and mindfulness, the names of meals, and the app and device a value comes from go along.</string>
     <string name="privacy_routes">The GPS track of a workout only when you allow it in Health Connect and your server keeps routes.</string>
     <string name="privacy_background_title">Background and history</string>

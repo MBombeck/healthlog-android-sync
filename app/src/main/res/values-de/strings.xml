@@ -163,7 +163,7 @@
     <string name="screen_time_settings">Nutzungszugriff</string>
 
     <string name="privacy_subtitle">Deine Daten gehen an deinen Server und sonst nirgendwohin.</string>
-    <string name="privacy_sent_title">Was sie schickt</string>
+    <string name="privacy_sent_title">Was die App schickt</string>
     <string name="privacy_sent">Die Daten, die du in der App auswählst und in Health Connect freigibst, damit du sie in HealthLog siehst. Zyklus und Sexualität sind bei einer neuen Verbindung aus, bis du sie einschaltest. Mit dabei sind Titel und Notizen von Schlaf, Trainings und Achtsamkeit, Namen von Mahlzeiten und die App und das Gerät, von denen ein Wert stammt.</string>
     <string name="privacy_routes">Die GPS-Strecke eines Trainings nur, wenn du sie in Health Connect erlaubst und dein Server Routen speichert.</string>
     <string name="privacy_background_title">Hintergrund und Verlauf</string>

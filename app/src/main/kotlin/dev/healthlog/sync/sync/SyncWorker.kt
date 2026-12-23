@@ -194,8 +194,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
             // The server takes `batchesPerMinute`; spacing the batches keeps a
             // long backfill from running into its 429.
-            val spacing = 60_000L / serverState.limits.batchesPerMinute.coerceAtLeast(1)
-            var lastSent = 0L
+            val pacer = Pacer(serverState.limits.batchesPerMinute) { delay(it) }
             val store = ScopedSyncStore(app.syncStore, pairing.id)
             val off = status.groupsOff
             val engine = SyncEngine(
@@ -205,14 +204,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 ),
                 store = store,
                 send = { batch ->
-                    // Data read for one pairing never goes out under another,
-                    // and none of a group the user has switched off meanwhile.
-                    if (!state.stillAllows(pairing.id, off)) throw Superseded()
-                    val wait = lastSent + spacing - System.currentTimeMillis()
-                    if (wait > 0) delay(wait)
-                    lastSent = System.currentTimeMillis()
                     val request = BatchRequest(batch.phase, batch.records, batch.aggregates, batch.deletes)
-                    val response = app.api.batch(server, pairing.token, request, gzip = serverState.takesGzip)
+                    val response = pacer.send {
+                        // Data read for one pairing never goes out under another,
+                        // and none of a group the user has switched off meanwhile.
+                        if (!state.stillAllows(pairing.id, off)) throw Superseded()
+                        app.api.batch(server, pairing.token, request, gzip = serverState.takesGzip)
+                    }
                     if (!response.settled(request)) throw ApiException.RetryLater(200, null)
                     response
                 },

@@ -449,7 +449,6 @@ class HydrationCycleTest {
         // Flow and period share READ_MENSTRUATION.
         assertFalse("MenstruationPeriodRecord" in names)
         assertEquals(setOf("HydrationRecord", "MenstruationFlowRecord", "MenstruationPeriodRecord"), s.missing)
-        assertEquals(weight.readPermission, RecordKinds.byName("WeightRecord")!!.readPermission)
     }
 
     @Test

@@ -9,7 +9,7 @@
   <a href="https://github.com/MBombeck/healthlog-android-sync/releases/latest"><img src="https://img.shields.io/github/v/release/MBombeck/healthlog-android-sync?sort=semver&color=success&cacheSeconds=60" alt="Latest release" /></a>
   <a href="https://github.com/MBombeck/healthlog-android-sync/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/MBombeck/healthlog-android-sync/ci.yml?branch=main&label=CI" alt="CI status" /></a>
   <img src="https://img.shields.io/badge/Android-9%2B-3DDC84?logo=android&logoColor=white" alt="Android 9 or later" />
-  <img src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin 2.2" />
+  <img src="https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0" /></a>
 </p>
 
@@ -124,7 +124,7 @@ App data is excluded from Android backups and device transfer. If a phone is set
 
 ## Building from source
 
-Builds need JDK 17 and the Android SDK (platform 36). Everything else, including the Gradle version, is pinned in the repository.
+Builds need JDK 17 and the Android SDK; Gradle fetches the platform it needs once you have accepted the SDK licences. Everything else, including the Gradle version, is pinned in the repository.
 
 ```sh
 git clone https://github.com/MBombeck/healthlog-android-sync.git
@@ -150,7 +150,7 @@ The Gradle wrapper JAR is the official one; CI checks it against Gradle's publis
 
 ## Releases
 
-A tag `vX.Y.Z` on `main` starts the [release workflow](.github/workflows/release.yml). It runs the unit tests, builds the APK, and attaches `healthlog-sync.apk` and `healthlog-sync.apk.sha256` to the GitHub release of that tag, which becomes the latest release. The file name stays the same from release to release, so the download link above never changes. With the signing secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) in place it builds the signed release APK; without them, the debug preview described above. A signed run also keeps the bundle for Google Play as a workflow artifact; it is not attached to the release.
+A tag `vX.Y.Z` on `main` starts the [release workflow](.github/workflows/release.yml). It runs everything CI runs, builds and signs the APK without any cache, checks its version and its signer, walks through it on an emulator ([docs/TESTING.md](docs/TESTING.md)), and only then attaches `healthlog-sync.apk` and `healthlog-sync.apk.sha256` to the GitHub release of that tag, which becomes the latest release unless a higher version is out already. The R8 mapping goes along as `mapping-X.Y.Z.txt.gz`, to read a stack trace from that version. The file name stays the same from release to release, so the download link above never changes. The version comes from the tag alone (`scripts/version_code.py`). The workflow needs the signing secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` and stops without them. It also keeps the bundle for Google Play as a workflow artifact; that one is not attached to the release.
 
 ## How it works
 

@@ -18,7 +18,7 @@ class TallyTest {
     private fun rec(type: String, id: String) = WireRecord(type = type, id = id, dataOrigin = "com.example", time = "2026-12-01T08:00:00Z")
 
     @Test
-    fun `a mixed answer counts per type, by index and kind`() {
+    fun `a mixed answer goes to its items by index and kind`() {
         val batch = Batch(
             records = listOf(rec("WeightRecord", "a"), rec("WeightRecord", "b"), rec("HeartRateRecord", "c"), rec("WeightRecord", "d"), rec("WeightRecord", "e")),
             aggregates = listOf(WireAggregate.dayTotal(WireAggregate.STEPS, LocalDate.of(2026, 12, 1), 900.0, null)),
@@ -37,23 +37,25 @@ class TallyTest {
                 ItemResult("record", 9, "inserted"),
             ),
         )
-        val tally = Tally.of(batch, response) { if (it.metric == WireAggregate.STEPS) "StepsRecord" else null }
-
+        val (a, b, c, d, e) = batch.records
         assertEquals(
-            mapOf(
-                "WeightRecord" to Tally(stored = 3, skipped = mapOf("malformed" to 1L)),
-                "HeartRateRecord" to Tally(skipped = mapOf("hour_already_raw" to 1L)),
-                "StepsRecord" to Tally(stored = 1),
+            listOf(
+                a to Tally(stored = 1),
+                b to Tally(stored = 1),
+                c to Tally(skipped = mapOf("hour_already_raw" to 1L)),
+                d to Tally(skipped = mapOf("malformed" to 1L)),
+                e to Tally(stored = 1),
+                batch.aggregates.single() to Tally(stored = 1),
             ),
-            tally,
+            Tally.each(batch, response),
         )
     }
 
     @Test
     fun `a refusal without a reason is kept under its status`() {
         val batch = Batch(listOf(rec("WeightRecord", "a")), emptyList(), emptyList())
-        val tally = Tally.of(batch, BatchResponse(results = listOf(ItemResult("record", 0, "rejected"))), { null })
-        assertEquals(Tally(skipped = mapOf("rejected" to 1L)), tally["WeightRecord"])
+        val answer = Tally.each(batch, BatchResponse(results = listOf(ItemResult("record", 0, "rejected")))).single()
+        assertEquals(Tally(skipped = mapOf("rejected" to 1L)), answer.second)
     }
 
     @Test

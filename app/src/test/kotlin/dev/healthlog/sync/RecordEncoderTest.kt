@@ -48,7 +48,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 
-/** Every shape here is checked against the server's strict schema (no unknown keys). */
+/** The server refuses unknown keys, so every shape is held to the keys its schema has, written down here by hand. */
 class RecordEncoderTest {
     private val t = Instant.parse("2026-11-28T06:40:00Z")
     private val plusOne = ZoneOffset.ofHours(1)

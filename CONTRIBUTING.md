@@ -4,7 +4,7 @@ Thanks for taking the time to contribute. This app reads health data and sends i
 
 ## Building and testing
 
-You need JDK 17 and the Android SDK with platform 36. Gradle and every library version are pinned in the repository.
+You need JDK 17 and the Android SDK. Gradle fetches the platform it needs once you have accepted the SDK licences, and its own version and every library version are pinned in the repository.
 
 ```sh
 ./gradlew testGithubDebugUnitTest   # unit tests
@@ -13,7 +13,7 @@ You need JDK 17 and the Android SDK with platform 36. Gradle and every library v
 ./gradlew testPlayDebugUnitTest lintPlayDebug bundlePlayRelease   # the build for Google Play
 ```
 
-CI runs the same steps on every pull request and every push to `main`. A pull request is merged only when CI is green.
+CI runs the same steps on every pull request and every push to `main`, then starts the release APKs on an emulator and walks them through pairing and a sync ([docs/TESTING.md](docs/TESTING.md)). A pull request is merged only when CI is green.
 
 The sync logic is written against the `HealthSource` interface, so the engine is tested with a fake and needs no device or emulator. New behaviour in `sync/`, `api/` or `health/` comes with a unit test that fails when the rule it checks is broken. A bug fix comes with a regression test that fails without the fix.
 

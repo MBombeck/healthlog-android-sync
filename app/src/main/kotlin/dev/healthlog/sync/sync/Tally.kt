@@ -1,8 +1,6 @@
 package dev.healthlog.sync.sync
 
 import dev.healthlog.sync.api.BatchResponse
-import dev.healthlog.sync.api.WireAggregate
-import dev.healthlog.sync.api.WireRecord
 
 /**
  * What the server did with the items of one type: how many it holds (new,
@@ -20,28 +18,10 @@ data class Tally(val stored: Long = 0, val skipped: Map<String, Long> = emptyMap
         private val NOT_STORED = setOf("skipped", "rejected")
 
         /**
-         * Per type, from the server's [response] to [batch]. Results are
-         * index-aligned per kind: a record's type is its own, an aggregate's
-         * comes from [typeOf]. Deletions and results the batch has no item
-         * for are left out.
-         */
-        fun of(batch: Batch, response: BatchResponse, typeOf: (WireAggregate) -> String?): Map<String, Tally> {
-            val out = mutableMapOf<String, Tally>()
-            for ((item, one) in each(batch, response)) {
-                val type = when (item) {
-                    is WireRecord -> item.type
-                    is WireAggregate -> typeOf(item)
-                    else -> null
-                } ?: continue
-                out[type] = (out[type] ?: Tally()) + one
-            }
-            return out
-        }
-
-        /**
          * The server's answer to each item of [batch], as the item the batch
-         * holds (the same object) and a count of one. Deletions, results the
-         * batch has no item for and statuses this app does not know are left out.
+         * holds (the same object) and a count of one. Results are index-aligned
+         * per kind. Deletions, results the batch has no item for and statuses
+         * this app does not know are left out.
          */
         fun each(batch: Batch, response: BatchResponse): List<Pair<Any, Tally>> = response.results.mapNotNull { r ->
             val item: Any = when (r.kind) {

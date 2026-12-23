@@ -8,11 +8,29 @@ Every pull request runs the unit tests, lint, and a debug and a release build of
 - the permission request going to the Health Connect app on 9 to 13 and to the system on 14+, and the settings action for each;
 - the Health Connect check on 9 and 13: no Health Connect app, one too old to bind, one too old for background and history reads, and a current one.
 
-The GitHub-hosted runners used here start no emulators, so there is no instrumented emulator job. What the Robolectric runs cannot show is the real Health Connect app and a real phone's background limits. That part is the manual plan below.
+### The release APKs on an emulator
+
+The unit tests run on the compiled classes, before R8 shrinks and renames them. The smoke job (`.github/workflows/smoke.yml`) therefore installs both release APKs as they are on an Android 16 emulator and walks through them with `scripts/smoke.py`:
+
+- first start: the pairing screen appears;
+- a pairing link: the card names the server, and nothing goes out before "Connect";
+- "Choose your data", then a first import with real Health Connect: weight, blood pressure, sleep, heart rate, a workout and steps from 40 days ago arrive at the server with the values that were written;
+- a cold start: what was written since goes out by itself, and nothing a second time.
+
+The server is a stub in the script. The first APK meets one that answers as 1.50 does and refuses the fields that version does not know, the second one that answers as 1.51. It is behind HTTPS with a certificate from an authority the emulator is told to trust. The data comes from the small app in `seed/`, which writes to Health Connect as any other app would. A release goes through the same job with its signed APKs before it is published. The last screen and the log of every run are kept as the artifact `smoke`.
+
+On your own computer, with an emulator running (a Google APIs image, not a Google Play one, Android 15 or newer) and a signed release APK:
+
+```sh
+./gradlew :seed:assembleDebug
+python3 scripts/smoke.py --seed seed/build/outputs/apk/debug/seed-debug.apk --out smoke app/build/outputs/apk/github/release/app-github-release.apk
+```
+
+The permissions are given with `adb`, so Health Connect's own dialog is not part of it. Neither are Android 9 to 13, where Health Connect is an app from the Play Store, and a real phone's background limits. That is the manual plan below.
 
 ## Manual test plan for Android 9 to 13
 
-Run it on a real phone on Android 13 or older (or an emulator with a Google Play image, API 33). Use a debug build or the release APK, and a HealthLog server from 1.50.0 on.
+Run it on a real phone on Android 13 or older (or an emulator with a Google Play image, API 33). Use the release APK, and a HealthLog server from 1.50.0 on.
 
 ### Health Connect missing or old
 

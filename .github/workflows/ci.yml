@@ -5,46 +5,72 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # The release workflow runs all of this before it builds.
+  workflow_call:
 
 permissions:
   contents: read
 
+# A new push to a pull request replaces the run before it. On main every commit
+# keeps its run, or a merge that follows quickly would leave one unchecked.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-java@v6
+      # A tag can be moved to other code, a commit cannot. Dependabot keeps
+      # commit and version comment current together.
+      - name: Every action is pinned to a commit
+        run: |
+          if grep -nE '^\s*(- )?uses:' .github/workflows/*.yml | grep -vE 'uses: (\./\S+|\S+@[0-9a-f]{40} # v[0-9.]+)$'; then
+            echo "::error::Pin these to a commit, with the version as a comment."
+            exit 1
+          fi
+
+      - name: Versions from release tags
+        run: python3 -m doctest scripts/version_code.py
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "17"
 
       # Also validates the checked-in gradle-wrapper.jar against Gradle's checksums.
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       # Also renders every screen, light and dark, with Robolectric (see the screenshots artifact).
-      # The release variant runs too, because the release workflow runs it before building.
+      # They run on the compiled classes and say nothing about what R8 makes of
+      # them; the smoke job below starts the release APKs for that.
       - name: Unit tests
-        run: ./gradlew --no-daemon testGithubDebugUnitTest testGithubReleaseUnitTest testPlayDebugUnitTest testPlayReleaseUnitTest
+        run: ./gradlew --no-daemon testGithubDebugUnitTest testPlayDebugUnitTest
 
       - name: Lint
         run: ./gradlew --no-daemon lintGithubDebug lintPlayDebug
 
-      - name: Build the APKs for GitHub and the bundle for Google Play
-        run: ./gradlew --no-daemon assembleGithubDebug assembleGithubRelease assemblePlayDebug bundlePlayRelease
+      # Android installs only signed APKs, so the release builds get a key that
+      # lives as long as this step.
+      - name: Build the APKs and the bundle for Google Play
+        env:
+          SIGNING_STORE_PASSWORD: throwaway
+          SIGNING_KEY_ALIAS: ci
+          SIGNING_KEY_PASSWORD: throwaway
+        run: |
+          export SIGNING_STORE_FILE="$RUNNER_TEMP/throwaway.jks"
+          keytool -genkeypair -keystore "$SIGNING_STORE_FILE" -storepass throwaway -alias ci -dname CN=ci -keyalg RSA -validity 30
+          ./gradlew --no-daemon assembleGithubDebug assembleGithubRelease assemblePlayDebug assemblePlayRelease bundlePlayRelease
 
       - name: Test summary
         if: always()
         run: |
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import glob, xml.etree.ElementTree as ET
-          for variant in ("GithubDebug", "PlayRelease"):
+          for variant in ("GithubDebug", "PlayDebug"):
               t = f = s = 0
               for p in glob.glob(f"app/build/test-results/test{variant}UnitTest/*.xml"):
                   r = ET.parse(p).getroot()
@@ -55,7 +81,7 @@ jobs:
 
       - name: Upload screenshots
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: screenshots
           path: app/build/outputs/roborazzi/
@@ -64,23 +90,39 @@ jobs:
 
       - name: Upload reports
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reports
           path: app/build/reports/
           retention-days: 7
 
       - name: Upload debug APK
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: healthlog-sync-debug
           path: app/build/outputs/apk/github/debug/*.apk
           retention-days: 14
 
-      # Unsigned: it shows that the bundle builds, and what is in it.
+      # Signed with the throwaway key: it shows that the bundle builds, and what is in it.
       - name: Upload Play bundle
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: healthlog-sync-play-bundle
           path: app/build/outputs/bundle/playRelease/*.aab
           retention-days: 14
+
+      - name: Upload release APKs for the smoke job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-apks
+          path: app/build/outputs/apk/*/release/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  # A release walks through the APK it is about to publish instead.
+  smoke:
+    needs: build
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    uses: ./.github/workflows/smoke.yml
+    with:
+      artifact: release-apks

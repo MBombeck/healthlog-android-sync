@@ -10,6 +10,7 @@ import dev.healthlog.sync.sync.Notifier
 import dev.healthlog.sync.sync.SyncReceiver
 import dev.healthlog.sync.sync.SyncWorker
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,24 +30,29 @@ class SyncReceiverTest {
     private val state get() = app.appState
 
     @Before
-    fun workManager() {
+    fun nothingLeftFromTheTestBefore() {
         if (!WorkManager.isInitialized()) WorkManager.initialize(app, Configuration.Builder().build())
-        // It outlives a test, with the runs of the one before.
-        WorkManager.getInstance(app).cancelAllWork().result.get()
+        // WorkManager and the store both outlive a test, and other classes use them too.
+        runBlocking { app.disconnect() }
     }
 
+    /** The runs that are planned, after everything asked of WorkManager so far is done. */
     private fun runs() = runBlocking {
-        WorkManager.getInstance(app).getWorkInfosByTagFlow(SyncWorker::class.java.name).first().filter { !it.state.isFinished }
+        val wm = WorkManager.getInstance(app)
+        wm.pruneWork().result.get()
+        wm.getWorkInfosByTagFlow(SyncWorker::class.java.name).first()
     }
 
-    /** The receiver works on the main thread and in the stores behind it. */
-    private fun waitFor(what: () -> Boolean) {
-        repeat(100) {
+    /** Hands [intent] to the receiver and waits until it is done with it, which takes the main thread and the store. */
+    private fun receive(intent: Intent) {
+        SyncReceiver().onReceive(app, intent)
+        val work = app.scope.coroutineContext.job
+        val end = System.nanoTime() + 10_000_000_000
+        while (work.children.any()) {
+            assertTrue("The receiver did not finish.", System.nanoTime() < end)
             shadowOf(Looper.getMainLooper()).idle()
-            if (what()) return
-            Thread.sleep(20)
+            Thread.sleep(10)
         }
-        assertTrue(what())
     }
 
     @Test
@@ -57,7 +63,6 @@ class SyncReceiverTest {
             SyncWorker.schedulePeriodic(app)
             state.setWifiOnly(true)
         }
-        waitFor { runs().size == 1 }
         val before = runs().single()
         assertEquals(NetworkType.CONNECTED, before.constraints.requiredNetworkType)
 
@@ -66,18 +71,16 @@ class SyncReceiverTest {
             listOf(SyncReceiver::class.java.name),
             app.packageManager.queryBroadcastReceivers(update, 0).map { it.activityInfo.name },
         )
-        SyncReceiver().onReceive(app, update)
-        waitFor { runs().single().constraints.requiredNetworkType == NetworkType.UNMETERED }
-        assertEquals(before.id, runs().single().id)
+        receive(update)
+        val after = runs().single()
+        assertEquals(NetworkType.UNMETERED, after.constraints.requiredNetworkType)
+        assertEquals(before.id, after.id)
     }
 
     @Test
     fun `without a connection an update plans nothing`() {
-        SyncReceiver().onReceive(app, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
-        waitFor { true }
-        Thread.sleep(200)
-        shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(runs().isEmpty())
+        receive(Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+        assertEquals(emptyList<Any>(), runs())
     }
 
     /** Google Play allows a foreground service only when the user can stop it. */
@@ -90,8 +93,8 @@ class SyncReceiverTest {
         assertEquals(SyncReceiver::class.java.name, intent.component!!.className)
 
         assertFalse(runBlocking { state.importHeld() })
-        SyncReceiver().onReceive(app, intent)
-        waitFor { runBlocking { state.importHeld() } }
+        receive(intent)
+        assertTrue(runBlocking { state.importHeld() })
     }
 
     @Test

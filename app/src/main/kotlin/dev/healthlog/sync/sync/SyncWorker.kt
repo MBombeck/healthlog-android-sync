@@ -411,9 +411,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
         /**
          * Enqueues the hourly run. UPDATE keeps an existing schedule and only
-         * replaces its spec, so calling this on every app start is safe and
-         * picks up changed constraints after an app update. WorkManager itself
-         * reschedules after a reboot.
+         * replaces its spec, so calling this whenever the app is opened is
+         * safe. After an app update [SyncReceiver] does it, so a new version's
+         * constraints hold without that. WorkManager itself reschedules after a
+         * reboot.
          */
         suspend fun schedulePeriodic(context: Context) {
             val request = PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.HOURS)

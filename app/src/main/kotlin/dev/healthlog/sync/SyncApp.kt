@@ -102,7 +102,7 @@ class SyncApp : Application() {
             result.takeIf { it != PairResult.Ok && server == this.server && code == this.code }
     }
 
-    private val scope = MainScope()
+    internal val scope = MainScope()
     private val attempts = MutableStateFlow<PairAttempt?>(null)
     val attempt: StateFlow<PairAttempt?> = attempts.asStateFlow()
     private var pairing: Job? = null

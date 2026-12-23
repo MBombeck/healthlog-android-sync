@@ -128,6 +128,16 @@
                 <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
             </intent-filter>
         </activity-alias>
+
+        <!-- The hourly run after an app update. -->
+        <receiver
+            android:name=".sync.SyncReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- WorkManager's foreground service, given the type the first import needs. -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"

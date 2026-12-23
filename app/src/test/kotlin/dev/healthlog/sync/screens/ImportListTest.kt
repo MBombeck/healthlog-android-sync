@@ -40,7 +40,7 @@ class ImportListTest {
     @Test
     fun `each type is read out with its name and how far it is`() {
         show(importing, rows)
-        compose.onNodeWithText("First import").assertIsDisplayed()
+        compose.onNodeWithText("Import").assertIsDisplayed()
         compose.onNodeWithContentDescription("Heart rate, done").assertExists()
         compose.onNodeWithContentDescription("Steps, 1,906 entries so far").assertExists()
     }
@@ -48,7 +48,7 @@ class ImportListTest {
     @Test
     fun `the list is gone once the first import is through`() {
         show(importing.copy(backfillPending = false), rows)
-        compose.onAllNodesWithText("First import").assertCountEquals(0)
+        compose.onAllNodesWithText("Import").assertCountEquals(0)
     }
 
     @Test

@@ -52,6 +52,21 @@ enum class RunScope { ALL, SCREEN_TIME_ONLY, NOTHING }
 /** [error] is what the run reports when it is done, or instead of running. */
 data class RunPlan(val scope: RunScope, val error: String?)
 
+/** How a one-time run is asked for, which decides what becomes of the one that is there; see [SyncWorker.policy]. */
+enum class Ask {
+    /** A tap: now, unless a run is at work already. */
+    NOW,
+
+    /** The app came to the front: a run that is waiting or at work will do. */
+    OPEN,
+
+    /** A follow-up or a change: a run that starts after the one at work. */
+    AFTER,
+}
+
+/** What stopped a run for now: the error it reports, and how long to wait when that is known. See [SyncWorker.setback]. */
+data class Setback(val error: String, val waitSeconds: Long? = null)
+
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result = runLock.withLock { sync() }
@@ -76,7 +91,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         // Queued before "only Wi-Fi" was switched on: wait for Wi-Fi like the rest.
         val wifiOnly = state.wifiOnly()
         if (wifiOnly && applicationContext.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered) {
-            enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = 0, wifiOnly = true)
+            enqueue(applicationContext, TRIGGER_CONTINUE, Ask.AFTER, delaySeconds = 0, wifiOnly = true)
             return Result.success()
         }
         // Only an hourly run sees the bucket Android keeps the app in; any
@@ -102,6 +117,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val serverState = app.api.state(server, pairing.token)
             val screenTimeWanted = WireAggregate.SCREEN_TIME in serverState.wantedAggregates
             state.recordScreenTimeWanted(screenTimeWanted)
+            state.recordRoutesWanted(serverState.takesRoutes)
             // Types the user has not allowed are left out; the rest syncs.
             val selection = RecordKinds.select(granted, serverState) { RecordKinds.isAvailable(it, client.features) }
             val plan = plan(
@@ -156,6 +172,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     if (state.pairingId() == pairing.id) state.recordBackfillProgress(done, total)
                 },
                 screenTime = screenTime,
+                sharedRoutes = app.sharedRoutes,
             )
             val result = engine.run(
                 kinds, serverState,
@@ -185,32 +202,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             if (state.claimMissingNotice(selection.missing)) {
                 Notifier.problem(applicationContext, SyncError.SOME_NOT_ALLOWED)
             }
-            if (result.pending) enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = 60, wifiOnly = wifiOnly)
+            if (result.pending) enqueue(applicationContext, TRIGGER_CONTINUE, Ask.AFTER, delaySeconds = 60, wifiOnly = wifiOnly)
             Result.success()
         } catch (e: PairingChanged) {
             Result.success()
         } catch (e: ApiException.Unauthorized) {
             cancelPeriodic(applicationContext)
             fail(state, SyncError.UNAUTHORIZED, Result.failure())
-        } catch (e: ApiException.RetryLater) {
-            state.recordError(SyncError.SERVER)
-            val wait = e.retryAfterSeconds
-            if (wait != null) {
-                enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = wait.coerceIn(1, 6 * 3600), wifiOnly = state.wifiOnly())
-                Result.success()
-            } else {
-                Result.retry()
-            }
-        } catch (e: ApiException.Offline) {
-            state.recordError(SyncError.OFFLINE)
-            Result.retry()
-        } catch (e: ApiException.Failed) {
-            when (e.code) {
-                // The same batch is still being processed under its key.
-                409 -> Result.retry()
-                426 -> fail(state, SyncError.APP_TOO_OLD, Result.failure())
-                else -> { state.recordError(SyncError.SERVER); Result.failure() }
-            }
         } catch (e: SecurityException) {
             // A permission was revoked while running, or the app left the
             // foreground without background reading. Progress up to the last
@@ -219,18 +217,22 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            when (HealthConnectErrors.classify(e)) {
-                HealthConnectFailure.RATE_LIMITED -> {
-                    // Retrying at once only burns more quota. Progress is
-                    // stored per page, so the next run picks up where this stopped.
-                    state.recordError(SyncError.RATE_LIMITED)
-                    enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = RATE_LIMIT_WAIT.seconds, wifiOnly = state.wifiOnly())
-                    Result.success()
-                }
-                HealthConnectFailure.TRANSIENT -> Result.retry()
-                null -> throw e
+            val setback = setback(e)
+            when {
+                setback != null -> waitOut(state, trigger, setback)
+                e is ApiException.Failed && e.code == 426 -> fail(state, SyncError.APP_TOO_OLD, Result.failure())
+                e is ApiException.Failed -> { state.recordError(SyncError.SERVER); Result.failure() }
+                else -> throw e
             }
         }
+    }
+
+    /** The one way out for a run that can be tried again: its error is stored, and either a time is set or [retries] decides. */
+    private suspend fun waitOut(state: AppState, trigger: String, setback: Setback): Result {
+        state.recordError(setback.error)
+        if (setback.waitSeconds == null) return if (retries(trigger, runAttemptCount)) Result.retry() else Result.success()
+        enqueue(applicationContext, TRIGGER_CONTINUE, Ask.AFTER, delaySeconds = setback.waitSeconds, wifiOnly = state.wifiOnly())
+        return Result.success()
     }
 
     /** Records [code] and notifies once if only the user can fix it. */
@@ -309,6 +311,30 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         fun foregroundWanted(trigger: String, backfillPending: Boolean, appInFront: Boolean): Boolean =
             backfillPending && (trigger == TRIGGER_MANUAL || appInFront)
 
+        /** What [e] means for a run that may be tried again; null for anything waiting does not settle. */
+        fun setback(e: Exception): Setback? = when (e) {
+            is ApiException.RetryLater -> Setback(SyncError.SERVER, e.retryAfterSeconds?.coerceIn(1, 6 * 3600))
+            is ApiException.Offline -> Setback(SyncError.OFFLINE)
+            // The same batch is still being processed under its key.
+            is ApiException.Failed -> if (e.code == 409) Setback(SyncError.SERVER) else null
+            else -> when (HealthConnectErrors.classify(e)) {
+                // Retrying at once only burns more quota. Progress is stored
+                // per page, so the next run picks up where this stopped.
+                HealthConnectFailure.RATE_LIMITED -> Setback(SyncError.RATE_LIMITED, RATE_LIMIT_WAIT.seconds)
+                HealthConnectFailure.TRANSIENT -> Setback(SyncError.HEALTH_CONNECT_BUSY)
+                null -> null
+            }
+        }
+
+        /**
+         * Whether a run that failed for now asks WorkManager for a retry.
+         * [attempt] counts the retries before it. The wait doubles each time,
+         * up to five hours, and for the hourly run it takes the place of the
+         * hour: after two retries (15 and 30 minutes) that run ends instead,
+         * and the next one comes with the hour.
+         */
+        fun retries(trigger: String, attempt: Int): Boolean = trigger != TRIGGER_PERIODIC || attempt < 2
+
         private suspend fun wifiOnly(context: Context): Boolean =
             (context.applicationContext as SyncApp).appState.wifiOnly()
 
@@ -334,51 +360,45 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
 
         /**
-         * The user asked for a sync. A manual run that is still waiting is
-         * replaced; one that is running is left alone. [expedited] is for the
-         * first run after pairing: it starts at once even when the user leaves
-         * the app straight away, as long as Android's quota allows, and as an
-         * ordinary run otherwise.
+         * The user asked for a sync. [expedited] is for the first run after
+         * pairing: it starts at once even when the user leaves the app straight
+         * away, as long as Android's quota allows, and as an ordinary run
+         * otherwise.
          */
-        suspend fun syncNow(context: Context, expedited: Boolean = false) {
-            val running = WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(ONE_TIME).first()
-                .any { it.state == WorkInfo.State.RUNNING }
-            enqueue(
-                context, TRIGGER_MANUAL, delaySeconds = 0, wifiOnly = wifiOnly(context),
-                manual = manualPolicy(tapped = true, running = running), expedited = expedited,
-            )
+        suspend fun syncNow(context: Context, expedited: Boolean = false) =
+            enqueue(context, TRIGGER_MANUAL, Ask.NOW, delaySeconds = 0, wifiOnly = wifiOnly(context), expedited = expedited)
+
+        /** The app came to the front. */
+        suspend fun syncOnOpen(context: Context) =
+            enqueue(context, TRIGGER_MANUAL, Ask.OPEN, delaySeconds = 0, wifiOnly = wifiOnly(context))
+
+        /**
+         * Something that changes what is sent (app names in the screen time, a
+         * GPS track the user gave) came in: it goes out even when a run started
+         * before.
+         */
+        suspend fun syncAfterChange(context: Context) =
+            enqueue(context, TRIGGER_MANUAL, Ask.AFTER, delaySeconds = 0, wifiOnly = wifiOnly(context))
+
+        /**
+         * What a new one-time run does to those of its name, [there]. A run at
+         * work is never cancelled: opening the app must not stop a first import
+         * in its foreground service, and a follow-up run plans the next one
+         * while it is still running itself. A run that failed and waits for its
+         * retry, up to five hours, never holds a new one back: that wait was
+         * for a server that may be back by now.
+         */
+        fun policy(ask: Ask, there: List<WorkInfo>): ExistingWorkPolicy {
+            val open = there.filter { !it.state.isFinished }
+            val running = open.any { it.state == WorkInfo.State.RUNNING }
+            return when {
+                open.isEmpty() -> ExistingWorkPolicy.REPLACE
+                // One more behind the run at work is enough.
+                running -> if (ask == Ask.AFTER && open.size == 1) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP
+                ask == Ask.OPEN && open.none { it.runAttemptCount > 0 } -> ExistingWorkPolicy.KEEP
+                else -> ExistingWorkPolicy.REPLACE
+            }
         }
-
-        /**
-         * The app came to the front. A run that is already waiting or running
-         * stays as it is: opening the app must never cancel a first import
-         * that is at work in its foreground service.
-         */
-        suspend fun syncOnOpen(context: Context) = enqueue(
-            context, TRIGGER_MANUAL, delaySeconds = 0, wifiOnly = wifiOnly(context),
-            manual = manualPolicy(tapped = false, running = false),
-        )
-
-        /**
-         * REPLACE only for a tap while no manual run is running; everything
-         * else keeps what is there. A changed setting ([settingChanged]) queues
-         * behind the run at work, which may have read the old value.
-         */
-        fun manualPolicy(tapped: Boolean, running: Boolean, settingChanged: Boolean = false): ExistingWorkPolicy = when {
-            settingChanged -> ExistingWorkPolicy.APPEND_OR_REPLACE
-            tapped && !running -> ExistingWorkPolicy.REPLACE
-            else -> ExistingWorkPolicy.KEEP
-        }
-
-        /**
-         * A setting that changes what is sent (app names in the screen time)
-         * was changed: a run after the one at work, if any, so the new value
-         * goes out even when a run started before the change.
-         */
-        suspend fun syncAfterChange(context: Context) = enqueue(
-            context, TRIGGER_MANUAL, delaySeconds = 0, wifiOnly = wifiOnly(context),
-            manual = manualPolicy(tapped = false, running = false, settingChanged = true),
-        )
 
         /**
          * Screen time needs neither a Health Connect type nor background
@@ -403,12 +423,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 .distinctUntilChanged()
         }
 
-        private fun enqueue(
+        private suspend fun enqueue(
             context: Context,
             trigger: String,
+            ask: Ask,
             delaySeconds: Long,
             wifiOnly: Boolean,
-            manual: ExistingWorkPolicy = ExistingWorkPolicy.KEEP,
             expedited: Boolean = false,
         ) {
             val request = OneTimeWorkRequestBuilder<SyncWorker>()
@@ -424,14 +444,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     }
                 }
                 .build()
-            // Manual runs follow [manualPolicy]. Follow-up runs (backfill,
-            // Retry-After) queue behind the one that scheduled them.
             val wm = WorkManager.getInstance(context)
-            if (trigger == TRIGGER_MANUAL) {
-                wm.enqueueUniqueWork(ONE_TIME, manual, request)
-            } else {
-                wm.enqueueUniqueWork(CONTINUE, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
-            }
+            val name = if (trigger == TRIGGER_MANUAL) ONE_TIME else CONTINUE
+            wm.enqueueUniqueWork(name, policy(ask, wm.getWorkInfosForUniqueWorkFlow(name).first()), request)
         }
 
         fun cancelPeriodic(context: Context) {

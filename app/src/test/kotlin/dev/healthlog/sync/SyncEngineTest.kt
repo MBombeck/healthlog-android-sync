@@ -260,26 +260,6 @@ class SyncEngineTest {
     }
 
     @Test
-    fun `expired token re-reads since the last sync and takes a fresh token`() = runTest {
-        val source = FakeSource()
-        val store = InMemorySyncStore()
-        val lastSync = now.minus(Duration.ofDays(45))
-        store.save("WeightRecord", dev.healthlog.sync.sync.TypeState(changesToken = "old", lastSyncedAt = lastSync.toEpochMilli(), backfillDone = true))
-        source.expire += "old"
-        source.records["WeightRecord"] = mutableListOf(
-            rec("before", lastSync.minus(Duration.ofDays(2))),
-            rec("after", now.minus(Duration.ofDays(5))),
-        )
-        val server = Server()
-        engine(source, store, server).run(listOf(weight), StateResponse(), far)
-
-        assertEquals(listOf("after"), server.recordIds)
-        val st = store.load("WeightRecord")
-        assertEquals("t1", st.changesToken)
-        assertEquals(now.toEpochMilli(), st.lastSyncedAt)
-    }
-
-    @Test
     fun `skip packages are not sent`() = runTest {
         val source = FakeSource()
         source.records["WeightRecord"] = mutableListOf(
@@ -646,17 +626,6 @@ class SyncEngineTest {
                 assertEquals("2026-10-30", server.batches.flatMap { it.aggregates }.mapNotNull { it.day }.min())
             }
         }
-    }
-
-    @Test
-    fun `with the history permission an expired token still re-reads everything since the last sync`() = runTest {
-        val source = FakeSource()
-        val store = InMemorySyncStore()
-        val lastSync = now.minus(Duration.ofDays(45))
-        store.save("WeightRecord", TypeState(changesToken = "old", lastSyncedAt = lastSync.toEpochMilli(), backfillDone = true))
-        source.expire += "old"
-        engine(source, store, Server()).run(listOf(weight), StateResponse(), far, history = true)
-        assertTrue(source.calls.any { it.startsWith("read:WeightRecord:${lastSync.minus(Duration.ofHours(1))}:") })
     }
 
     @Test

@@ -1,6 +1,7 @@
 package dev.healthlog.sync
 
 import androidx.health.connect.client.records.ExerciseRoute
+import androidx.health.connect.client.records.ExerciseRouteResult
 import androidx.health.connect.client.records.ExerciseSegment
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.metadata.Device
@@ -25,6 +26,7 @@ import dev.healthlog.sync.sync.TypeState
 import dev.healthlog.sync.sync.withoutWorkoutDetail
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -60,6 +62,17 @@ class WorkoutDetailTest {
         assertEquals(start.plusSeconds(2_999).toString(), route.last().time)
         assertEquals(100.0, route.first().alt!!, 0.0)
         assertEquals(RecordEncoder.MAX_WORKOUT_POINTS, RecordEncoder.sampleCount(record))
+    }
+
+    @Test
+    fun `a track Health Connect holds back is told apart from no track at all`() {
+        val record = run()
+        assertFalse(RecordEncoder.routeWithheld(record))
+        // Only the client itself can build a session with this answer.
+        ExerciseSessionRecord::class.java.getDeclaredField("exerciseRouteResult").apply { isAccessible = true }
+            .set(record, ExerciseRouteResult.ConsentRequired())
+        assertTrue(RecordEncoder.routeWithheld(record))
+        assertNull(RecordEncoder.encode(exercise, record)!!.route)
     }
 
     @Test

@@ -97,8 +97,8 @@ class HealthConnectSource(
             ),
         )
         // Days without data come back empty and are left out, so a total the
-        // server holds is never overwritten with zero by a gap. The engine adds
-        // the zeros itself where a change emptied a day (see clearsEmptyDays).
+        // server holds is never overwritten with zero by a gap. The engine
+        // clears a day itself where a change emptied it (SyncEngine.dayTotals).
         return groups.mapNotNull { g ->
             val value = g.result[metric] ?: return@mapNotNull null
             WireAggregate.dayTotal(metricName, g.startTime.toLocalDate(), toNumber(value), computedAt)
@@ -158,9 +158,9 @@ class HealthConnectSource(
             emptyList()
         }
         val samples = RecordEncoder.thin(curve, RecordEncoder.MAX_WORKOUT_POINTS)
-        return SourceRecord(
-            w.copy(totals = totals.takeUnless { it == WireWorkoutTotals() }, samples = samples.takeIf { it.isNotEmpty() }),
-            session.samples + samples.size,
+        return session.copy(
+            wire = w.copy(totals = totals.takeUnless { it == WireWorkoutTotals() }, samples = samples.takeIf { it.isNotEmpty() }),
+            samples = session.samples + samples.size,
         )
     }
 
@@ -180,7 +180,9 @@ class HealthConnectSource(
     }
 
     private fun encode(kind: RecordKind, record: androidx.health.connect.client.records.Record) =
-        RecordEncoder.encode(kind, record)?.let { SourceRecord(it, RecordEncoder.sampleCount(record)) }
+        RecordEncoder.encode(kind, record)?.let {
+            SourceRecord(it, RecordEncoder.sampleCount(record), RecordEncoder.routeWithheld(record))
+        }
 
     companion object {
         const val PAGE_SIZE = 500

@@ -14,7 +14,7 @@ import dev.healthlog.sync.ui.errorTitle
 /**
  * Two channels: one for problems only the user can fix (one notification per
  * problem, see [dev.healthlog.sync.SyncError.shouldNotify]), one quiet channel
- * for the foreground notification while the first import runs.
+ * for the foreground notification while earlier data moves over.
  */
 object Notifier {
     private const val PROBLEMS = "problems"
@@ -64,7 +64,6 @@ object Notifier {
         return Notification.Builder(context, PROGRESS)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(context.getString(R.string.notification_progress_title))
-            .setContentText(context.getString(R.string.notification_progress_text))
             .setContentIntent(openApp(context))
             .setOngoing(true)
             .build()

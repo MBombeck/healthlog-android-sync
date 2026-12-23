@@ -30,7 +30,7 @@ import java.time.ZoneOffset
 class WorkoutFollowTest {
     private val exercise = RecordKinds.byName("ExerciseSessionRecord")!!
     private var now = Instant.parse("2026-12-08T12:00:00Z")
-    private val server = StateResponse(wantedTypes = listOf(exercise.name), capabilities = listOf("workout-detail"))
+    private val server = StateResponse(wantedTypes = listOf(exercise.name), capabilities = listOf("workout-detail"), storesRoutes = true)
     private val track = listOf(WireRoutePoint("2026-12-08T06:00:00Z", 51.0, 7.0), WireRoutePoint("2026-12-08T06:10:00Z", 51.1, 7.1))
 
     /** Health Connect with workouts, some with a track it hands over only while the app is in front. */
@@ -40,6 +40,9 @@ class WorkoutFollowTest {
         val changed = mutableListOf<String>()
         var energy: Double? = null
         var inFront = false
+
+        /** Without the history permission nothing older than this is handed over. */
+        var visibleFrom: Instant = Instant.EPOCH
         val lookedAt = mutableListOf<String>()
 
         fun add(id: String, start: Instant, withTrack: Boolean = false) {
@@ -60,7 +63,7 @@ class WorkoutFollowTest {
         override suspend fun changes(kind: RecordKind, token: String) =
             ChangesPage(sessions.filter { it.wire.id in changed }.map(::seen), emptyList(), token, hasMore = false).also { changed.clear() }
         override suspend fun read(kind: RecordKind, start: Instant, end: Instant, pageToken: String?) = RecordsPage(
-            sessions.filter { val t = Instant.parse(it.wire.startTime); t >= start && t < end }.sortedByDescending { it.wire.startTime }.map(::seen), null,
+            sessions.filter { val t = Instant.parse(it.wire.startTime); t >= maxOf(start, visibleFrom) && t < end }.sortedByDescending { it.wire.startTime }.map(::seen), null,
         )
         override suspend fun earliest(kind: RecordKind) = sessions.minOfOrNull { Instant.parse(it.wire.startTime) }
         override suspend fun dailyTotals(kind: RecordKind, from: LocalDate, to: LocalDate) = emptyList<WireAggregate>()
@@ -82,11 +85,12 @@ class WorkoutFollowTest {
         watch: Watch,
         store: InMemorySyncStore,
         state: StateResponse = server,
-        shared: Map<String, List<WireRoutePoint>> = emptyMap(),
+        shared: MutableMap<String, List<WireRoutePoint>> = mutableMapOf(),
+        history: Boolean = true,
     ): List<WireRecord> {
         val sent = mutableListOf<WireRecord>()
         SyncEngine(watch, store, { sent += it.records; null }, { now }, ZoneOffset.UTC, sharedRoutes = shared)
-            .run(listOf(exercise), state, now.plusSeconds(3600))
+            .run(listOf(exercise), state, now.plusSeconds(3600), history)
         return sent
     }
 
@@ -226,9 +230,54 @@ class WorkoutFollowTest {
         }
         val store = paired()
         run(watch, store)
-        val sent = run(watch, store, shared = mapOf("given" to track))
+        val shared = mutableMapOf("given" to track)
+        val sent = run(watch, store, shared = shared)
         assertEquals(listOf("given" to track), sent.map { it.id to it.route })
         assertEquals(setOf("newer"), store.openRoutes())
+
+        // It went out once. Changed later, the workout has a new track, which waits again.
+        assertTrue(shared.isEmpty())
+        watch.changed += "given"
+        assertNull(run(watch, store, shared = shared).single().route)
+        assertEquals(setOf("given", "newer"), store.openRoutes())
+    }
+
+    @Test
+    fun `without the history permission a given track goes out for as long as its workout can be read`() = runTest {
+        val watch = Watch().apply {
+            add("too old", now.minus(Duration.ofDays(90)), withTrack = true)
+            add("given", now.minus(Duration.ofDays(45)), withTrack = true)
+            add("newer", now.minus(Duration.ofDays(3)), withTrack = true)
+        }
+        val store = paired()
+        run(watch, store)
+        // Allowed two months ago, so Health Connect hands over what is older than thirty days, but not everything.
+        watch.visibleFrom = now.minus(Duration.ofDays(60))
+        val shared = mutableMapOf("too old" to track, "given" to track)
+        assertEquals(listOf("given"), run(watch, store, shared = shared, history = false).map { it.id })
+        assertEquals(setOf("too old", "newer"), store.openRoutes())
+
+        // The one out of reach holds the others back no more than it asks for another run soon.
+        watch.inFront = true
+        assertEquals(listOf("newer"), run(watch, store, shared = shared, history = false).map { it.id })
+        val result = SyncEngine(watch, store, { null }, { now }, ZoneOffset.UTC, sharedRoutes = shared)
+            .run(listOf(exercise), server, now.plusSeconds(3600), history = false)
+        assertFalse(result.pending)
+        assertEquals(setOf("too old"), store.openRoutes())
+    }
+
+    @Test
+    fun `a server that does not say whether it keeps tracks is sent what a read brings, and the list stays`() = runTest {
+        val silent = server.copy(storesRoutes = null)
+        assertFalse(silent.takesRoutes)
+        val watch = Watch().apply { inFront = true; add("run", now.minus(Duration.ofDays(3)), withTrack = true) }
+        val store = paired()
+        assertEquals(track, run(watch, store, silent).single().route)
+        assertEquals(setOf("run"), store.openRoutes())
+        assertTrue(run(watch, store, silent).isEmpty())
+
+        assertEquals(track, run(watch, store).single().route)
+        assertTrue(store.openRoutes().isEmpty())
     }
 
     @Test

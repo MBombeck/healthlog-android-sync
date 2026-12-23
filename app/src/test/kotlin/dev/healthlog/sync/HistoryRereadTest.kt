@@ -5,7 +5,6 @@ import dev.healthlog.sync.api.ItemResult
 import dev.healthlog.sync.api.Limits
 import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireAggregate
-import dev.healthlog.sync.api.WireJson
 import dev.healthlog.sync.api.WireRecord
 import dev.healthlog.sync.health.ChangesPage
 import dev.healthlog.sync.health.HealthConnectSource
@@ -36,8 +35,14 @@ class HistoryRereadTest {
     private val far = now.plus(Duration.ofDays(1))
     private val weight = RecordKinds.byName("WeightRecord")!!
     private val steps = RecordKinds.byName("StepsRecord")!!
+    private val water = RecordKinds.byName("HydrationRecord")!!
+    private val basal = RecordKinds.byName("BasalMetabolicRateRecord")!!
 
-    /** Health Connect with one record a line. Without the history permission it leaves out what is older than [visibleFrom]. */
+    /**
+     * Health Connect with one record a line. Without the history permission it
+     * leaves out what is older than [visibleFrom]. It has a resting energy for
+     * every day it is asked for, as Android 14 and later do.
+     */
     private class Phone : HealthSource {
         val records = mutableListOf<SourceRecord>()
         var visibleFrom: Instant = Instant.EPOCH
@@ -60,7 +65,10 @@ class HistoryRereadTest {
             RecordsPage(visible(kind).filter { at(it) >= start && at(it) < end }.sortedByDescending(::at), null)
         override suspend fun earliest(kind: RecordKind) = visible(kind).minOfOrNull(::at)
         override suspend fun dailyTotals(kind: RecordKind, from: LocalDate, to: LocalDate): List<WireAggregate> =
-            visible(kind).groupBy { at(it).atZone(ZoneOffset.UTC).toLocalDate() }.filterKeys { it in from..to }
+            if (kind.name == "BasalMetabolicRateRecord") {
+                generateSequence(from) { it.plusDays(1) }.takeWhile { it <= to }
+                    .map { WireAggregate.dayTotal(WireAggregate.BASAL_CALORIES, it, 1_500_000.0, null) }.toList()
+            } else visible(kind).groupBy { at(it).atZone(ZoneOffset.UTC).toLocalDate() }.filterKeys { it in from..to }
                 .map { (day, r) -> WireAggregate.dayTotal(HealthConnectSource.dailyMetric(kind)!!.first, day, r.size * 1000.0, null) }
         override suspend fun hourlyHeartRate(start: Instant, end: Instant) = emptyList<WireAggregate>()
     }
@@ -78,7 +86,7 @@ class HistoryRereadTest {
         }
         fun ids() = batches.flatMap { it.records }.map { it.id }
         fun totals() = batches.flatMap { it.aggregates }.associate { it.day!! to it.value!! }
-        fun cleared() = batches.flatMap { it.aggregates }.filter { it.cleared == true }.map { it.day!! }
+        fun cleared() = totals().filterValues { it == 0.0 }.keys
     }
 
     private fun rec(id: String, at: Instant, kind: RecordKind = weight, written: Instant = at) = SourceRecord(
@@ -170,7 +178,32 @@ class HistoryRereadTest {
         }
         val server = Server()
         run(phone, store, server)
-        assertTrue(server.ids().containsAll(listOf("early that day", "old")))
+        // Above the gap only what was written since the last sync, which is nothing here.
+        assertEquals(listOf("late that day", "early that day", "old"), server.ids())
+        val st = store.load("WeightRecord")
+        assertTrue(st.backfillDone)
+        assertNull(st.missingBelow)
+
+        val again = Server()
+        run(phone, store, again)
+        assertTrue(again.ids().isEmpty())
+    }
+
+    @Test
+    fun `history allowed while an expired token's read is open still brings what is older`() = runTest {
+        val phone = cutOff(weight).apply { expired = true }
+        val floor = Instant.parse("2026-10-29T00:00:00Z").toEpochMilli()
+        val store = InMemorySyncStore().apply {
+            save("WeightRecord", TypeState(changesToken = "t9", lastSyncedAt = daysAgo(3).toEpochMilli(), backfillCursor = floor, backfillFloor = floor, backfillDone = true))
+        }
+        val server = Server(failAt = 1)
+        runCatching { run(phone, store, server, history = false) }
+        assertFalse(store.load("WeightRecord").backfillDone)
+
+        phone.visibleFrom = Instant.EPOCH
+        run(phone, store, server)
+        assertEquals(listOf("new", "late that day", "early that day", "old"), server.ids())
+        assertTrue(store.load("WeightRecord").backfillDone)
     }
 
     @Test
@@ -255,81 +288,155 @@ class HistoryRereadTest {
 
     // ------------------------------------------------------------ deletions of summed types
 
-    private val clears = StateResponse(capabilities = listOf(StateResponse.DAY_TOTAL_CLEAR))
     private val summed = RecordKinds.all.filter { it.summed && HealthConnectSource.dailyMetric(it) != null }
     private val live = TypeState(
         changesToken = "t0", lastSyncedAt = now.toEpochMilli(), backfillDone = true,
         backfillFloor = Instant.parse("2026-11-01T00:00:00Z").toEpochMilli(),
     )
+    private val settled = TypeState(backfillDone = true)
+
+    private fun Phone.deleted(vararg ids: String) = apply { page = ChangesPage(emptyList(), ids.toList(), "t1", hasMore = false) }
 
     @Test
     fun `a deletion corrects the day total of every summed type for thirty days`() = runTest {
         for (kind in summed) {
             // One of two records of a day three weeks back is gone.
-            val phone = Phone().apply { records += rec("left", daysAgo(21), kind); page = ChangesPage(emptyList(), listOf("gone"), "t1", hasMore = false) }
+            val phone = Phone().apply { records += rec("left", daysAgo(21), kind) }.deleted("gone")
             val store = InMemorySyncStore().apply { save(kind.name, live) }
             val server = Server()
             run(phone, store, server, kind)
-            assertEquals(kind.name, 1000.0, server.totals()["2026-11-07"]!!, 0.0)
+            assertEquals(kind.name, if (kind == basal) 1_500_000.0 else 1000.0, server.totals()["2026-11-07"]!!, 0.0)
             assertEquals(kind.name, "t1", store.load(kind.name).changesToken)
         }
     }
 
     @Test
-    fun `a day without data is cleared for every summed type, back to where this phone's history starts`() = runTest {
+    fun `a day left without water is cleared, back to where this phone's history starts, and no other type sends a 0`() = runTest {
         for (kind in summed) {
-            val phone = Phone().apply { records += rec("left", daysAgo(3), kind); page = ChangesPage(emptyList(), listOf("gone"), "t1", hasMore = false) }
+            val phone = Phone().apply { records += rec("left", daysAgo(3), kind) }.deleted("gone")
             val store = InMemorySyncStore().apply { save(kind.name, live) }
             val server = Server()
-            run(phone, store, server, kind, state = clears)
-            val totals = server.totals()
-            assertEquals(kind.name, 28, totals.size)
-            assertEquals(kind.name, "2026-11-01", totals.keys.min())
-            assertEquals(kind.name, 1000.0, totals["2026-11-25"]!!, 0.0)
-            assertEquals(kind.name, 0.0, totals["2026-11-07"]!!, 0.0)
-            // Every server reads a plain 0 of water as cleared.
-            assertEquals(kind.name, if (kind.clearsEmptyDays) 0 else 27, server.cleared().size)
+            run(phone, store, server, kind)
+            if (kind == water) {
+                assertEquals(28, server.totals().size)
+                assertEquals("2026-11-01", server.cleared().min())
+                assertEquals(1000.0, server.totals()["2026-11-25"]!!, 0.0)
+            } else {
+                assertEquals(kind.name, emptySet<String>(), server.cleared())
+                assertEquals(kind.name, "2026-11-25", server.totals().keys.min())
+            }
         }
     }
 
     @Test
-    fun `a server that does not take cleared days is sent none`() = runTest {
-        val phone = Phone().apply { page = ChangesPage(emptyList(), listOf("gone"), "t1", hasMore = false) }
-        val store = InMemorySyncStore().apply { save("StepsRecord", live) }
+    fun `a type that was empty when the phone was paired clears nothing from before that day`() = runTest {
+        // Another phone sent the water before the twentieth. Released versions kept no start for an empty history.
+        val phone = Phone().deleted("gone")
+        val store = InMemorySyncStore().apply {
+            save("HydrationRecord", live.copy(backfillFloor = null, backfillCursor = Instant.parse("2026-11-20T00:00:00Z").toEpochMilli()))
+        }
         val server = Server()
-        run(phone, store, server, steps)
+        run(phone, store, server, water)
+        assertEquals("2026-11-20", server.cleared().min())
+        assertEquals("2026-11-28", server.cleared().max())
+    }
+
+    @Test
+    fun `a deletion before the first import has begun clears nothing`() = runTest {
+        // The first run took the token and then broke off.
+        val phone = Phone().deleted("gone")
+        val store = InMemorySyncStore().apply {
+            save("HydrationRecord", TypeState(changesToken = "t0", lastSyncedAt = now.toEpochMilli(), backfillCursor = Instant.parse("2026-11-29T00:00:00Z").toEpochMilli()))
+        }
+        val server = Server()
+        run(phone, store, server, water)
         assertTrue(server.batches.isEmpty())
-        val plain = WireAggregate.dayTotal(WireAggregate.STEPS, LocalDate.parse("2026-11-07"), 5.0, "x")
-        assertFalse("cleared" in WireJson.encodeToString(WireAggregate.serializer(), plain))
+        assertEquals("t1", store.load("HydrationRecord").changesToken)
+    }
+
+    @Test
+    fun `resting energy is never sent for a day before the first record of it`() = runTest {
+        // Paired a year ago, a scale that writes it since a week.
+        val paired = live.copy(backfillFloor = daysAgo(365).toEpochMilli())
+        val deletion = Phone().apply { records += rec("first", daysAgo(7), basal) }.deleted("wrong")
+        val gap = Phone().apply { records += rec("first", daysAgo(7), basal); expired = true }
+        for ((phone, state) in listOf(deletion to paired, gap to paired.copy(lastSyncedAt = lastSync.toEpochMilli()))) {
+            val store = InMemorySyncStore().apply { save(basal.name, state); save(SyncEngine.HISTORY_STATE, settled) }
+            val server = Server()
+            run(phone, store, server, basal)
+            assertEquals("2026-11-21", server.totals().keys.min())
+        }
+
+        // Its only record is gone: Health Connect still has a figure for every day.
+        val store = InMemorySyncStore().apply { save(basal.name, paired); save(SyncEngine.HISTORY_STATE, settled) }
+        val server = Server()
+        run(Phone().deleted("only"), store, server, basal)
+        assertTrue(server.batches.isEmpty())
     }
 
     @Test
     fun `without the history permission a day that only looks empty is not cleared`() = runTest {
         val phone = Phone().apply { visibleFrom = daysAgo(30); expired = true }
         val store = InMemorySyncStore().apply {
-            save("StepsRecord", live.copy(lastSyncedAt = lastSync.toEpochMilli(), backfillFloor = daysAgo(300).toEpochMilli()))
+            save("HydrationRecord", live.copy(lastSyncedAt = lastSync.toEpochMilli(), backfillFloor = daysAgo(300).toEpochMilli()))
         }
         val server = Server()
-        run(phone, store, server, steps, history = false, state = clears)
+        run(phone, store, server, water, history = false)
         assertEquals("2026-10-30", server.cleared().min())
     }
 
     @Test
     fun `reading again after an expired token clears thirty days before the gap, but nothing from before this phone`() = runTest {
         // Another phone sent the days before the first of October; one old entry came to this phone later.
-        val phone = Phone().apply { records += rec("old", daysAgo(400), steps) }
+        val phone = Phone().apply { records += rec("old", daysAgo(400), water) }
         val paired = Instant.parse("2026-10-01T00:00:00Z").toEpochMilli()
-        for ((floor, first) in listOf(paired to "2026-10-01", 0L to "2026-09-15")) {
+        for ((floor, first) in listOf(paired to "2026-10-01", daysAgo(400).toEpochMilli() to "2026-09-15")) {
             phone.expired = true
             val store = InMemorySyncStore().apply {
-                save("StepsRecord", live.copy(lastSyncedAt = lastSync.toEpochMilli(), backfillFloor = floor))
-                save(SyncEngine.HISTORY_STATE, TypeState(backfillDone = true))
+                save("HydrationRecord", live.copy(lastSyncedAt = lastSync.toEpochMilli(), backfillFloor = floor))
+                save(SyncEngine.HISTORY_STATE, settled)
             }
             val server = Server()
-            run(phone, store, server, steps, state = clears)
+            run(phone, store, server, water)
             assertEquals(first, server.cleared().min())
             assertEquals("2026-11-28", server.cleared().max())
+            assertEquals(1000.0, server.totals()["2025-10-24"]!!, 0.0)
         }
+    }
+
+    @Test
+    fun `what Health Connect deleted by itself for its age is neither recounted nor cleared`() = runTest {
+        // Kept for three months: of the day ninety days back only the evening is left, and nothing before it.
+        for (kind in listOf(steps, water)) {
+            val phone = Phone().apply {
+                records += rec("evening", daysAgo(90).plus(Duration.ofHours(6)), kind)
+                records += rec("next day", daysAgo(89), kind)
+                expired = true
+            }
+            val store = InMemorySyncStore().apply {
+                // Not run for so long that the days before the gap are gone too.
+                save(kind.name, live.copy(lastSyncedAt = daysAgo(100).toEpochMilli(), backfillFloor = daysAgo(400).toEpochMilli()))
+                save(SyncEngine.HISTORY_STATE, settled)
+            }
+            val server = Server()
+            run(phone, store, server, kind)
+            assertEquals(kind.name, "2026-08-31", server.totals().keys.min())
+            assertEquals(kind.name, 1000.0, server.totals()["2026-08-31"]!!, 0.0)
+            assertEquals(kind.name, kind == water, "2026-09-01" in server.cleared())
+        }
+    }
+
+    @Test
+    fun `water deleted altogether during the gap is cleared as far back as Health Connect keeps it for certain`() = runTest {
+        val phone = Phone().apply { expired = true }
+        val store = InMemorySyncStore().apply {
+            save("HydrationRecord", live.copy(lastSyncedAt = daysAgo(100).toEpochMilli(), backfillFloor = daysAgo(400).toEpochMilli()))
+            save(SyncEngine.HISTORY_STATE, settled)
+        }
+        val server = Server()
+        run(phone, store, server, water)
+        assertEquals("2026-08-31", server.cleared().min())
+        assertEquals("2026-11-28", server.cleared().max())
     }
 
     @Test

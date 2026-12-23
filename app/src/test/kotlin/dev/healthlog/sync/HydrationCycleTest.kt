@@ -202,6 +202,11 @@ class HydrationCycleTest {
         WireRecord(id = id, type = "HydrationRecord", startTime = iso, endTime = iso, startZoneOffsetSeconds = 0, endZoneOffsetSeconds = 0),
     )
 
+    /** Water whose first import is done; this phone's history of it starts with the year. */
+    private val imported = dev.healthlog.sync.sync.TypeState(
+        changesToken = "t0", backfillDone = true, backfillFloor = Instant.parse("2026-01-01T00:00:00Z").toEpochMilli(),
+    )
+
     @Test
     fun `a changed hydration record resends its day's total`() = runTest {
         val day = LocalDate.parse("2026-11-27")
@@ -217,7 +222,7 @@ class HydrationCycleTest {
 
     @Test
     fun `a day whose last hydration record changed away sends 0`() = runTest {
-        val store = InMemorySyncStore().apply { save("HydrationRecord", dev.healthlog.sync.sync.TypeState(changesToken = "t0", backfillDone = true)) }
+        val store = InMemorySyncStore().apply { save("HydrationRecord", imported) }
         // The record now sits on the 27th, nothing is left there in Health Connect.
         val source = Source(emptyMap(), ChangesPage(listOf(water("w", "2026-11-27T09:00:00Z")), emptyList(), "t1", hasMore = false))
         val aggs = runOnce(source, store = store).flatMap { it.aggregates }
@@ -230,7 +235,7 @@ class HydrationCycleTest {
 
     @Test
     fun `a hydration deletion recounts the last thirty days and clears the emptied ones`() = runTest {
-        val store = InMemorySyncStore().apply { save("HydrationRecord", dev.healthlog.sync.sync.TypeState(changesToken = "t0", backfillDone = true)) }
+        val store = InMemorySyncStore().apply { save("HydrationRecord", imported) }
         val kept = LocalDate.parse("2026-11-26")
         val source = Source(mapOf(kept to 1.5), ChangesPage(emptyList(), listOf(uuid), "t1", hasMore = false))
         val sent = runOnce(source, store = store)

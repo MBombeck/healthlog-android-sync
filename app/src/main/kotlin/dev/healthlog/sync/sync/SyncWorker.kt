@@ -64,6 +64,9 @@ enum class Ask {
     AFTER,
 }
 
+/** What stopped a run for now: the error it reports, and how long to wait when that is known. See [SyncWorker.setback]. */
+data class Setback(val error: String, val waitSeconds: Long? = null)
+
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result = runLock.withLock { sync() }
@@ -206,25 +209,6 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         } catch (e: ApiException.Unauthorized) {
             cancelPeriodic(applicationContext)
             fail(state, SyncError.UNAUTHORIZED, Result.failure())
-        } catch (e: ApiException.RetryLater) {
-            state.recordError(SyncError.SERVER)
-            val wait = e.retryAfterSeconds
-            if (wait != null) {
-                enqueue(applicationContext, TRIGGER_CONTINUE, Ask.AFTER, delaySeconds = wait.coerceIn(1, 6 * 3600), wifiOnly = state.wifiOnly())
-                Result.success()
-            } else {
-                tryAgain(trigger)
-            }
-        } catch (e: ApiException.Offline) {
-            state.recordError(SyncError.OFFLINE)
-            tryAgain(trigger)
-        } catch (e: ApiException.Failed) {
-            when (e.code) {
-                // The same batch is still being processed under its key.
-                409 -> { state.recordError(SyncError.SERVER); tryAgain(trigger) }
-                426 -> fail(state, SyncError.APP_TOO_OLD, Result.failure())
-                else -> { state.recordError(SyncError.SERVER); Result.failure() }
-            }
         } catch (e: SecurityException) {
             // A permission was revoked while running, or the app left the
             // foreground without background reading. Progress up to the last
@@ -233,22 +217,23 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            when (HealthConnectErrors.classify(e)) {
-                HealthConnectFailure.RATE_LIMITED -> {
-                    // Retrying at once only burns more quota. Progress is
-                    // stored per page, so the next run picks up where this stopped.
-                    state.recordError(SyncError.RATE_LIMITED)
-                    enqueue(applicationContext, TRIGGER_CONTINUE, Ask.AFTER, delaySeconds = RATE_LIMIT_WAIT.seconds, wifiOnly = state.wifiOnly())
-                    Result.success()
-                }
-                HealthConnectFailure.TRANSIENT -> { state.recordError(SyncError.HEALTH_CONNECT_BUSY); tryAgain(trigger) }
-                null -> throw e
+            val setback = setback(e)
+            when {
+                setback != null -> waitOut(state, trigger, setback)
+                e is ApiException.Failed && e.code == 426 -> fail(state, SyncError.APP_TOO_OLD, Result.failure())
+                e is ApiException.Failed -> { state.recordError(SyncError.SERVER); Result.failure() }
+                else -> throw e
             }
         }
     }
 
-    /** Every run that may simply be tried again ends here; see [retries]. */
-    private fun tryAgain(trigger: String): Result = if (retries(trigger, runAttemptCount)) Result.retry() else Result.success()
+    /** The one way out for a run that can be tried again: its error is stored, and either a time is set or [retries] decides. */
+    private suspend fun waitOut(state: AppState, trigger: String, setback: Setback): Result {
+        state.recordError(setback.error)
+        if (setback.waitSeconds == null) return if (retries(trigger, runAttemptCount)) Result.retry() else Result.success()
+        enqueue(applicationContext, TRIGGER_CONTINUE, Ask.AFTER, delaySeconds = setback.waitSeconds, wifiOnly = state.wifiOnly())
+        return Result.success()
+    }
 
     /** Records [code] and notifies once if only the user can fix it. */
     private suspend fun fail(state: AppState, code: String, result: Result): Result {
@@ -325,6 +310,21 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
          */
         fun foregroundWanted(trigger: String, backfillPending: Boolean, appInFront: Boolean): Boolean =
             backfillPending && (trigger == TRIGGER_MANUAL || appInFront)
+
+        /** What [e] means for a run that may be tried again; null for anything waiting does not settle. */
+        fun setback(e: Exception): Setback? = when (e) {
+            is ApiException.RetryLater -> Setback(SyncError.SERVER, e.retryAfterSeconds?.coerceIn(1, 6 * 3600))
+            is ApiException.Offline -> Setback(SyncError.OFFLINE)
+            // The same batch is still being processed under its key.
+            is ApiException.Failed -> if (e.code == 409) Setback(SyncError.SERVER) else null
+            else -> when (HealthConnectErrors.classify(e)) {
+                // Retrying at once only burns more quota. Progress is stored
+                // per page, so the next run picks up where this stopped.
+                HealthConnectFailure.RATE_LIMITED -> Setback(SyncError.RATE_LIMITED, RATE_LIMIT_WAIT.seconds)
+                HealthConnectFailure.TRANSIENT -> Setback(SyncError.HEALTH_CONNECT_BUSY)
+                null -> null
+            }
+        }
 
         /**
          * Whether a run that failed for now asks WorkManager for a retry.

@@ -14,6 +14,7 @@ import dev.healthlog.sync.sync.Batch
 import dev.healthlog.sync.sync.InMemorySyncStore
 import dev.healthlog.sync.sync.RefusalBrake
 import dev.healthlog.sync.sync.ScopedSyncStore
+import dev.healthlog.sync.sync.Setback
 import dev.healthlog.sync.sync.SyncWorker
 import dev.healthlog.sync.sync.TypeState
 import dev.healthlog.sync.sync.halves
@@ -187,6 +188,21 @@ class BackgroundHardeningTest {
     fun `the hourly run goes back to its hour after two retries, a one-time run keeps trying`() {
         assertEquals(listOf(true, true, false, false), (0..3).map { SyncWorker.retries(SyncWorker.TRIGGER_PERIODIC, it) })
         assertTrue((0..9).all { SyncWorker.retries(SyncWorker.TRIGGER_CONTINUE, it) && SyncWorker.retries(SyncWorker.TRIGGER_MANUAL, it) })
+    }
+
+    @Test
+    fun `whatever stops a run for now is stored as an error, and only the rest is final`() {
+        assertEquals(Setback(SyncError.SERVER), SyncWorker.setback(ApiException.RetryLater(502, null)))
+        assertEquals(Setback(SyncError.SERVER, 90), SyncWorker.setback(ApiException.RetryLater(429, 90)))
+        assertEquals(Setback(SyncError.SERVER, 21_600), SyncWorker.setback(ApiException.RetryLater(503, 86_400)))
+        assertEquals(Setback(SyncError.OFFLINE), SyncWorker.setback(ApiException.Offline(IOException("timeout"))))
+        assertEquals(Setback(SyncError.SERVER), SyncWorker.setback(ApiException.Failed(409, "in progress")))
+        assertEquals(Setback(SyncError.HEALTH_CONNECT_BUSY), SyncWorker.setback(IllegalStateException("binder died")))
+        assertEquals(Setback(SyncError.RATE_LIMITED, 1800), SyncWorker.setback(IllegalStateException("API call quota exceeded")))
+
+        for (e in listOf(ApiException.Failed(422, "invalid"), ApiException.Failed(426, null), ApiException.Unauthorized(), SecurityException("revoked"), NullPointerException())) {
+            assertNull(e.toString(), SyncWorker.setback(e))
+        }
     }
 
     @Test

@@ -300,8 +300,9 @@ fun StatusContent(
         // Only while the first import runs; once every type is in, the list is empty.
         if (s.backfillPending && importRows.isNotEmpty()) ImportCard(importRows)
         AccessCard(perms, actions)
-        // Once allowed, the next run with the app open brings them all.
-        if (s.routesWanted && openRoutes > 0 && !perms.routes) RoutesCard(openRoutes, actions)
+        // Once allowed, a run with the app open brings them all; while one is at
+        // work nothing says yet that a track is held back.
+        if (s.routesWanted && openRoutes > 0 && !perms.routes && !running) RoutesCard(openRoutes, actions)
         if (s.screenTimeWanted) ScreenTimeCard(perms.usageAccess, s.screenTimeApps, actions)
         RowGroup(
             { SwitchRow(stringResource(R.string.wifi_only), s.wifiOnly, actions.onWifiOnly) },
@@ -566,7 +567,7 @@ private fun AccessCard(p: PermissionSummary, actions: MainActions) {
     }
 }
 
-/** Health Connect hands a GPS track over only with the user's word, given in its own dialog. */
+/** Health Connect hands a GPS track over only with the user's consent, given in its own dialog. */
 @Composable
 private fun RoutesCard(open: Int, actions: MainActions) {
     HLCard {

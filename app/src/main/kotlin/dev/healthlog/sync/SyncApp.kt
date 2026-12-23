@@ -44,7 +44,7 @@ class SyncApp : Application() {
 
     /** The workouts whose GPS track is still to come, newest first; see [SyncEngine.sendOpenRoutes]. */
     val openRoutes: Flow<List<String>> by lazy {
-        combine(appState.importScope, dataStoreSyncStore.states()) { scope, states ->
+        combine(appState.importScope, dataStoreSyncStore.followed()) { scope, states ->
             val id = scope.pairingId ?: return@combine emptyList()
             ScopedSyncStore.of(states, id)[SyncEngine.WORKOUT_FOLLOW_STATE]?.openRoutes.orEmpty()
                 .entries.sortedByDescending { it.value }.map { it.key }
@@ -52,8 +52,8 @@ class SyncApp : Application() {
     }
 
     /**
-     * GPS tracks the user gave for a single workout, by its id, until a run has
-     * sent them. Health Connect hands such a track over once and holds it back
+     * GPS tracks the user gave for a single workout, by its id, until the
+     * server has them ([SyncEngine] takes them out). Health Connect hands such a track over once and holds it back
      * again on the next read. In memory only: a track lost with the process is
      * still on the list and can be given again.
      */

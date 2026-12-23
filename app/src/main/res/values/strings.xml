@@ -24,7 +24,7 @@
     <string name="status_never_text">The first sync starts in a moment.</string>
     <string name="status_running">Syncing</string>
     <string name="status_running_text">Checking for new data.</string>
-    <string name="status_backfill">First import running</string>
+    <string name="status_backfill">Import running</string>
     <string name="status_backfill_text">Earlier data moves over in the background.</string>
     <string name="status_backfill_progress">%1$d of %2$d data types done</string>
     <plurals name="dropped">
@@ -115,7 +115,6 @@
     <string name="channel_problems">Problems that need you</string>
     <string name="channel_progress">Transfer in progress</string>
     <string name="notification_progress_title">Transferring your earlier data</string>
-    <string name="notification_progress_text">This runs once after connecting.</string>
 
     <!-- Screen time, from Android's usage access -->
     <string name="screen_time_title">Screen time</string>
@@ -150,8 +149,8 @@
     <string name="privacy_source_title">Open source</string>
     <string name="privacy_source" translatable="false">github.com/MBombeck/healthlog-android-sync</string>
 
-    <!-- First import, per data type -->
-    <string name="import_title">First import</string>
+    <!-- Import of the history, per data type: the first one, and any time it is read again -->
+    <string name="import_title">Import</string>
     <string name="import_done">done</string>
     <plurals name="import_sent">
         <item quantity="one">%1$s entry so far</item>

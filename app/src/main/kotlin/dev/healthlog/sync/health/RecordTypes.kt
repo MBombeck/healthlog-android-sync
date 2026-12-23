@@ -59,11 +59,16 @@ import kotlin.reflect.KClass
  * Health Connect knows the user's app priority and does not count phone and
  * watch twice.
  *
- * [clearsEmptyDays] is for a summed type whose total of 0 every server reads
- * as "nothing left on this day" (hydration): when a change emptied a day, the
- * app sends 0 for it. The other summed types need a server that announces it
- * ([StateResponse.clearsDayTotals]), because a plain 0 is a reading there.
- * The first import never clears a day.
+ * [clearsEmptyDays] is for a summed type whose total of 0 the server reads as
+ * "nothing left on this day" (hydration): when a change emptied a day, the app
+ * sends 0 for it. For the other summed types a 0 would be stored as a reading,
+ * so an emptied day keeps its last total there. The first import never clears
+ * a day.
+ *
+ * [totalWithoutRecords] is for a summed type Health Connect has a total of for
+ * any day, with records or without (resting energy, which Android 14 and later
+ * work out from weight and height, or from an average person when they know
+ * neither). Its days count only from its first record on.
  *
  * [feature] is the Health Connect feature a type depends on, checked at
  * runtime; null means every Health Connect the app accepts has it.
@@ -74,6 +79,7 @@ data class RecordKind(
     val summed: Boolean = false,
     val feature: Int? = null,
     val clearsEmptyDays: Boolean = false,
+    val totalWithoutRecords: Boolean = false,
 ) {
     val readPermission: String get() = HealthPermission.getReadPermission(type)
     val isHeartRate: Boolean get() = type == HeartRateRecord::class
@@ -86,7 +92,7 @@ object RecordKinds {
     val all: List<RecordKind> = listOf(
         RecordKind("ActiveCaloriesBurnedRecord", ActiveCaloriesBurnedRecord::class, summed = true),
         RecordKind("BasalBodyTemperatureRecord", BasalBodyTemperatureRecord::class),
-        RecordKind("BasalMetabolicRateRecord", BasalMetabolicRateRecord::class, summed = true),
+        RecordKind("BasalMetabolicRateRecord", BasalMetabolicRateRecord::class, summed = true, totalWithoutRecords = true),
         RecordKind("BloodGlucoseRecord", BloodGlucoseRecord::class),
         RecordKind("BloodPressureRecord", BloodPressureRecord::class),
         RecordKind("BodyFatRecord", BodyFatRecord::class),

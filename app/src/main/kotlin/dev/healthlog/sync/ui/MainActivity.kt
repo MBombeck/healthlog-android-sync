@@ -125,7 +125,8 @@ class MainActivity : ComponentActivity() {
 
     private fun askForRoutes() {
         lifecycleScope.launch {
-            val id = app.openRoutes.first().firstOrNull() ?: return@launch
+            // One given already waits for its run, and asking for it again would change nothing.
+            val id = app.openRoutes.first().firstOrNull { it !in app.sharedRoutes } ?: return@launch
             askedRoute = id
             try {
                 requestRoute.launch(id)

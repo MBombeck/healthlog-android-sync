@@ -13,12 +13,20 @@ updates:
         update-types:
           - "patch"
           - "minor"
+    # Dependabot waits three days with a new version and drops one without a
+    # date. Google Maven has a date only for the newest, and for most of
+    # androidx that is a pre-release, so no stable version would ever show up.
+    cooldown:
+      default-days: 3
+      exclude:
+        - "androidx.*"
     ignore:
       # CodeQL compiles the Kotlin sources itself and refuses Kotlin 2.4.30
       # and later. Lift this once CodeQL supports the newer compiler.
       - dependency-name: "org.jetbrains.kotlin*"
         versions: [">= 2.4.30"]
 
+  # Updates the pinned commit and the version comment behind it together.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

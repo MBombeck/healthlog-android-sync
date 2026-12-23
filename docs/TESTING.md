@@ -15,9 +15,9 @@ The unit tests run on the compiled classes, before R8 shrinks and renames them. 
 - first start: the pairing screen appears;
 - a pairing link: the card names the server, and nothing goes out before "Connect";
 - "Choose your data", then a first import with real Health Connect: weight, blood pressure, sleep, heart rate, a workout and steps from 40 days ago arrive at the server with the values that were written;
-- a cold start: what was written since goes out by itself.
+- a cold start: what was written since goes out by itself, and nothing a second time.
 
-The server is a stub in the script, behind HTTPS with a certificate from an authority the emulator is told to trust. The data comes from the small app in `seed/`, which writes to Health Connect as any other app would. A release goes through the same job with its signed APKs before it is published. The last screen and the log of every run are kept as the artifact `smoke`.
+The server is a stub in the script. The first APK meets one that answers as 1.50 does and refuses the fields that version does not know, the second one that answers as 1.51. It is behind HTTPS with a certificate from an authority the emulator is told to trust. The data comes from the small app in `seed/`, which writes to Health Connect as any other app would. A release goes through the same job with its signed APKs before it is published. The last screen and the log of every run are kept as the artifact `smoke`.
 
 On your own computer, with an emulator running (a Google APIs image, not a Google Play one, Android 15 or newer) and a signed release APK:
 

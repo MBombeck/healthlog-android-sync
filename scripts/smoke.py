@@ -38,13 +38,18 @@ CODE = "hcp_" + "0123456789abcdef" * 2
 TOKEN = "stub-token"
 
 TYPES = ["WeightRecord", "BloodPressureRecord", "SleepSessionRecord", "HeartRateRecord", "ExerciseSessionRecord"]
+# The servers the APKs walk against in turn: what is out, and what comes next.
+SERVERS = [("1.50.2", ["record-origin"]), ("1.51.0", ["record-origin", "record-detail", "workout-detail", "gzip"])]
+# What a record may carry only for a server with the capability; any other refuses it.
+LATER = {
+    "record-detail": {"recordingMethod", "title", "notes"},
+    "workout-detail": {"totals", "samples", "route"},
+}
 STATE = {
     "wantedTypes": TYPES,
     "wantedAggregates": ["STEPS_COUNT_TOTAL"],
     "skipPackages": [],
     "limits": {"maxItems": 500, "maxSamples": 5000, "maxBytes": 4194304, "batchesPerMinute": 600, "backfillWindowDays": 7},
-    "capabilities": ["record-origin", "record-detail", "gzip", "workout-detail"],
-    "storesRoutes": False,
 }
 
 
@@ -74,7 +79,8 @@ def until(what, seconds, check):
 class Stub:
     """The four calls the app makes, and what came in with them."""
 
-    def __init__(self, cert, key):
+    def __init__(self, cert, key, version, capabilities):
+        self.version, self.capabilities = version, capabilities
         self.pairings, self.records, self.aggregates, self.wrong = [], [], [], []
         stub = self
 
@@ -118,19 +124,26 @@ class Stub:
     def answer(self, method, path, headers, body):
         call = (method, path)
         if call == ("GET", "/api/version"):
-            return {"version": "1.51.0", "features": ["health-connect.sync"]}
+            return {"version": self.version, "features": ["health-connect.sync"]}
         if call == ("POST", "/api/health-connect/pair"):
             expect(set(body) == {"code", "installId", "deviceModel", "appVersion"}, f"pair request has {sorted(body)}")
             expect(body["code"] == CODE, "pair request carries another code")
             expect(re.fullmatch(r"[A-Za-z0-9_-]{16,128}", body["installId"]), "install id has another form")
             self.pairings.append(body)
-            return {"token": TOKEN, "deviceId": "stub-device", "server": {"version": "1.51.0"}}
+            return {"token": TOKEN, "deviceId": "stub-device", "server": {"version": self.version}}
         expect(headers.get("Authorization") == f"Bearer {TOKEN}", f"{path} without the token")
         if call == ("GET", "/api/health-connect/state"):
-            return STATE
+            routes = {"storesRoutes": False} if "workout-detail" in self.capabilities else {}
+            return STATE | {"capabilities": self.capabilities} | routes
         expect(call == ("POST", "/api/health-connect/batch"), f"unknown call {method} {path}")
         expect(re.fullmatch(r"[0-9a-f]{64}", headers.get("Idempotency-Key", "")), "batch without an idempotency key")
         expect(set(body) == {"phase", "records", "aggregates", "deletes"}, f"batch has {sorted(body)}")
+        expect("gzip" in self.capabilities or not headers.get("Content-Encoding"), f"batch is compressed, {self.version} cannot read it")
+        later = set().union(*(fields for capability, fields in LATER.items() if capability not in self.capabilities))
+        for record in body["records"]:
+            # A heart rate record has always had its samples, only a workout got them later.
+            early = later & set(record) - ({"samples"} if record["type"] == "HeartRateRecord" else set())
+            expect(not early, f"{record['type']} has {sorted(early)}, unknown to {self.version}")
         self.records += body["records"]
         self.aggregates += body["aggregates"]
         kinds = {"record": "records", "aggregate": "aggregates", "delete": "deletes"}
@@ -141,10 +154,14 @@ class Stub:
         ]
         return {"accepted": len(results), "results": results}
 
+    def of(self, day):
+        """The records that start on this day, in the order they came."""
+        return [r for r in self.records if (r.get("time") or r.get("start", "")).startswith(day)]
+
     def record(self, kind, day):
-        """The record of this type that starts on this day, reduced to what the seed decides."""
-        for r in self.records:
-            if r["type"] == kind and (r.get("time") or r.get("start", "")).startswith(day):
+        """The first record of this type that starts on this day."""
+        for r in self.of(day):
+            if r["type"] == kind:
                 expect(r.get("package") == SEED, f"{kind} says it is from {r.get('package')}")
                 return r
         return None
@@ -308,12 +325,14 @@ def arrived(stub, day, grams):
 
 
 def walk(apk, stub, turn):
-    log(f"--- {apk.name}")
+    log(f"--- {apk.name} with a server {stub.version}")
     today = datetime.datetime.now(datetime.timezone.utc).date()
     # The first is further back than the 30 days an app gets without the
     # history permission. Each APK has days of its own: what the seed wrote stays.
     first, second = (str(today - datetime.timedelta(days=n + turn)) for n in (40, 1))
 
+    # Still there, and paired, when a walk before this one failed.
+    adb("uninstall", APP, check=False)
     adb("logcat", "-b", "all", "-c")
     # -g allows what the phone would ask for: the dialogs are the system's, not the app's.
     adb("install", "-g", str(apk), seconds=300)
@@ -338,12 +357,15 @@ def walk(apk, stub, turn):
     healthy()
 
     # A cold start finds the pairing, its sealed token and the place in the
-    # change log again, and sends what is new without a tap.
+    # change log again, and sends what is new without a tap, and only that.
     shell("am", "force-stop", APP)
+    before = len(stub.of(first))
     seed(second, 80600)
     shell("am", "start", "-W", "-n", f"{APP}/.ui.MainActivity")
     arrived(stub, second, 80600)
     see("Synced", 240)
+    again = [r["type"] for r in stub.of(first)[before:]]
+    expect(not again, f"{first} was sent again after the cold start: {again}")
     healthy()
 
 
@@ -372,7 +394,7 @@ def main():
         adb("install", "-r", "-g", str(args.seed), seconds=300)
         for turn, apk in enumerate(args.apks):
             try:
-                walk(apk, Stub(cert, key), turn)
+                walk(apk, Stub(cert, key, *SERVERS[turn % len(SERVERS)]), turn)
             except Exception as e:
                 if not isinstance(e, Failure):
                     traceback.print_exc()
@@ -380,7 +402,6 @@ def main():
                 return 1
             finally:
                 keep(args.out, apk.stem)
-            adb("uninstall", APP)
     return 0
 
 

@@ -4,11 +4,7 @@ plugins {
 
 android {
     namespace = "dev.healthlog.seed"
-    compileSdk {
-        version = release(37) {
-            minorApiLevel = 1
-        }
-    }
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "dev.healthlog.seed"

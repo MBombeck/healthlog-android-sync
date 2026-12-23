@@ -66,83 +66,73 @@ class EncoderCoverageTest {
     private val utc = ZoneOffset.UTC
     private val m = Metadata.manualEntryWithId("5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f")
 
-    private val oneOfEach: Map<String, Record> = mapOf(
-        "WeightRecord" to WeightRecord(time = t, zoneOffset = utc, weight = Mass.kilograms(80.0), metadata = m),
-        "BodyFatRecord" to BodyFatRecord(time = t, zoneOffset = utc, percentage = Percentage(21.5), metadata = m),
-        "LeanBodyMassRecord" to LeanBodyMassRecord(time = t, zoneOffset = utc, mass = Mass.kilograms(58.2), metadata = m),
-        "BodyWaterMassRecord" to BodyWaterMassRecord(time = t, zoneOffset = utc, mass = Mass.kilograms(41.2), metadata = m),
-        "BoneMassRecord" to BoneMassRecord(time = t, zoneOffset = utc, mass = Mass.kilograms(3.1), metadata = m),
-        "BloodPressureRecord" to BloodPressureRecord(
+    private val oneOfEach = listOf<Record>(
+        WeightRecord(time = t, zoneOffset = utc, weight = Mass.kilograms(80.0), metadata = m),
+        BodyFatRecord(time = t, zoneOffset = utc, percentage = Percentage(21.5), metadata = m),
+        LeanBodyMassRecord(time = t, zoneOffset = utc, mass = Mass.kilograms(58.2), metadata = m),
+        BodyWaterMassRecord(time = t, zoneOffset = utc, mass = Mass.kilograms(41.2), metadata = m),
+        BoneMassRecord(time = t, zoneOffset = utc, mass = Mass.kilograms(3.1), metadata = m),
+        BloodPressureRecord(
             time = t, zoneOffset = utc, metadata = m,
             systolic = Pressure.millimetersOfMercury(121.0), diastolic = Pressure.millimetersOfMercury(79.0),
         ),
-        "RestingHeartRateRecord" to RestingHeartRateRecord(time = t, zoneOffset = utc, beatsPerMinute = 54, metadata = m),
-        "HeartRateVariabilityRmssdRecord" to
-            HeartRateVariabilityRmssdRecord(time = t, zoneOffset = utc, heartRateVariabilityMillis = 42.5, metadata = m),
-        "OxygenSaturationRecord" to OxygenSaturationRecord(time = t, zoneOffset = utc, percentage = Percentage(97.0), metadata = m),
-        "RespiratoryRateRecord" to RespiratoryRateRecord(time = t, zoneOffset = utc, rate = 14.5, metadata = m),
-        "BloodGlucoseRecord" to BloodGlucoseRecord(time = t, zoneOffset = utc, level = BloodGlucose.millimolesPerLiter(5.4), metadata = m),
-        "BodyTemperatureRecord" to BodyTemperatureRecord(time = t, zoneOffset = utc, temperature = Temperature.celsius(36.7), metadata = m),
-        "Vo2MaxRecord" to Vo2MaxRecord(
+        RestingHeartRateRecord(time = t, zoneOffset = utc, beatsPerMinute = 54, metadata = m),
+        HeartRateVariabilityRmssdRecord(time = t, zoneOffset = utc, heartRateVariabilityMillis = 42.5, metadata = m),
+        OxygenSaturationRecord(time = t, zoneOffset = utc, percentage = Percentage(97.0), metadata = m),
+        RespiratoryRateRecord(time = t, zoneOffset = utc, rate = 14.5, metadata = m),
+        BloodGlucoseRecord(time = t, zoneOffset = utc, level = BloodGlucose.millimolesPerLiter(5.4), metadata = m),
+        BodyTemperatureRecord(time = t, zoneOffset = utc, temperature = Temperature.celsius(36.7), metadata = m),
+        Vo2MaxRecord(
             time = t, zoneOffset = utc, metadata = m, vo2MillilitersPerMinuteKilogram = 44.5,
             measurementMethod = Vo2MaxRecord.MEASUREMENT_METHOD_OTHER,
         ),
-        "HeartRateRecord" to HeartRateRecord(
+        HeartRateRecord(
             startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, metadata = m,
             samples = listOf(HeartRateRecord.Sample(t, 61)),
         ),
-        "SleepSessionRecord" to SleepSessionRecord(startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, metadata = m),
-        "ExerciseSessionRecord" to ExerciseSessionRecord(
+        SleepSessionRecord(startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, metadata = m),
+        ExerciseSessionRecord(
             startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, metadata = m,
             exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_RUNNING,
         ),
-        "MindfulnessSessionRecord" to MindfulnessSessionRecord(
+        MindfulnessSessionRecord(
             startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, metadata = m,
             mindfulnessSessionType = MindfulnessSessionRecord.MINDFULNESS_SESSION_TYPE_MEDITATION,
         ),
-        "NutritionRecord" to NutritionRecord(startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, metadata = m),
-        "MenstruationFlowRecord" to
-            MenstruationFlowRecord(time = t, zoneOffset = utc, flow = MenstruationFlowRecord.FLOW_LIGHT, metadata = m),
-        "MenstruationPeriodRecord" to
-            MenstruationPeriodRecord(startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, metadata = m),
-        "IntermenstrualBleedingRecord" to IntermenstrualBleedingRecord(t, utc, m),
-        "BasalBodyTemperatureRecord" to
-            BasalBodyTemperatureRecord(time = t, zoneOffset = utc, temperature = Temperature.celsius(36.4), metadata = m),
-        "OvulationTestRecord" to OvulationTestRecord(time = t, zoneOffset = utc, result = OvulationTestRecord.RESULT_HIGH, metadata = m),
-        "CervicalMucusRecord" to CervicalMucusRecord(
+        NutritionRecord(startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, metadata = m),
+        MenstruationFlowRecord(time = t, zoneOffset = utc, flow = MenstruationFlowRecord.FLOW_LIGHT, metadata = m),
+        MenstruationPeriodRecord(startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, metadata = m),
+        IntermenstrualBleedingRecord(t, utc, m),
+        BasalBodyTemperatureRecord(time = t, zoneOffset = utc, temperature = Temperature.celsius(36.4), metadata = m),
+        OvulationTestRecord(time = t, zoneOffset = utc, result = OvulationTestRecord.RESULT_HIGH, metadata = m),
+        CervicalMucusRecord(
             time = t, zoneOffset = utc, metadata = m,
             appearance = CervicalMucusRecord.APPEARANCE_DRY, sensation = CervicalMucusRecord.SENSATION_LIGHT,
         ),
-        "SexualActivityRecord" to
-            SexualActivityRecord(time = t, zoneOffset = utc, protectionUsed = SexualActivityRecord.PROTECTION_USED_PROTECTED, metadata = m),
-        "SkinTemperatureRecord" to SkinTemperatureRecord(
+        SexualActivityRecord(time = t, zoneOffset = utc, protectionUsed = SexualActivityRecord.PROTECTION_USED_PROTECTED, metadata = m),
+        SkinTemperatureRecord(
             startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, metadata = m, deltas = emptyList(),
         ),
-        "HeightRecord" to HeightRecord(time = t, zoneOffset = utc, height = Length.meters(1.8), metadata = m),
+        HeightRecord(time = t, zoneOffset = utc, height = Length.meters(1.8), metadata = m),
         // Summed: these go out as day totals, and the engine needs only their times.
-        "StepsRecord" to StepsRecord(startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, count = 900, metadata = m),
-        "DistanceRecord" to
-            DistanceRecord(startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, distance = Length.meters(700.0), metadata = m),
-        "FloorsClimbedRecord" to
-            FloorsClimbedRecord(startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, floors = 2.0, metadata = m),
-        "ActiveCaloriesBurnedRecord" to ActiveCaloriesBurnedRecord(
+        StepsRecord(startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, count = 900, metadata = m),
+        DistanceRecord(startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, distance = Length.meters(700.0), metadata = m),
+        FloorsClimbedRecord(startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, floors = 2.0, metadata = m),
+        ActiveCaloriesBurnedRecord(
             startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, energy = Energy.kilocalories(30.0), metadata = m,
         ),
-        "HydrationRecord" to
-            HydrationRecord(startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, volume = Volume.liters(0.3), metadata = m),
-        "WheelchairPushesRecord" to
-            WheelchairPushesRecord(startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, count = 310, metadata = m),
-        "BasalMetabolicRateRecord" to
-            BasalMetabolicRateRecord(time = t, zoneOffset = utc, basalMetabolicRate = Power.kilocaloriesPerDay(1650.0), metadata = m),
-    )
+        HydrationRecord(startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, volume = Volume.liters(0.3), metadata = m),
+        WheelchairPushesRecord(startTime = t, startZoneOffset = utc, endTime = end, endZoneOffset = utc, count = 310, metadata = m),
+        BasalMetabolicRateRecord(time = t, zoneOffset = utc, basalMetabolicRate = Power.kilocaloriesPerDay(1650.0), metadata = m),
+    ).associateBy { it::class }
 
     @Test
     fun `the encoder has a case for every type that is sent, and knows when it starts`() {
         val sent = RecordKinds.all.filter { it.summed || RecordEncoder.supports(it) }
         // A new type needs its record above.
-        assertEquals(sent.map { it.name }.toSet(), oneOfEach.keys)
+        assertEquals(sent.map { it.type }.toSet(), oneOfEach.keys)
         for (kind in sent) {
-            val record = oneOfEach.getValue(kind.name)
+            val record = oneOfEach.getValue(kind.type)
             assertNotNull(kind.name, RecordEncoder.encode(kind, record))
             assertEquals(kind.name, t, RecordEncoder.startOf(record))
         }
@@ -170,7 +160,8 @@ class EncoderCoverageTest {
             "BoneMassRecord" to ("mass" to 3_100.0),
         )
         for ((name, column) in columns) {
-            val fields = RecordEncoder.encode(RecordKinds.byName(name)!!, oneOfEach.getValue(name))!!.fields!!
+            val kind = RecordKinds.byName(name)!!
+            val fields = RecordEncoder.encode(kind, oneOfEach.getValue(kind.type))!!.fields!!
             val value = fields[column.first]
             assertNotNull("$name has $fields", value)
             assertEquals(name, column.second, value!!.jsonPrimitive.double, 0.001)

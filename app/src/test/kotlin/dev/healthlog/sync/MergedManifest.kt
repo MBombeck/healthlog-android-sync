@@ -6,7 +6,7 @@ import java.io.File
 import java.util.Properties
 import javax.xml.parsers.DocumentBuilderFactory
 
-/** The manifest this build ships, with everything the libraries and the build's own source set add to it. */
+/** The manifest of this build, with everything the libraries and the build's own source set add to it. */
 object MergedManifest {
     private const val ANDROID = "http://schemas.android.com/apk/res/android"
 
@@ -25,9 +25,12 @@ object MergedManifest {
 
     private fun names(tag: String, within: Element? = null): List<String> = elements(tag, within).map { it.getAttributeNS(ANDROID, "name") }
 
+    /** What androidx.test puts into the manifest of every unit test, and into no build. */
+    private const val OF_TESTS = "android.permission.REORDER_TASKS"
+
     /** Every permission the build asks for, without the one androidx.core defines for the app itself. */
     val permissions: Set<String> by lazy {
-        names("uses-permission").filterNot { it.endsWith(".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION") }.toSet()
+        names("uses-permission").filterNot { it.endsWith(".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION") || it == OF_TESTS }.toSet()
     }
 
     /** The intents in <queries>, each with its action and categories. */

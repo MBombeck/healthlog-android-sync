@@ -31,7 +31,9 @@ class PlayBuildTest {
         val reasons = File("../play/permissions.md").readLines()
             .mapNotNull { Regex("""^\| `([^`]+)` \| (.+) \|$""").find(it)?.destructured }
             .associate { (permission, why) -> permission to why.trim() }
-        assertEquals(reasons.keys.sorted(), MergedManifest.permissions.sorted())
+        // The test activity of the debug build brings one along; the release build is what ships.
+        val ofTests = if (BuildConfig.DEBUG) setOf("android.permission.REORDER_TASKS") else emptySet()
+        assertEquals(reasons.keys.sorted(), (MergedManifest.permissions - ofTests).sorted())
         for ((permission, why) in reasons) assertTrue(permission, why.length > 20)
     }
 

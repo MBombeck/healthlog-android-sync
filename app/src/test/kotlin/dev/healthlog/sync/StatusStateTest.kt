@@ -215,6 +215,22 @@ class StatusStateTest {
     }
 
     @Test
+    fun `a type that joins after the first import puts the import on again from its first run`() = runBlocking {
+        val pairing = state.pairingId()
+        state.recordImportTypes(pairing, setOf("WeightRecord", "StepsRecord"))
+        state.recordSuccess(at = 1_000, sent = 10, backfillPending = false, backfillDone = 2, backfillTotal = 2)
+        // Fewer types, or the same ones, bring nothing new.
+        state.recordImportTypes(pairing, setOf("WeightRecord"))
+        state.recordImportTypes(pairing, setOf("WeightRecord"))
+        assertFalse(state.status.first().backfillPending)
+
+        state.recordImportTypes(pairing, setOf("WeightRecord", "SleepSessionRecord"))
+        val status = state.status.first()
+        assertTrue(status.backfillPending)
+        assertEquals(1 to 2, status.backfillDone to status.backfillTotal)
+    }
+
+    @Test
     fun `a stored file that no longer parses starts over instead of failing every read`() = runBlocking {
         val file = File.createTempFile("spoiled", ".preferences_pb").apply { writeBytes(ByteArray(64) { 0x7f }) }
         val scope = CoroutineScope(Job())

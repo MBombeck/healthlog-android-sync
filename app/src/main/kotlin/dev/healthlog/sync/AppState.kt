@@ -202,11 +202,14 @@ object SyncError {
 
     /**
      * Whether the permissions as they are now settle the stored error [code],
-     * so the status need not wait for the next run to stop showing it.
+     * so the status need not wait for the next run to stop showing it. Asked
+     * only once Health Connect is there and current, which settles the errors
+     * about that.
      */
     fun settledByPermissions(code: String?, anyTypeGranted: Boolean, backgroundGranted: Boolean): Boolean = when (code) {
         NO_PERMISSION -> anyTypeGranted
         NO_BACKGROUND -> backgroundGranted
+        HEALTH_CONNECT_UNAVAILABLE, HEALTH_CONNECT_OUTDATED, HEALTH_CONNECT_UNSUPPORTED -> true
         else -> false
     }
 
@@ -424,13 +427,13 @@ class AppState(private val context: Context) {
     /**
      * True when [missing] holds a type the user was not told about yet, and
      * remembers all of them, so each missing type is said once and only once.
+     * What is missing at the first sync of a connection the user has just left
+     * out by hand, and is not told. Nothing is claimed while a notification
+     * would not be [heard].
      */
     suspend fun claimMissingNotice(missing: Set<String>, heard: Boolean = true): Boolean {
         var claim = false
         context.appDataStore.edit {
-     * What is missing at the first sync of a connection the user has just left
-     * out by hand, and is not told. Nothing is claimed while a notification
-     * would not be [heard].
             val told = it[Keys.toldMissing]
             claim = told != null && heard && SyncError.untold(missing, told).isNotEmpty()
             if (told == null || claim) it[Keys.toldMissing] = told.orEmpty() + missing
@@ -568,9 +571,23 @@ class AppState(private val context: Context) {
         }
     }
 
-    /** The types a run of the pairing [pairingId] reads, written when it starts to read them; see [importScope] and [Status.healthRead]. */
+    /**
+     * The types a run of the pairing [pairingId] reads, written when it starts
+     * to read them; see [importScope] and [Status.healthRead]. A type that
+     * joins after the first import was done brings a history of its own, so the
+     * import is on again from here and not only once this run has ended.
+     */
     suspend fun recordImportTypes(pairingId: String?, types: Set<String>) {
-        context.appDataStore.edit { if (it[Keys.pairingId] == pairingId) it[Keys.importTypes] = types }
+        context.appDataStore.edit {
+            if (it[Keys.pairingId] != pairingId) return@edit
+            val before = it[Keys.importTypes].orEmpty()
+            it[Keys.importTypes] = types
+            if (it[Keys.backfillPending] == 0 && before.isNotEmpty() && !before.containsAll(types)) {
+                it[Keys.backfillPending] = 1
+                it[Keys.backfillDone] = types.count(before::contains)
+                it[Keys.backfillTotal] = types.size
+            }
+        }
     }
 
     /** Forget token, server and sync progress. Data on the server stays. */

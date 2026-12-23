@@ -36,6 +36,9 @@ object RunLog {
     /** An app quiet this long, after writing regularly, is named on the status card. */
     const val QUIET_MS = 48 * 3_600_000L
 
+    /** After this long the app is no longer in use, a watch that was replaced for instance, and is named no more. */
+    const val FORGOTTEN_MS = 14 * 24 * 3_600_000L
+
     /** Days of the week before its newest record an app must have written on to count as regular. */
     const val REGULAR_DAYS = 4
 
@@ -63,12 +66,13 @@ object RunLog {
     /**
      * Apps that wrote on at least [REGULAR_DAYS] of the seven days up to their
      * newest record and have sent nothing for [QUIET_MS]: the app may have
-     * stopped writing to Health Connect. Longest quiet first.
+     * stopped writing to Health Connect. Not after [FORGOTTEN_MS] any more.
+     * Longest quiet first.
      */
     fun quiet(known: Map<String, SourceSeen>, now: Long, zone: ZoneId): List<Pair<String, Long>> =
         known.filter { (_, seen) ->
             val last = epochDay(seen.newest, zone)
-            now - seen.newest >= QUIET_MS && seen.days.count { it > last - 7 } >= REGULAR_DAYS
+            now - seen.newest in QUIET_MS..<FORGOTTEN_MS && seen.days.count { it > last - 7 } >= REGULAR_DAYS
         }.map { it.key to it.value.newest }.sortedBy { it.second }
 
     private fun epochDay(at: Long, zone: ZoneId): Long = Instant.ofEpochMilli(at).atZone(zone).toLocalDate().toEpochDay()

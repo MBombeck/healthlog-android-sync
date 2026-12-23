@@ -165,6 +165,10 @@ class BackgroundHardeningTest {
         assertFalse(SyncError.settledByPermissions(SyncError.UNAUTHORIZED, anyTypeGranted = true, backgroundGranted = true))
         assertFalse(SyncError.settledByPermissions(SyncError.OFFLINE, anyTypeGranted = true, backgroundGranted = true))
         assertFalse(SyncError.settledByPermissions(null, anyTypeGranted = true, backgroundGranted = true))
+        // Asked only behind a Health Connect that is ready, so what a run said about it before is over.
+        for (gate in Readiness.entries) HealthConnectGate.errorCode(gate)?.let {
+            assertTrue(it, SyncError.settledByPermissions(it, anyTypeGranted = false, backgroundGranted = false))
+        }
     }
 
     @Test

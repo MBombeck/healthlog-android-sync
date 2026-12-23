@@ -33,6 +33,9 @@ jobs:
             exit 1
           fi
 
+      - name: Versions from release tags
+        run: python3 -m doctest scripts/version_code.py
+
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin

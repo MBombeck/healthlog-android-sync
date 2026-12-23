@@ -23,7 +23,7 @@ Out of scope:
 - The HealthLog server and the iOS app. Report those to the [HealthLog project](https://github.com/MBombeck/HealthLog/security).
 - Health Connect and Android themselves.
 - Findings that need a rooted or otherwise compromised phone, or physical access to an unlocked one.
-- The debug preview accepting plain HTTP. That is intended for testing against a local server and is stated in the README; the release build accepts HTTPS only.
+- The debug build accepting plain HTTP. That is intended for testing against a local server and is stated in the README; the release build accepts HTTPS only.
 
 ## What to expect
 
@@ -52,4 +52,14 @@ Only the latest release is supported. Fixes ship in a new release; there are no 
 
 ## Secrets
 
-The repository stores no secrets. Signing material for releases lives only in GitHub Actions secrets, is written to the runner's temporary directory for the build and deleted afterwards.
+The repository stores no secrets. Signing material for releases lives only in GitHub Actions secrets, is written to the runner's temporary directory for the build and deleted afterwards. The job that sees it takes nothing from a shared cache and cannot write to the repository, and every action in the workflows is pinned to a commit.
+
+## Checking a download
+
+Every release APK since v0.1.1 is signed with the same certificate. Its SHA-256 fingerprint, as `apksigner verify --print-certs` prints it:
+
+```
+2803341302a37846a381625c0845a576eb5006929de5ed587d0b7a8bd6867144
+```
+
+The release workflow stops when an APK has another one.

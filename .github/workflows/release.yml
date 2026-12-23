@@ -1,122 +1,169 @@
 name: Release
 
+# tag, check, build, smoke, publish. Only build sees the signing key, and only
+# publish may write to the repository.
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  apk:
+  tag:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+      code: ${{ steps.version.outputs.code }}
+      latest: ${{ steps.version.outputs.latest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: The tag is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main."; exit 1; }
+
+      - name: Version from the tag
+        id: version
+        run: |
+          mapfile -t tags < <(git tag --list 'v*')
+          python3 scripts/version_code.py "$GITHUB_REF_NAME" "${tags[@]}" | tee -a "$GITHUB_OUTPUT"
+
+  check:
+    needs: tag
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: [tag, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APK: healthlog-sync.apk
+      # SHA-256 of the certificate every release since v0.1.1 is signed with.
+      # Android takes an update only from the same one.
+      SIGNER: 2803341302a37846a381625c0845a576eb5006929de5ed587d0b7a8bd6867144
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "17"
 
+      # Nothing from the shared cache goes into what is signed here.
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-disabled: true
 
-      - name: Version from tag
-        id: version
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            name="${GITHUB_REF#refs/tags/v}"
-          else
-            name="0.0.0-dev"
-          fi
-          # versionCode: run number keeps it increasing for updates over the top.
-          echo "name=$name" >> "$GITHUB_OUTPUT"
-          echo "code=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
-
-      - name: Check for signing secrets
-        id: signing
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
-
-      - name: Build signed release APK and Play bundle
-        if: steps.signing.outputs.present == 'true'
+      - name: Build and sign the APKs and the Play bundle
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION_NAME: ${{ needs.tag.outputs.name }}
+          VERSION_CODE: ${{ needs.tag.outputs.code }}
         run: |
+          [ -n "$KEYSTORE_BASE64" ] || { echo "::error::The secret ANDROID_KEYSTORE_BASE64 is missing."; exit 1; }
           export SIGNING_STORE_FILE="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$SIGNING_STORE_FILE"' EXIT
           echo "$KEYSTORE_BASE64" | base64 --decode > "$SIGNING_STORE_FILE"
-          ./gradlew --no-daemon testGithubReleaseUnitTest testPlayReleaseUnitTest assembleGithubRelease bundlePlayRelease \
-            -PversionName="${{ steps.version.outputs.name }}" -PversionCode="${{ steps.version.outputs.code }}"
-          rm -f "$SIGNING_STORE_FILE"
-          cp app/build/outputs/apk/github/release/app-github-release.apk healthlog-sync.apk
+          ./gradlew --no-daemon assembleGithubRelease assemblePlayRelease bundlePlayRelease \
+            -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE"
 
-      # Until the signing secrets exist: a debug build, published as a clearly
-      # marked preview.
-      - name: Build debug APK (no signing secrets)
-        if: steps.signing.outputs.present != 'true'
+      - name: Collect what goes out
+        env:
+          VERSION_NAME: ${{ needs.tag.outputs.name }}
         run: |
-          ./gradlew --no-daemon testGithubDebugUnitTest assembleGithubDebug \
-            -PversionName="${{ steps.version.outputs.name }}" -PversionCode="${{ steps.version.outputs.code }}"
-          cp app/build/outputs/apk/github/debug/app-github-debug.apk healthlog-sync.apk
+          mkdir -p release play
+          cp app/build/outputs/apk/github/release/app-github-release.apk "release/$APK"
+          (cd release && sha256sum "$APK" | tee "$APK.sha256")
+          # Turns the names in a pasted stack trace back into those of the source.
+          gzip -c app/build/outputs/mapping/githubRelease/mapping.txt > "release/mapping-$VERSION_NAME.txt.gz"
+          cp app/build/outputs/apk/play/release/app-play-release.apk play/
 
-      - name: Checksum
-        run: sha256sum healthlog-sync.apk > healthlog-sync.apk.sha256 && cat healthlog-sync.apk.sha256
+      - name: It is the app, with the version and the key it should have
+        env:
+          WANT: package=dev.healthlog.sync code=${{ needs.tag.outputs.code }} name=${{ needs.tag.outputs.name }}
+        run: |
+          tools="$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$tools/aapt2" dump badging "release/$APK" > badging.txt
+          got="$(sed -nE "s/^package: name='([^']*)' versionCode='([^']*)' versionName='([^']*)'.*/package=\1 code=\2 name=\3/p" badging.txt)"
+          echo "$got"
+          [ "$got" = "$WANT" ] || { echo "::error::The APK is $got, not $WANT."; exit 1; }
+          "$tools/apksigner" verify --print-certs "release/$APK" | tee certs.txt
+          grep -q "certificate SHA-256 digest: $SIGNER\$" certs.txt || { echo "::error::Signed with another key."; exit 1; }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+          retention-days: 30
+
+      # The bundle itself cannot be installed. This APK is made of the same
+      # minified code, so the smoke job walks through it as well.
+      - name: Upload both APKs for the smoke job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-apks
+          path: |
+            release/*.apk
+            play/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      # For the upload to Google Play by hand. Not part of the GitHub release,
+      # where nobody can install it.
+      - name: Upload the Play bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: healthlog-sync-play-${{ needs.tag.outputs.name }}
+          path: app/build/outputs/bundle/playRelease/app-play-release.aab
+          if-no-files-found: error
+          retention-days: 30
+
+  smoke:
+    needs: build
+    uses: ./.github/workflows/smoke.yml
+    with:
+      artifact: signed-apks
+
+  publish:
+    needs: [tag, smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
 
       # The asset name never changes, so
       # releases/latest/download/healthlog-sync.apk always points at the newest
       # build. GitHub's "latest" skips releases flagged as pre-release, so a
-      # preview is marked in its title and notes instead of with that flag.
-      - name: Attach to GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
+      # beta does not carry that flag.
+      - name: Attach to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          SIGNED: ${{ steps.signing.outputs.present }}
+          GH_REPO: ${{ github.repository }}
+          LATEST: ${{ needs.tag.outputs.latest }}
         run: |
-          tag="${GITHUB_REF#refs/tags/}"
-          if [ "$SIGNED" = "true" ]; then
-            title="$tag"
-            echo "Signed release build. Check the download with \`sha256sum -c healthlog-sync.apk.sha256\`." > notes.md
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release edit "$tag" --title "$tag" --latest="$LATEST"
           else
-            title="$tag (preview, debug build)"
-            {
-              echo "> **Preview.** This is a debug build, signed with a throwaway key that changes with every build, not with the release key. A newer preview cannot be installed over this one: uninstall it first and pair again. It installs as \`dev.healthlog.sync.debug\` and also accepts plain HTTP for local testing."
-              echo
-              echo "Check the download with \`sha256sum -c healthlog-sync.apk.sha256\`."
-            } > notes.md
+            gh release create "$tag" --title "$tag" --generate-notes --latest="$LATEST" \
+              --notes "Signed release build. Check the download with \`sha256sum -c healthlog-sync.apk.sha256\`."
           fi
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" --title "$title" --latest
-          else
-            gh release create "$tag" --title "$title" --notes-file notes.md --generate-notes --latest
-          fi
-          gh release upload "$tag" healthlog-sync.apk healthlog-sync.apk.sha256 --clobber
-
-      - name: Upload APK as workflow artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: healthlog-sync-${{ steps.version.outputs.name }}
-          path: |
-            healthlog-sync.apk
-            healthlog-sync.apk.sha256
-          retention-days: 30
-
-      # For the upload to Google Play by hand. Not part of the GitHub release,
-      # where nobody can install it.
-      - name: Upload Play bundle as workflow artifact
-        if: steps.signing.outputs.present == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: healthlog-sync-play-${{ steps.version.outputs.name }}
-          path: app/build/outputs/bundle/playRelease/app-play-release.aab
-          if-no-files-found: error
-          retention-days: 30
+          gh release upload "$tag" release/* --clobber

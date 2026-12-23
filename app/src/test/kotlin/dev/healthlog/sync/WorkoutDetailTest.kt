@@ -1,5 +1,6 @@
 package dev.healthlog.sync
 
+import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.records.ExerciseRoute
 import androidx.health.connect.client.records.ExerciseRouteResult
 import androidx.health.connect.client.records.ExerciseSegment
@@ -13,6 +14,8 @@ import dev.healthlog.sync.api.WireRecord
 import dev.healthlog.sync.api.WireSample
 import dev.healthlog.sync.api.WireWorkoutTotals
 import dev.healthlog.sync.health.ChangesPage
+import dev.healthlog.sync.health.DataGroup
+import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.HealthSource
 import dev.healthlog.sync.health.RecordEncoder
 import dev.healthlog.sync.health.RecordKind
@@ -30,6 +33,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.reflect.Proxy
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -62,6 +66,30 @@ class WorkoutDetailTest {
         assertEquals(start.plusSeconds(2_999).toString(), route.last().time)
         assertEquals(100.0, route.first().alt!!, 0.0)
         assertEquals(RecordEncoder.MAX_WORKOUT_POINTS, RecordEncoder.sampleCount(record))
+    }
+
+    /** A Health Connect that refuses every read and keeps count of what it was asked. */
+    private val asked = mutableListOf<String>()
+    private val refusing = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(HealthConnectClient::class.java)) { _, method, _ ->
+        asked += method.name
+        throw SecurityException("not allowed")
+    } as HealthConnectClient
+
+    @Test
+    fun `a workout is not read for a type of a group the user switched off`() = runTest {
+        val session = SourceRecord(RecordEncoder.encode(exercise, run())!!)
+        assertEquals(session, HealthConnectSource(refusing).workoutDetail(session))
+        assertEquals(5, asked.count { it == "aggregate" })
+        assertEquals(1, asked.count { it == "readRecords" })
+
+        asked.clear()
+        val body = RecordKinds.all.filter { it.group == DataGroup.BODY }.map { it.type }.toSet()
+        HealthConnectSource(refusing, leftOut = body).workoutDetail(session)
+        assertEquals(listOf("aggregate", "aggregate", "aggregate", "aggregate"), asked)
+
+        asked.clear()
+        HealthConnectSource(refusing, leftOut = RecordKinds.all.filter { it.inWorkouts }.map { it.type }.toSet()).workoutDetail(session)
+        assertEquals(emptyList<String>(), asked)
     }
 
     @Test

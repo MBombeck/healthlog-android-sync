@@ -35,6 +35,7 @@
     <string name="status_retry">Das Netz war weg</string>
     <string name="status_retry_at">Nächster Versuch: %1$s</string>
     <string name="status_choose_data">Daten auswählen</string>
+    <string name="status_choose_data_text">Noch gehen keine Gesundheitsdaten an deinen Server.</string>
     <string name="status_backfill">Import läuft</string>
     <string name="status_backfill_text">Frühere Daten kommen im Hintergrund nach.</string>
     <string name="status_backfill_progress">%1$d von %2$d Datentypen fertig</string>

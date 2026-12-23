@@ -442,7 +442,7 @@ private fun StatusCard(s: Status, standing: Standing, actions: MainActions, now:
                 val code = standing.code
                 CardTitle(stringResource(errorTitle(code)), stringResource(errorText(code)), errorTone(code))
             }
-            Standing.ChooseData -> CardTitle(stringResource(R.string.status_choose_data), stringResource(R.string.access_hint_none))
+            Standing.ChooseData -> CardTitle(stringResource(R.string.status_choose_data), stringResource(R.string.status_choose_data_text))
             Standing.Running -> CardTitle(
                 stringResource(R.string.status_running),
                 stringResource(if (s.backfillPending) R.string.status_backfill_text else R.string.status_running_text),

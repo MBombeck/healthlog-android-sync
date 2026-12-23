@@ -187,10 +187,11 @@ class SyncApp : Application() {
 
     /**
      * Asks the server what it takes, for the screen where the user chooses. A
-     * run does the same, but it may have to wait for Wi-Fi.
+     * run does the same, but it may have to wait for Wi-Fi. A question still
+     * open is dropped: it may be to the server of the connection before.
      */
     fun askOffer() {
-        if (asking?.isActive == true) return
+        asking?.cancel()
         offers.value = null
         asking = scope.launch { offers.value = offer() }
     }

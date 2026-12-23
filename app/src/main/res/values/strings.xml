@@ -41,6 +41,7 @@
     <string name="status_retry">The network was gone</string>
     <string name="status_retry_at">Next try: %1$s</string>
     <string name="status_choose_data">Choose your data</string>
+    <string name="status_choose_data_text">No health data goes to your server yet.</string>
     <string name="status_backfill">Import running</string>
     <string name="status_backfill_text">Earlier data moves over in the background.</string>
     <string name="status_backfill_progress">%1$d of %2$d data types done</string>

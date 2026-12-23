@@ -111,6 +111,7 @@ class StatusCardTest {
         val nothing = perms.copy(grantedTypes = 0, background = false, history = false, checked = true)
         show(afterDrop.copy(lastError = null), nothing, actions = MainActions(onChooseData = { opened++ }))
         compose.onNodeWithText("Choose your data").assertExists()
+        compose.onNodeWithText("No health data goes to your server yet.").assertExists()
         compose.onNodeWithText("No data allowed").assertDoesNotExist()
         compose.onNodeWithText("Sync now").assertDoesNotExist()
         // One button for it, not one per card.

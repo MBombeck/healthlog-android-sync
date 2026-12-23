@@ -1,9 +1,15 @@
 package dev.healthlog.sync
 
+import android.app.NotificationManager
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.health.DataGroup
 import dev.healthlog.sync.health.RecordKinds
+import dev.healthlog.sync.sync.Notifier
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -15,7 +21,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 
 /** What the status screen reads while a run is going, not only after it ended. */
 @RunWith(RobolectricTestRunner::class)
@@ -169,5 +177,39 @@ class StatusStateTest {
         val after = state.status.first()
         assertEquals(26, after.backfillDone)
         assertFalse(after.backfillPending)
+    }
+
+    @Test
+    fun `a problem met while notifications are off is said once they are on`() = runBlocking {
+        val pairing = state.pairingId()
+        assertFalse(state.recordError(SyncError.UNAUTHORIZED, pairing, heard = false))
+        assertEquals(SyncError.UNAUTHORIZED, state.status.first().lastError)
+        assertTrue(state.recordError(SyncError.UNAUTHORIZED, pairing))
+        assertFalse(state.recordError(SyncError.UNAUTHORIZED, pairing))
+    }
+
+    @Test
+    fun `whether a problem can be heard follows the phone's settings`() {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        assertTrue(Notifier.heard(context))
+        shadowOf(manager).setNotificationsEnabled(false)
+        assertFalse(Notifier.heard(context))
+        shadowOf(manager).setNotificationsEnabled(true)
+        assertTrue(Notifier.heard(context))
+    }
+
+    @Test
+    fun `what the user left out by hand is no news, a type the server asks for later is, once it can be heard`() = runBlocking {
+        val leftOut = setOf("BloodGlucoseRecord")
+        assertFalse(state.claimMissingNotice(leftOut))
+        assertFalse(state.claimMissingNotice(leftOut))
+        assertFalse(state.claimMissingNotice(leftOut + "HeightRecord", heard = false))
+        assertTrue(state.claimMissingNotice(leftOut + "HeightRecord"))
+        assertFalse(state.claimMissingNotice(leftOut + "HeightRecord"))
+        // Nothing missing at first is an answer too.
+        state.savePairing("https://new.example.org/", "sealed too")
+        assertFalse(state.claimMissingNotice(emptySet()))
+        assertTrue(state.claimMissingNotice(leftOut))
     }
 }

@@ -424,12 +424,15 @@ class AppState(private val context: Context) {
      * True when [missing] holds a type the user was not told about yet, and
      * remembers all of them, so each missing type is said once and only once.
      */
-    suspend fun claimMissingNotice(missing: Set<String>): Boolean {
+    suspend fun claimMissingNotice(missing: Set<String>, heard: Boolean = true): Boolean {
         var claim = false
         context.appDataStore.edit {
-            val told = it[Keys.toldMissing].orEmpty()
-            claim = SyncError.untold(missing, told).isNotEmpty()
-            if (claim) it[Keys.toldMissing] = told + missing
+     * What is missing at the first sync of a connection the user has just left
+     * out by hand, and is not told. Nothing is claimed while a notification
+     * would not be [heard].
+            val told = it[Keys.toldMissing]
+            claim = told != null && heard && SyncError.untold(missing, told).isNotEmpty()
+            if (told == null || claim) it[Keys.toldMissing] = told.orEmpty() + missing
         }
         return claim
     }
@@ -457,16 +460,17 @@ class AppState(private val context: Context) {
      * Stores what a run of the pairing [pairingId] ended with. A run that ends
      * after the phone was paired again says nothing about the new pairing.
      *
-     * @return whether to notify; see [SyncError.shouldNotify].
+     * @return whether to notify; see [SyncError.shouldNotify]. While a
+     * notification would not be [heard] the one a problem gets is not used up.
      */
-    suspend fun recordError(code: String, pairingId: String?, now: Long = System.currentTimeMillis()): Boolean {
+    suspend fun recordError(code: String, pairingId: String?, now: Long = System.currentTimeMillis(), heard: Boolean = true): Boolean {
         var notify = false
         context.appDataStore.edit {
             if (it[Keys.pairingId] != pairingId) return@edit
             val since = SyncError.silence(code, it[Keys.silentSince], now)
             if (since == null) it.remove(Keys.silentSince) else it[Keys.silentSince] = since
             val notified = it[Keys.notified].orEmpty()
-            notify = SyncError.shouldNotify(code, notified, since, now)
+            notify = heard && SyncError.shouldNotify(code, notified, since, now)
             if (notify) it[Keys.notified] = notified + code
             it[Keys.lastError] = code
         }

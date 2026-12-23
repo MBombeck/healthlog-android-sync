@@ -42,7 +42,7 @@ object Notifier {
     fun problem(context: Context, code: String) {
         channels(context)
         val m = manager(context)
-        if (!m.areNotificationsEnabled()) return
+        if (!heard(context)) return
         val text = context.getString(errorText(code))
         m.notify(
             PROBLEM_ID,
@@ -55,6 +55,13 @@ object Notifier {
                 .setAutoCancel(true)
                 .build(),
         )
+    }
+
+    /** Whether [problem] shows anything: the user can switch off the app's notifications, or these alone. */
+    fun heard(context: Context): Boolean {
+        channels(context)
+        val m = manager(context)
+        return m.areNotificationsEnabled() && m.getNotificationChannel(PROBLEMS)?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
     fun clearProblem(context: Context) = manager(context).cancel(PROBLEM_ID)

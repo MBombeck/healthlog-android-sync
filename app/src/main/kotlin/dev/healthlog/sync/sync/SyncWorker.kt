@@ -248,7 +248,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             if (result.unreadable.isNotEmpty()) fail(state, pairing.id, SyncError.HEALTH_CONNECT_BUSY, Result.success())
             // Said once per type, for instance when the server starts taking
             // hydration and the user had not allowed it; never again after that.
-            if (state.claimMissingNotice(selection.missing)) {
+            if (state.claimMissingNotice(selection.missing, heard = Notifier.heard(applicationContext))) {
                 Notifier.problem(applicationContext, SyncError.SOME_NOT_ALLOWED)
             }
             if (result.pending) enqueue(applicationContext, TRIGGER_CONTINUE, Ask.AFTER, delaySeconds = 60, wifiOnly = wifiOnly)
@@ -296,7 +296,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
     /** The one way a run reports a problem: stored for the screen, and notified when it is time; see [AppState.recordError]. */
     private suspend fun fail(state: AppState, pairingId: String?, code: String, result: Result): Result {
-        if (state.recordError(code, pairingId)) Notifier.problem(applicationContext, code)
+        if (state.recordError(code, pairingId, heard = Notifier.heard(applicationContext))) Notifier.problem(applicationContext, code)
         return result
     }
 

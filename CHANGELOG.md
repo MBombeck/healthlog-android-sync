@@ -23,9 +23,8 @@ It works with HealthLog 1.50.2. What needs a newer server is listed at the end. 
 
 **Running in the background**
 
-- The first import runs in one piece and no longer drops into short steps after 45 minutes when the app is closed. New readings still go out in between. A "Pause" button in its notification stops it; the hourly syncs then carry it on slowly until you open the app.
+- The first import runs in one piece and no longer drops into short steps after 45 minutes when the app is closed. New readings still go out in between. A "Pause" button in its notification stops it. After that each hourly sync brings over a few minutes' worth, until you open the app or tap "Sync now".
 - When your server was away for a while, the app is back with the next hourly sync. It could take up to five hours before.
-- Long imports no longer make Android start the app less often afterwards.
 - An update of the app takes effect in the background without you opening it.
 - On Samsung the app leads straight to "Never sleeping apps". It also tells you about Android's pause for apps you don't open for months, which would end the sync and take its permissions away.
 

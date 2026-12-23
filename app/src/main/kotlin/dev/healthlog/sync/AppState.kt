@@ -509,7 +509,7 @@ class AppState(private val context: Context) {
     }
 
     /** The first import stays out of the foreground until [until], or until the user opens the app or syncs; see [releaseImport]. */
-    suspend fun holdImport(until: Long = Long.MAX_VALUE) {
+    suspend fun holdImport(until: Long = PAUSED) {
         context.appDataStore.edit { it[Keys.importHeldUntil] = until }
     }
 
@@ -519,6 +519,9 @@ class AppState(private val context: Context) {
 
     suspend fun importHeld(now: Long = System.currentTimeMillis()): Boolean =
         now < (context.appDataStore.data.first()[Keys.importHeldUntil] ?: 0)
+
+    /** The user paused the first import. After Android's six hours it is only held for a while. */
+    suspend fun importPaused(): Boolean = context.appDataStore.data.first()[Keys.importHeldUntil] == PAUSED
 
     suspend fun wifiOnly(): Boolean = context.appDataStore.data.first()[Keys.wifiOnly] == 1
 
@@ -592,6 +595,9 @@ class AppState(private val context: Context) {
     }
 
     companion object {
+        /** Until the user goes on with it, see [importPaused]. */
+        private const val PAUSED = Long.MAX_VALUE
+
         /**
          * See [Status.agreed]. A new pairing stores 0 and [agree] stores 1.
          * Nothing [stored] means the phone was paired before the app asked:

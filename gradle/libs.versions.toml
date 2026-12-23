@@ -17,6 +17,7 @@ roborazzi = "1.82.0"
 [libraries]
 health-connect = { module = "androidx.health.connect:connect-client", version.ref = "healthConnect" }
 work-runtime = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
+work-testing = { module = "androidx.work:work-testing", version.ref = "work" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 compose-material3 = { module = "androidx.compose.material3:material3" }
 compose-ui = { module = "androidx.compose.ui:ui" }

@@ -208,7 +208,10 @@ class HistoryRereadTest {
     @Test
     fun `an expired token sends what was written since the last sync, whenever it was measured`() = runTest {
         val phone = gap()
-        val store = InMemorySyncStore().apply { save("WeightRecord", finished) }
+        val store = InMemorySyncStore().apply {
+            save("WeightRecord", finished)
+            save(SyncEngine.HISTORY_STATE, TypeState(backfillDone = true))
+        }
         val server = Server()
         assertFalse(run(phone, store, server).backfillPending)
 
@@ -224,7 +227,10 @@ class HistoryRereadTest {
     @Test
     fun `a read again that breaks off goes on where it was and sends nothing twice`() = runTest {
         val phone = gap()
-        val store = InMemorySyncStore().apply { save("WeightRecord", finished) }
+        val store = InMemorySyncStore().apply {
+            save("WeightRecord", finished)
+            save(SyncEngine.HISTORY_STATE, TypeState(backfillDone = true))
+        }
         val server = Server(failAt = 2)
         runCatching { run(phone, store, server) }
         assertEquals(listOf("new"), server.ids())

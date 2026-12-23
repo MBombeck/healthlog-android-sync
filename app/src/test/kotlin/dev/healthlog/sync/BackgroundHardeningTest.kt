@@ -268,8 +268,8 @@ class BackgroundHardeningTest {
     fun `before anything is allowed after pairing, no run reports a problem`() {
         val worker = dev.healthlog.sync.sync.SyncWorker
         val kinds = dev.healthlog.sync.health.RecordKinds
-        assertFalse(kinds.anyAllowed(setOf(kinds.BACKGROUND, kinds.HISTORY)))
-        assertTrue(kinds.anyAllowed(setOf(kinds.byName("WeightRecord")!!.readPermission)))
+        assertFalse(kinds.anyAllowed(setOf(kinds.BACKGROUND, kinds.HISTORY), kinds.all))
+        assertTrue(kinds.anyAllowed(setOf(kinds.byName("WeightRecord")!!.readPermission), kinds.all))
         assertTrue(worker.awaitsGrant(anyAllowed = false, lastSuccessAt = null))
         assertFalse(worker.awaitsGrant(anyAllowed = true, lastSuccessAt = null))
         assertFalse(worker.awaitsGrant(anyAllowed = false, lastSuccessAt = 1L))

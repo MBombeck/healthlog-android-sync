@@ -107,9 +107,10 @@ class LinkCardTest {
     }
 
     @Test
-    fun `a link of the server in use does not claim to replace it`() {
+    fun `a link of the server in use says that the code decides whose account gets the data`() {
         show("https://home.example.org/", paired = true)
-        compose.onNodeWithText("Your health data will go there.").assertExists()
+        compose.onNodeWithText("already connected there", substring = true).assertExists()
+        compose.onNodeWithText("goes to the account the code is from", substring = true).assertExists()
     }
 
     @Test

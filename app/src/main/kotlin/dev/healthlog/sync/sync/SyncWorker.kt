@@ -122,10 +122,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             enqueue(applicationContext, TRIGGER_CONTINUE, Ask.AFTER, delaySeconds = 0, wifiOnly = true)
             return Result.success()
         }
-        // Only an hourly run sees the bucket Android keeps the app in; any
-        // run started from the open app would see the active one.
-        if (trigger == TRIGGER_PERIODIC) {
-            state.recordStandbyBucket(applicationContext.getSystemService(UsageStatsManager::class.java).appStandbyBucket)
+        if (trigger == TRIGGER_PERIODIC && !appInFront()) {
+            state.recordBackgroundRun(applicationContext.getSystemService(UsageStatsManager::class.java).appStandbyBucket)
         }
 
         // Missing, too old, or without background and history reads: no run
@@ -136,28 +134,34 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val client = HealthConnectClient.getOrCreate(applicationContext)
 
         return try {
-            val granted = client.permissionController.getGrantedPermissions()
-            val backgroundOk = trigger == TRIGGER_MANUAL || RecordKinds.BACKGROUND in granted
+            var granted = client.permissionController.getGrantedPermissions()
+            fun backgroundOk() = trigger == TRIGGER_MANUAL || RecordKinds.BACKGROUND in granted
+            val before = state.status.first()
+            fun planFor(kindsAllowed: Boolean, screenTime: Boolean): RunPlan {
+                val anyAllowed = RecordKinds.anyAllowed(granted)
+                return plan(
+                    kindsAllowed, backgroundOk(), screenTime,
+                    awaitsGrant = awaitsGrant(anyAllowed, before.lastSuccessAt),
+                    accessLost = accessLost(anyAllowed, before.healthRead),
+                )
+            }
             val screenTime = UsageStatsScreenTime(applicationContext) { state.screenTimeApps() }
-            val awaitsGrant = awaitsGrant(RecordKinds.anyAllowed(granted), state.status.first().lastSuccessAt)
             // Without background reading and without screen time there is
             // nothing to do, and no reason to ask the server.
-            if (!backgroundOk && !screenTime.granted()) {
-                return stop(state, pairing.id, plan(kindsAllowed = false, backgroundOk = false, screenTime = false, awaitsGrant = awaitsGrant))
+            if (!backgroundOk() && !screenTime.granted()) {
+                return stop(state, pairing.id, planFor(kindsAllowed = false, screenTime = false))
             }
             val serverState = app.api.state(server, pairing.token)
             state.recordAnswer()
+            // Again, because the server may take its time and the first run after
+            // pairing goes on while the user chooses. No other run would follow.
+            granted = client.permissionController.getGrantedPermissions()
             val screenTimeWanted = WireAggregate.SCREEN_TIME in serverState.wantedAggregates
             state.recordScreenTimeWanted(screenTimeWanted)
             state.recordRoutesWanted(serverState.takesRoutes)
             // Types the user has not allowed are left out; the rest syncs.
             val selection = RecordKinds.select(granted, serverState) { RecordKinds.isAvailable(it, client.features) }
-            val plan = plan(
-                kindsAllowed = selection.kinds.isNotEmpty(),
-                backgroundOk = backgroundOk,
-                screenTime = screenTimeWanted && screenTime.granted(),
-                awaitsGrant = awaitsGrant,
-            )
+            val plan = planFor(kindsAllowed = selection.kinds.isNotEmpty(), screenTime = screenTimeWanted && screenTime.granted())
             if (plan.scope == RunScope.NOTHING) return stop(state, pairing.id, plan)
             // Screen time alone: Health Connect is not read in this run.
             val kinds = if (plan.scope == RunScope.ALL) selection.kinds else emptyList()
@@ -165,9 +169,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             // The run can read and has something to read: whatever an earlier
             // run reported is settled. Waiting for the end of the run would
             // leave "No data allowed" on the screen through a whole first import.
-            state.clearError()
-            Notifier.clearProblem(applicationContext)
-            state.recordImportTypes(kinds.map { it.name }.toSet())
+            // A run that ends with a problem of its own settles nothing, or it
+            // would be news every hour.
+            if (plan.error == null) {
+                state.clearError()
+                Notifier.clearProblem(applicationContext)
+            }
+            if (kinds.isNotEmpty()) state.recordImportTypes(kinds.map { it.name }.toSet())
 
             // A first import gets a foreground service while the user started it
             // or the app is in front, so it keeps going when the app is closed
@@ -452,13 +460,35 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         fun awaitsGrant(anyAllowed: Boolean, lastSuccessAt: Long?): Boolean = !anyAllowed && lastSuccessAt == null
 
         /**
-         * Screen time needs neither a Health Connect type nor background
-         * reading, so a user who allowed only usage access still gets it.
+         * Whether Health Connect was read before and nothing is allowed there
+         * any more. Usage access is no Health Connect permission and outlasts
+         * the others, so screen time that still goes out does not make up for it.
          */
-        fun plan(kindsAllowed: Boolean, backgroundOk: Boolean, screenTime: Boolean, awaitsGrant: Boolean = false): RunPlan = when {
+        fun accessLost(anyAllowed: Boolean, healthRead: Boolean): Boolean = !anyAllowed && healthRead
+
+        /**
+         * Screen time needs neither a Health Connect type nor background
+         * reading, so a user who allowed only usage access still gets it. What
+         * is missing beside it is reported all the same; see [accessLost].
+         */
+        fun plan(
+            kindsAllowed: Boolean,
+            backgroundOk: Boolean,
+            screenTime: Boolean,
+            awaitsGrant: Boolean = false,
+            accessLost: Boolean = false,
+        ): RunPlan = when {
             kindsAllowed && backgroundOk -> RunPlan(RunScope.ALL, null)
-            screenTime -> RunPlan(RunScope.SCREEN_TIME_ONLY, if (!backgroundOk && kindsAllowed) SyncError.NO_BACKGROUND else null)
+            screenTime -> RunPlan(
+                RunScope.SCREEN_TIME_ONLY,
+                when {
+                    kindsAllowed -> SyncError.NO_BACKGROUND
+                    accessLost -> SyncError.NO_PERMISSION
+                    else -> null
+                },
+            )
             awaitsGrant -> RunPlan(RunScope.NOTHING, null)
+            accessLost -> RunPlan(RunScope.NOTHING, SyncError.NO_PERMISSION)
             !backgroundOk -> RunPlan(RunScope.NOTHING, SyncError.NO_BACKGROUND)
             else -> RunPlan(RunScope.NOTHING, SyncError.NO_PERMISSION)
         }

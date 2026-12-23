@@ -47,10 +47,22 @@ class BackgroundReliabilityTest {
 
     @Test
     fun `a pause starts after a day without a successful run`() {
-        assertNull(Background.pausedHours(null, now))
-        assertNull(Background.pausedHours(now - 23 * hour - 59 * 60_000L, now))
-        assertEquals(24, Background.pausedHours(now - 24 * hour, now))
-        assertEquals(73, Background.pausedHours(now - 73 * hour - 1, now))
+        assertNull(Background.pausedHours(null, null, now))
+        assertNull(Background.pausedHours(now - 23 * hour - 59 * 60_000L, null, now))
+        assertEquals(24, Background.pausedHours(now - 24 * hour, null, now))
+        assertEquals(73, Background.pausedHours(now - 73 * hour - 1, null, now))
+    }
+
+    @Test
+    fun `runs that started and came to nothing are no pause`() {
+        // Everything was withdrawn by hand on Monday; the hourly run has said so since.
+        val monday = now - 48 * hour
+        assertNull(Background.pausedHours(monday, lastRunAt = now - hour, now))
+        // Android let nothing run for months: the last run was the last sync.
+        val months = now - 120 * 24 * hour
+        assertEquals(120 * 24, Background.pausedHours(months, lastRunAt = months, now))
+        // Runs came to nothing for a while, and then none started any more.
+        assertEquals(48, Background.pausedHours(monday, lastRunAt = now - 30 * hour, now))
     }
 
     @Test

@@ -79,6 +79,31 @@ class ConnectionNoticeTest {
     }
 
     @Test
+    fun `a server that is off at night and has a bad certificate by day is said once`() = runBlocking {
+        val said = (1..24 * 7).filter { h -> fails(if (h % 24 in 8..20) SyncError.CERTIFICATE else SyncError.SERVER_UNREACHABLE, h) }
+        assertEquals("$said", 1, said.size)
+        // It answered in between: silence from here on is a new one.
+        state.recordAnswer()
+        assertFalse(fails(SyncError.CERTIFICATE, 200))
+        assertTrue(fails(SyncError.CERTIFICATE, 201))
+    }
+
+    @Test
+    fun `two missing permissions that take turns are said once each`() = runBlocking {
+        // With everything withdrawn the open app meets the one and the hourly run the other.
+        val said = (1..20).flatMap { h -> listOf(SyncError.NO_BACKGROUND, SyncError.NO_PERMISSION).filter { fails(it, h) } }
+        assertEquals(listOf(SyncError.NO_BACKGROUND, SyncError.NO_PERMISSION), said)
+    }
+
+    @Test
+    fun `a run that never got to the server does not end its silence`() = runBlocking {
+        fails(SyncError.SERVER_UNREACHABLE, 1)
+        fails(SyncError.NO_BACKGROUND, 12)
+        fails(SyncError.HEALTH_CONNECT_OUTDATED, 13)
+        assertTrue(fails(SyncError.SERVER_UNREACHABLE, 26))
+    }
+
+    @Test
     fun `an answer settles what was on the way to the server and nothing else`() = runBlocking {
         fails(SyncError.OFFLINE, 1)
         state.recordAnswer()
@@ -92,6 +117,8 @@ class ConnectionNoticeTest {
     @Test
     fun `a new pairing keeps the settings, drops the old outcome, and an old run says nothing about it`() = runBlocking {
         state.setWifiOnly(true)
+        state.setScreenTimeApps(true)
+        state.recordImportTypes(setOf("WeightRecord"))
         state.putOff("MAKER")
         state.recordSuccess(at = hour, sent = 5, backfillPending = false, dropped = 2)
         fails(SyncError.SERVER, 2)
@@ -107,6 +134,9 @@ class ConnectionNoticeTest {
         assertTrue(s.runs.isEmpty())
         assertTrue(s.backfillPending)
         assertTrue(s.wifiOnly)
+        // App names were allowed to go to the old server.
+        assertFalse(s.screenTimeApps)
+        assertFalse(s.healthRead)
         assertTrue("MAKER" in s.putOff)
         state.setWifiOnly(false)
     }

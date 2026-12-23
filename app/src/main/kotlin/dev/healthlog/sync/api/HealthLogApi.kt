@@ -53,7 +53,11 @@ private fun isCertificateProblem(e: Throwable, depth: Int = 0): Boolean =
         (depth < 10 && (listOfNotNull(e.cause) + e.suppressed).any { isCertificateProblem(it, depth + 1) })
 
 /** The server as the user should recognise it: the host in its ASCII form, and the port when it is not the usual one. */
-fun HttpUrl.hostLabel(): String = if (port == HttpUrl.defaultPort(scheme)) host else "$host:$port"
+fun HttpUrl.hostLabel(): String {
+    // OkHttp leaves out the brackets of an IPv6 address, and a port would read as part of it.
+    val name = if (':' in host) "[$host]" else host
+    return if (port == HttpUrl.defaultPort(scheme)) name else "$name:$port"
+}
 
 class HealthLogApi(
     private val http: OkHttpClient = defaultClient(),

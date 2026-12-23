@@ -1,17 +1,23 @@
 package dev.healthlog.sync
 
+import android.os.Looper
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -32,6 +38,28 @@ class PairExchangeTest {
         }
         assertEquals(old, app.appState.pairingId())
         assertEquals("https://home.example.org/", app.appState.status.first().server)
+    }
+
+    @Test
+    fun `disconnecting drops an attempt that is still at work`() {
+        assumeTrue(BuildConfig.DEBUG)
+        val main = shadowOf(Looper.getMainLooper())
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"data":{"features":[]}}""").setHeadersDelay(500, TimeUnit.MILLISECONDS))
+            app.pair(server.url("/").toString(), "hcp_1")
+            main.idle()
+            assertNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+            assertTrue(app.attempt.value!!.atWork)
+
+            runBlocking { app.disconnect() }
+            // The server answers after that; nobody waits for it any more.
+            repeat(20) {
+                Thread.sleep(50)
+                main.idle()
+                assertNull(app.attempt.value)
+            }
+        }
+        assertFalse(runBlocking { app.appState.status.first() }.paired)
     }
 
     @Test

@@ -22,13 +22,14 @@
     <string name="pair_link_title">Mit diesem Server verbinden?</string>
     <string name="pair_link_text">Deine Gesundheitsdaten gehen dann dorthin.</string>
     <string name="pair_link_replaces">Das ersetzt die Verbindung zu %1$s.</string>
+    <string name="pair_link_same_server">Dieses Handy ist dort schon verbunden. Die neue Verbindung ersetzt die alte, und deine Gesundheitsdaten gehen an das Konto, von dem der Code stammt.</string>
 
     <string name="status_synced">Synchronisiert</string>
     <string name="status_never">Noch nicht synchronisiert</string>
     <string name="status_never_text">Der erste Abgleich startet gleich.</string>
     <string name="status_running">Synchronisierung läuft</string>
     <string name="status_running_text">Sucht nach neuen Daten.</string>
-    <string name="status_starting">Startet gleich.</string>
+    <string name="status_starting">Synchronisierung startet gleich</string>
     <string name="status_waits_wifi">Wartet auf WLAN</string>
     <string name="status_waits_wifi_text">„Nur über WLAN“ ist eingeschaltet.</string>
     <string name="status_retry">Das Netz war weg</string>
@@ -62,7 +63,7 @@
     <string name="battery_vendor_help">Hersteller-Tipps</string>
     <string name="battery_open">Einstellungen</string>
 
-    <string name="status_last_sync">Zuletzt: %1$s</string>
+    <string name="status_last_sync">Letzter Abgleich: %1$s</string>
     <string name="wifi_only">Nur über WLAN</string>
     <plurals name="paused_hours">
         <item quantity="one">%1$d Stunde kein Abgleich</item>
@@ -76,14 +77,15 @@
     <string name="hold_blocked">Android stoppt die App im Hintergrund.</string>
     <string name="hold_rare_title">Selten gestartet</string>
     <string name="hold_rare">Android startet die App nur etwa einmal am Tag.</string>
-    <string name="hold_samsung_title">Schlafende Apps</string>
-    <string name="hold_samsung">Samsung stoppt Apps, die du länger nicht öffnest, außer sie stehen auf der Liste „Nie schlafende Apps“.</string>
+    <!-- The names are Samsung's own: samsung.com/de/support/mobile-devices/hintergrundnutzung-von-apps -->
+    <string name="hold_samsung_title">Apps im Standby</string>
+    <string name="hold_samsung">Samsung stoppt Apps, die du länger nicht öffnest, außer sie stehen auf der Liste „Apps, die nie im Standby sind“.</string>
     <string name="hold_unused_title">Ungenutzte Apps</string>
     <string name="hold_unused">Android pausiert Apps, die du monatelang nicht öffnest. Der Schalter dafür ist in der App-Info.</string>
     <string name="vendor_xiaomi">Xiaomi startet die App nur mit Autostart.</string>
     <string name="fix_allow">Erlauben</string>
     <string name="fix_app_info">App-Info</string>
-    <string name="fix_never_sleeping">Nie schlafende Apps</string>
+    <string name="fix_never_sleeping">Nie im Standby</string>
     <string name="fix_autostart">Autostart</string>
     <string name="later">Später</string>
 

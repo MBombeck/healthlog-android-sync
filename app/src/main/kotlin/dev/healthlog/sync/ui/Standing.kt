@@ -40,7 +40,10 @@ sealed interface Standing {
     companion object {
         fun of(s: Status, perms: PermissionSummary, work: Work, net: Net): Standing {
             val code = s.lastError
-            val nothingAllowed = perms.checked && perms.grantedTypes == 0 && !(perms.usageAccess && s.screenTimeWanted)
+            val anyType = perms.grantedTypes > 0
+            // Screen time alone will do for a user who never chose more.
+            val screenTime = perms.usageAccess && s.screenTimeWanted
+            val nothingAllowed = perms.checked && !anyType && (!screenTime || SyncWorker.accessLost(anyType, s.healthRead))
             val needsUser = code in SyncError.needsUser
             return when {
                 // Never allowed anything since pairing is a step to take; taken back later is a

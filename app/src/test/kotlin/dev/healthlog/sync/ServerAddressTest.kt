@@ -2,6 +2,7 @@ package dev.healthlog.sync
 
 import dev.healthlog.sync.api.ApiException
 import dev.healthlog.sync.api.HealthLogApi
+import dev.healthlog.sync.api.hostLabel
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -28,6 +29,15 @@ class ServerAddressTest {
         // The first letter is Cyrillic.
         assertEquals("xn--pple-43d.example", host("https://аpple.example"))
         assertEquals("healthlog.example.org", host("https://healthlog.example.org:8443/hl/"))
+    }
+
+    @Test
+    fun `the label names host and port, an IPv6 address in its brackets`() {
+        fun label(input: String) = HealthLogApi.parseServer(input, allowHttp = false)?.hostLabel()
+        assertEquals("healthlog.example.org", label("https://healthlog.example.org:443/hl"))
+        assertEquals("healthlog.example.org:8443", label("https://healthlog.example.org:8443"))
+        assertEquals("[fd00::1]:8443", label("https://[fd00::1]:8443"))
+        assertEquals("[fd00::1]", label("https://[fd00::1]"))
     }
 
     @Test

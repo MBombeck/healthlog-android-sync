@@ -43,6 +43,16 @@ class StatusStateTest {
     }
 
     @Test
+    fun `the app asks for notifications once, and once more after the permission was there and went`() = runBlocking {
+        state.notificationsAllowed()
+        assertTrue(state.firstNotificationAsk())
+        assertFalse(state.firstNotificationAsk())
+        state.notificationsAllowed()
+        assertTrue(state.firstNotificationAsk())
+        assertFalse(state.firstNotificationAsk())
+    }
+
+    @Test
     fun `a background hint stays put off`() = runBlocking {
         state.putOff("MAKER")
         state.putOff("UNUSED")

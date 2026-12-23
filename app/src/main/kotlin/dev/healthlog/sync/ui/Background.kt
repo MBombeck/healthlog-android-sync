@@ -125,10 +125,16 @@ object Background {
         else -> Hold.OPTIMISED
     }
 
-    /** Whole hours since the last successful run, from [PAUSE_AFTER_HOURS] on; null before or without one. */
-    fun pausedHours(lastSuccessAt: Long?, now: Long): Int? {
-        if (lastSuccessAt == null) return null
-        val hours = (now - lastSuccessAt) / 3_600_000L
+    /**
+     * Whole hours since the last successful run, from [PAUSE_AFTER_HOURS] on;
+     * null before or without one. Also null when an hourly run started since
+     * ([lastRunAt]) and only came to nothing: the phone does let the app run,
+     * and what stopped it was said by that run.
+     */
+    fun pausedHours(lastSuccessAt: Long?, lastRunAt: Long?, now: Long): Int? {
+        fun hoursSince(at: Long) = (now - at) / 3_600_000L
+        if (lastSuccessAt == null || (lastRunAt != null && hoursSince(lastRunAt) < PAUSE_AFTER_HOURS)) return null
+        val hours = hoursSince(lastSuccessAt)
         return if (hours >= PAUSE_AFTER_HOURS) hours.coerceAtMost(Int.MAX_VALUE.toLong()).toInt() else null
     }
 

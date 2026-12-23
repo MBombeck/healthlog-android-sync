@@ -2,6 +2,8 @@ package dev.healthlog.sync.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.PreviewLightDark
+import androidx.compose.ui.tooling.preview.PreviewParameter
+import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import dev.healthlog.sync.Status
 import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.SyncError
@@ -139,43 +141,15 @@ object Samples {
         },
         ScreenSample("33-background-samsung") { Paired(p = granted.copy(vendorFix = Fix.NEVER_SLEEPING)) },
         ScreenSample("34-background-unused") { Paired(p = granted.copy(hibernates = true)) },
+        ScreenSample("35-status-starting") { Paired(hoursAgo, work = Work(queued = true, startsNow = true)) },
+        ScreenSample("36-pair-link-same-server") { Paired(top = { Link(replaces = SERVER) }) },
     )
 }
 
-@Composable
-private fun Show(name: String) = HealthLogTheme { Samples.all.single { it.name == name }.content() }
+private class EverySample : PreviewParameterProvider<ScreenSample> {
+    override val values = Samples.all.asSequence()
+}
 
-@PreviewLightDark @Composable private fun PairScan() = Show("01-pair-scan")
-@PreviewLightDark @Composable private fun PairTyped() = Show("02-pair-typed")
-@PreviewLightDark @Composable private fun PairRestored() = Show("03-pair-restored")
-@PreviewLightDark @Composable private fun PairNotOffered() = Show("04-pair-not-offered")
-@PreviewLightDark @Composable private fun StatusSynced() = Show("05-status-synced")
-@PreviewLightDark @Composable private fun StatusFirstImport() = Show("06-status-first-import")
-@PreviewLightDark @Composable private fun StatusOffline() = Show("07-status-offline")
-@PreviewLightDark @Composable private fun StatusBattery() = Show("08-status-battery")
-@PreviewLightDark @Composable private fun AccessPartial() = Show("09-access-partial")
-@PreviewLightDark @Composable private fun AccessBackgroundHistoryOff() = Show("10-access-background-history-off")
-@PreviewLightDark @Composable private fun ErrorTokenRevoked() = Show("11-error-token-revoked")
-@PreviewLightDark @Composable private fun ErrorAppTooOld() = Show("12-error-app-too-old")
-@PreviewLightDark @Composable private fun ErrorHealthConnectMissing() = Show("13-error-health-connect-missing")
-@PreviewLightDark @Composable private fun DisconnectConfirm() = Show("14-disconnect-confirm")
-@PreviewLightDark @Composable private fun Privacy() = Show("15-privacy")
-@PreviewLightDark @Composable private fun ErrorHealthConnectOutdated() = Show("16-error-health-connect-outdated")
-@PreviewLightDark @Composable private fun ErrorHealthConnectUnsupported() = Show("17-error-health-connect-unsupported")
-@PreviewLightDark @Composable private fun StatusSyncing() = Show("18-status-syncing")
-@PreviewLightDark @Composable private fun StatusPausedSamsung() = Show("19-status-paused-samsung")
-@PreviewLightDark @Composable private fun StatusRarelyStarted() = Show("20-status-rarely-started")
-@PreviewLightDark @Composable private fun ScreenTimeOff() = Show("21-screen-time-off")
-@PreviewLightDark @Composable private fun ScreenTimeOn() = Show("22-screen-time-on")
-@PreviewLightDark @Composable private fun RoutesToAllow() = Show("23-routes-to-allow")
-@PreviewLightDark @Composable private fun PairLink() = Show("24-pair-link")
-@PreviewLightDark @Composable private fun PairLinkCertificate() = Show("25-pair-link-certificate")
-@PreviewLightDark @Composable private fun PairLinkWhileConnected() = Show("26-pair-link-while-connected")
-@PreviewLightDark @Composable private fun StatusChooseData() = Show("27-status-choose-data")
-@PreviewLightDark @Composable private fun ErrorPermissionsGone() = Show("28-error-permissions-gone")
-@PreviewLightDark @Composable private fun ErrorServerUnreachable() = Show("29-error-server-unreachable")
-@PreviewLightDark @Composable private fun ErrorCertificate() = Show("30-error-certificate")
-@PreviewLightDark @Composable private fun StatusWaitsForWifi() = Show("31-status-waits-for-wifi")
-@PreviewLightDark @Composable private fun StatusNextTry() = Show("32-status-next-try")
-@PreviewLightDark @Composable private fun BackgroundSamsung() = Show("33-background-samsung")
-@PreviewLightDark @Composable private fun BackgroundUnused() = Show("34-background-unused")
+@PreviewLightDark
+@Composable
+private fun Screens(@PreviewParameter(EverySample::class) sample: ScreenSample) = HealthLogTheme { sample.content() }

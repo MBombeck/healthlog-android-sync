@@ -33,7 +33,7 @@ Run it on a real phone on Android 13 or older (or an emulator with a Google Play
 9. Tap "Sync now" after allowing everything. Expected: the first import starts with its notification and works through the full history, not only the last 30 days. While it runs, the status says "Syncing" and the count of finished data types moves. After a few minutes the last week is on the server for every type, heart rate included, while older data is still arriving. At the end, check on the server that the oldest entries are older than 30 days, and that a workout with heart rate every second is complete (no "refused" line in the status).
 10. Close the app and leave the phone for a few hours on the charger, then a day off the charger. Expected: the status shows recent syncs without opening the app. Note the maker's battery setting (on Samsung: Settings, Apps, HealthLog Sync, Battery, Unrestricted) and whether it mattered.
 11. Notifications: on 13 the app asks once for permission; on 9 to 12 it does not ask, and a problem notification (for example after revoking all access in Health Connect and waiting for a background run) still arrives.
-12. Disconnect in the app, pair again. Expected: the first import runs again from the start.
+12. Disconnect in the app, pair again. Expected: the first import runs again from the start. Then scan a new code of the same server. Expected: the card says that the phone is already connected there and that the code decides whose account gets the data. Tap "Cancel".
 13. Switch on "Only on Wi-Fi", turn Wi-Fi off, tap "Sync now". Expected: "Waiting for Wi-Fi". Switch the setting off again. Expected: the waiting run starts at once.
 14. Stop the server and tap "Sync now". Expected: "Server not reachable" with the time of the last sync, not "Synced".
 
@@ -41,7 +41,7 @@ Run it on a real phone on Android 13 or older (or an emulator with a Google Play
 
 15. With the battery exemption given, the background card says "Unused apps". Tap "App info", switch the pause for unused apps off, return. Expected: the card is gone.
 16. Leave it on and hibernate the app from a computer: `adb shell device_config put permissions auto_revoke_unused_threshold_millis2 1000`, then run the permission controller's job (`adb shell cmd jobscheduler run -u 0 -f com.google.android.permissioncontroller 2`), then `adb shell cmd app_hibernation get-state dev.healthlog.sync`. Open the app. Expected: if the Health Connect permissions went, "No data allowed" with the button to them, before any run has ended. When the last sync is more than a day old, the card below says why and leads to App info, also after an earlier "Later". Note how many permissions are left. Delete the threshold afterwards (`adb shell device_config delete permissions auto_revoke_unused_threshold_millis2`).
-17. On a Samsung phone, tap "Never sleeping apps". Expected: that very list opens. Return: the card is gone. If the battery page or the app info opened instead, the card stays; please report the One UI version.
+17. On a Samsung phone, tap "Never sleeping apps" (in German "Nie im Standby"). Expected: that very list opens. Return: the card is gone. If the battery page or the app info opened instead, the card stays; please report the One UI version.
 
 ### Report
 

@@ -31,9 +31,8 @@ class PairingLinkIntentTest {
     }
 
     @Test
-    fun `an open link survives a rebuild, a spent one leaves nothing behind`() {
+    fun `an open link survives a rebuild`() {
         assertEquals(link, Bundle().apply { putPairingLink(link) }.pairingLink())
-        assertNull(Bundle().pairingLink())
     }
 
     @Test

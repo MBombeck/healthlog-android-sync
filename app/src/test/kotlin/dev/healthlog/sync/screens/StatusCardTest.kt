@@ -128,6 +128,13 @@ class StatusCardTest {
         assertEquals(1, opened)
     }
 
+    @Test
+    fun `a run that has yet to start does not read as one at work`() {
+        show(hoursAgo, work = Work(queued = true, startsNow = true))
+        compose.onNodeWithText("Sync starts in a moment").assertExists()
+        compose.onNodeWithText("Syncing").assertDoesNotExist()
+    }
+
     private val monthsAgo = hoursAgo.copy(lastSuccessAt = System.currentTimeMillis() - 120 * 24 * 3_600_000L)
 
     @Test

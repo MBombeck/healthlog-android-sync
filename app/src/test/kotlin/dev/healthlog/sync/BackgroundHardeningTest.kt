@@ -13,6 +13,8 @@ import dev.healthlog.sync.sync.Ask
 import dev.healthlog.sync.sync.Batch
 import dev.healthlog.sync.sync.InMemorySyncStore
 import dev.healthlog.sync.sync.RefusalBrake
+import dev.healthlog.sync.sync.RunPlan
+import dev.healthlog.sync.sync.RunScope
 import dev.healthlog.sync.sync.ScopedSyncStore
 import dev.healthlog.sync.sync.Setback
 import dev.healthlog.sync.sync.SyncWorker
@@ -130,13 +132,13 @@ class BackgroundHardeningTest {
 
     @Test
     fun `a problem only the user can fix notifies once until a run succeeds`() {
-        assertTrue(SyncError.shouldNotify(SyncError.UNAUTHORIZED, lastNotified = null))
-        assertFalse(SyncError.shouldNotify(SyncError.UNAUTHORIZED, lastNotified = SyncError.UNAUTHORIZED))
-        assertTrue(SyncError.shouldNotify(SyncError.NO_PERMISSION, lastNotified = SyncError.UNAUTHORIZED))
+        assertTrue(SyncError.shouldNotify(SyncError.UNAUTHORIZED, notified = emptySet()))
+        assertFalse(SyncError.shouldNotify(SyncError.UNAUTHORIZED, notified = setOf(SyncError.UNAUTHORIZED)))
+        assertTrue(SyncError.shouldNotify(SyncError.NO_PERMISSION, notified = setOf(SyncError.UNAUTHORIZED)))
         // Things the app retries on its own never notify.
-        assertFalse(SyncError.shouldNotify(SyncError.OFFLINE, lastNotified = null))
-        assertFalse(SyncError.shouldNotify(SyncError.SERVER, lastNotified = null))
-        assertFalse(SyncError.shouldNotify(SyncError.RATE_LIMITED, lastNotified = null))
+        assertFalse(SyncError.shouldNotify(SyncError.OFFLINE, notified = emptySet()))
+        assertFalse(SyncError.shouldNotify(SyncError.SERVER, notified = emptySet()))
+        assertFalse(SyncError.shouldNotify(SyncError.RATE_LIMITED, notified = emptySet()))
     }
 
     @Test
@@ -210,8 +212,7 @@ class BackgroundHardeningTest {
 
     @Test
     fun `a Health Connect that does not answer is waited out without a notification`() {
-        assertFalse(SyncError.shouldNotify(SyncError.HEALTH_CONNECT_BUSY, lastNotified = null))
-        assertTrue(SyncError.HEALTH_CONNECT_BUSY in SyncError.transient)
+        assertFalse(SyncError.shouldNotify(SyncError.HEALTH_CONNECT_BUSY, notified = emptySet()))
     }
 
     @Test
@@ -282,6 +283,23 @@ class BackgroundHardeningTest {
             dev.healthlog.sync.sync.RunScope.SCREEN_TIME_ONLY,
             worker.plan(kindsAllowed = false, backgroundOk = true, screenTime = true, awaitsGrant = true).scope,
         )
+    }
+
+    @Test
+    fun `when all health data was withdrawn every run says so, and screen time still goes out`() {
+        assertFalse(SyncWorker.accessLost(anyAllowed = false, healthRead = false))
+        assertFalse(SyncWorker.accessLost(anyAllowed = true, healthRead = true))
+        assertTrue(SyncWorker.accessLost(anyAllowed = false, healthRead = true))
+        for (backgroundOk in listOf(true, false)) {
+            assertEquals(
+                RunPlan(RunScope.SCREEN_TIME_ONLY, SyncError.NO_PERMISSION),
+                SyncWorker.plan(kindsAllowed = false, backgroundOk = backgroundOk, screenTime = true, accessLost = true),
+            )
+            assertEquals(
+                RunPlan(RunScope.NOTHING, SyncError.NO_PERMISSION),
+                SyncWorker.plan(kindsAllowed = false, backgroundOk = backgroundOk, screenTime = false, accessLost = true),
+            )
+        }
     }
 
     @Test

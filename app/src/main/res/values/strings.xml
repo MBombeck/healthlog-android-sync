@@ -26,6 +26,8 @@
     <string name="pair_link_title">Connect to this server?</string>
     <string name="pair_link_text">Your health data will go there.</string>
     <string name="pair_link_replaces">This replaces the connection to %1$s.</string>
+    <!-- The link is for the server the phone is connected to, perhaps for another account there -->
+    <string name="pair_link_same_server">This phone is already connected there. A new connection replaces the old one, and your health data goes to the account the code is from.</string>
 
     <!-- Status -->
     <string name="status_synced">Synced</string>
@@ -33,7 +35,7 @@
     <string name="status_never_text">The first sync starts in a moment.</string>
     <string name="status_running">Syncing</string>
     <string name="status_running_text">Checking for new data.</string>
-    <string name="status_starting">Starts in a moment.</string>
+    <string name="status_starting">Sync starts in a moment</string>
     <string name="status_waits_wifi">Waiting for Wi-Fi</string>
     <string name="status_waits_wifi_text">\"Only on Wi-Fi\" is switched on.</string>
     <string name="status_retry">The network was gone</string>

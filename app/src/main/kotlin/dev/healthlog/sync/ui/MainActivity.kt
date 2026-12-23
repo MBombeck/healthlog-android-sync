@@ -276,7 +276,7 @@ class MainActivity : ComponentActivity() {
             val status = app.appState.status.first()
             if (!status.paired) return@launch
             // Read before the sync on opening can move it.
-            pausedHours.value = Background.pausedHours(status.lastSuccessAt, System.currentTimeMillis())
+            pausedHours.value = Background.pausedHours(status.lastSuccessAt, status.lastRunAt, System.currentTimeMillis())
             // Re-enqueue in case an update or a force stop dropped the schedule,
             // and use the moment in front for a sync.
             SyncWorker.schedulePeriodic(this@MainActivity)
@@ -290,7 +290,10 @@ class MainActivity : ComponentActivity() {
     private suspend fun askForNotificationsOnce() {
         // Before Android 13 notifications need no runtime permission.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            app.appState.notificationsAllowed()
+            return
+        }
         if (app.appState.firstNotificationAsk()) requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 

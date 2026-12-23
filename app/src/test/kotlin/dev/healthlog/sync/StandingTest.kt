@@ -108,8 +108,15 @@ class StandingTest {
         assertEquals(Standing.Problem(SyncError.NO_PERMISSION), standing(perms = none))
         // Not asked Health Connect yet: nothing is claimed.
         assertEquals(Standing.Idle, standing(perms = PermissionSummary()))
-        // Screen time alone is enough.
-        assertEquals(Standing.Idle, standing(perms = none.copy(usageAccess = true), s = synced.copy(screenTimeWanted = true)))
+    }
+
+    @Test
+    fun `screen time alone is enough for who never chose more, and hides no health data that was withdrawn`() {
+        val screenTime = none.copy(usageAccess = true)
+        val s = synced.copy(screenTimeWanted = true)
+        assertEquals(Standing.Idle, standing(perms = screenTime, s = s))
+        assertEquals(Standing.Problem(SyncError.NO_PERMISSION), standing(perms = screenTime, s = s.copy(healthRead = true)))
+        assertEquals(Standing.Idle, standing(perms = screenTime.copy(grantedTypes = 1), s = s.copy(healthRead = true)))
     }
 
     @Test

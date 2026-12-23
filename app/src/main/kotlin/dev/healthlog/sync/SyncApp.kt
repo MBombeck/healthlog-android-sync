@@ -17,6 +17,8 @@ import dev.healthlog.sync.sync.TypeProgress
 import dev.healthlog.sync.sync.SyncEngine
 import dev.healthlog.sync.sync.SyncStore
 import dev.healthlog.sync.sync.SyncWorker
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +27,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 
 /** The few shared objects, created once. No DI framework needed at this size. */
@@ -99,6 +103,10 @@ class SyncApp : Application() {
     private val scope = MainScope()
     private val attempts = MutableStateFlow<PairAttempt?>(null)
     val attempt: StateFlow<PairAttempt?> = attempts.asStateFlow()
+    private var pairing: Job? = null
+
+    /** Storing a pairing and forgetting one take several steps each, and never mix. */
+    private val storing = Mutex()
 
     /**
      * Pairs with a server, one at a time. This belongs to the app and not to
@@ -109,7 +117,7 @@ class SyncApp : Application() {
     fun pair(server: String, code: String) {
         if (attempts.value?.atWork == true) return
         attempts.value = PairAttempt(server, code)
-        scope.launch { attempts.value = PairAttempt(server, code, exchange(server, code)) }
+        pairing = scope.launch { attempts.value = PairAttempt(server, code, exchange(server, code)) }
     }
 
     /** The screen has dealt with the last answer. An attempt at work stays. */
@@ -137,20 +145,24 @@ class SyncApp : Application() {
                 if (e.code != 409) throw e
                 api.pair(server, request(appState.renewInstallId()))
             }
-            // First, because the keystore can fail: until here the old connection is untouched.
-            val sealed = TokenVault.encrypt(response.token)
-            // A run of the previous pairing must not carry on under the new one.
-            SyncWorker.cancelAll(this)
-            syncStore.clear()
-            sharedRoutes.clear()
-            appState.savePairing(server.toString(), sealed)
-            Notifier.clearProblem(this)
-            SyncWorker.schedulePeriodic(this)
-            // Expedited, so the first import gets going even if the user
-            // leaves the app right after connecting. When nothing is allowed
-            // in Health Connect yet, the run ends at once and says nothing.
-            SyncWorker.syncNow(this, expedited = true)
+            storing.withLock {
+                // First, because the keystore can fail: until here the old connection is untouched.
+                val sealed = TokenVault.encrypt(response.token)
+                // A run of the previous pairing must not carry on under the new one.
+                SyncWorker.cancelAll(this)
+                syncStore.clear()
+                sharedRoutes.clear()
+                appState.savePairing(server.toString(), sealed)
+                Notifier.clearProblem(this)
+                SyncWorker.schedulePeriodic(this)
+                // Expedited, so the first import gets going even if the user
+                // leaves the app right after connecting. When nothing is allowed
+                // in Health Connect yet, the run ends at once and says nothing.
+                SyncWorker.syncNow(this, expedited = true)
+            }
             PairResult.Ok
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: ApiException.Unauthorized) {
             PairResult.CodeInvalid
         } catch (e: ApiException.Failed) {
@@ -165,10 +177,15 @@ class SyncApp : Application() {
         }
     }
 
+    /** Forgets the connection, and drops an attempt at another one that is still at work: it must not bring the phone back. */
     suspend fun disconnect() {
-        SyncWorker.cancelAll(this)
-        syncStore.clear()
-        sharedRoutes.clear()
-        appState.clear()
+        pairing?.cancel()
+        attempts.value = null
+        storing.withLock {
+            SyncWorker.cancelAll(this)
+            syncStore.clear()
+            sharedRoutes.clear()
+            appState.clear()
+        }
     }
 }

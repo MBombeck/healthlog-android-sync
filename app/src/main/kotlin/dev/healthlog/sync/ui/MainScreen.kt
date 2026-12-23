@@ -205,11 +205,12 @@ fun LinkCard(
             CardTitle(stringResource(R.string.pair_link_title))
             Text(host, style = MaterialTheme.typography.titleMedium, color = HL.colors.ink)
             Text(
-                listOfNotNull(
-                    stringResource(R.string.pair_link_text),
-                    // Connecting again to the same server replaces nothing the user would miss.
-                    replaces?.let(::hostOf)?.takeIf { it != host }?.let { stringResource(R.string.pair_link_replaces, it) },
-                ).joinToString(" "),
+                when (val old = replaces?.let(::hostOf)) {
+                    null -> stringResource(R.string.pair_link_text)
+                    // The code may be from another account there, and only the server knows.
+                    host -> stringResource(R.string.pair_link_same_server)
+                    else -> stringResource(R.string.pair_link_text) + " " + stringResource(R.string.pair_link_replaces, old)
+                },
                 style = MaterialTheme.typography.bodyLarge,
                 color = HL.colors.textSecondary,
             )
@@ -420,7 +421,7 @@ private fun StatusCard(s: Status, standing: Standing, actions: MainActions, now:
                 stringResource(R.string.status_running),
                 stringResource(if (s.backfillPending) R.string.status_backfill_text else R.string.status_running_text),
             )
-            Standing.Starting -> CardTitle(stringResource(R.string.status_running), stringResource(R.string.status_starting))
+            Standing.Starting -> CardTitle(stringResource(R.string.status_starting))
             Standing.WaitsForNetwork -> CardTitle(stringResource(R.string.error_offline_title), stringResource(R.string.error_offline))
             Standing.WaitsForWifi -> CardTitle(stringResource(R.string.status_waits_wifi), stringResource(R.string.status_waits_wifi_text))
             is Standing.Retries -> CardTitle(

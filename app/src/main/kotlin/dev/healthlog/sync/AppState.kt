@@ -55,6 +55,10 @@ data class Status(
     val sources: Map<String, SourceSeen> = emptyMap(),
     /** Background hints the user has dealt with or put off; names of [dev.healthlog.sync.ui.Hold]. */
     val putOff: Set<String> = emptySet(),
+    /** A run of this pairing has read Health Connect. With nothing allowed any more, that access was lost. */
+    val healthRead: Boolean = false,
+    /** When Android last let an hourly run start on its own, whatever came of it. */
+    val lastRunAt: Long? = null,
 )
 
 /** See [AppState.importScope]. */
@@ -108,7 +112,11 @@ object SyncError {
         APP_TOO_OLD, RESTORED,
     )
 
-    /** The server gave the app no answer. How long that lasts decides about a notification. */
+    /**
+     * The server gave the app no answer. How long that lasts decides about a
+     * notification, and for that the two are one problem: a server that is off
+     * at night and has a bad certificate by day is said once.
+     */
     val noAnswer = setOf(SERVER_UNREACHABLE, CERTIFICATE)
 
     /** A certificate does not mend itself, but a hotel's Wi-Fi can fake a bad one for a while. */
@@ -117,16 +125,20 @@ object SyncError {
     /** Most outages are over within a day. */
     private const val UNREACHABLE_AFTER_MS = 24 * 3_600_000L
 
+    /** The server answered the call, with an error. */
+    private val answers = setOf(UNAUTHORIZED, APP_TOO_OLD, SERVER, SERVER_REFUSED)
+
     /**
-     * Whether [code] deserves a notification, given the code the last one was
-     * about. One per problem: a run that hits the same problem again stays quiet,
-     * and a run that gets past it resets it. A server that gives no answer is
-     * said once it has been silent for long enough, [silentSince] the first run
-     * that met it; see [silence].
+     * Whether [code] deserves a notification, given the codes that were
+     * [notified] since a run last got past its problems. One per problem, also
+     * when two of them take turns. A server that gives no answer is said once
+     * it has been silent for long enough, [silentSince] the first run that met
+     * it; see [silence].
      */
-    fun shouldNotify(code: String, lastNotified: String?, silentSince: Long? = null, now: Long = 0): Boolean {
+    fun shouldNotify(code: String, notified: Set<String>, silentSince: Long? = null, now: Long = 0): Boolean {
         val silent = if (silentSince == null) 0L else now - silentSince
-        return code != lastNotified && when (code) {
+        val told = if (code in noAnswer) notified.any { it in noAnswer } else code in notified
+        return !told && when (code) {
             CERTIFICATE -> silent >= CERTIFICATE_AFTER_MS
             SERVER_UNREACHABLE -> silent >= UNREACHABLE_AFTER_MS
             else -> code in needsUser
@@ -137,13 +149,14 @@ object SyncError {
      * Since when the server has been silent, after a run that ended with
      * [code]. Counted from the first run without an answer and not from the
      * last sync, because a phone that was off for a week knows nothing about
-     * the server. A run that had no network, or stopped at Health Connect,
-     * learns nothing new about it; every other outcome ends the silence.
+     * the server. Any answer ends the silence, see also [AppState.recordAnswer].
+     * A run that had no network, or stopped at Health Connect or at a missing
+     * permission, learns nothing new about the server.
      */
     fun silence(code: String, since: Long?, now: Long): Long? = when (code) {
         in noAnswer -> since ?: now
-        OFFLINE, HEALTH_CONNECT_BUSY, RATE_LIMITED -> since
-        else -> null
+        in answers -> null
+        else -> since
     }
 
     /** The code for a call that got no whole answer. Decided when it fails: later the network may be another one. */
@@ -201,7 +214,7 @@ class AppState(private val context: Context) {
         val backfillDone = intPreferencesKey("backfill_done")
         val backfillTotal = intPreferencesKey("backfill_total")
         val pairingId = stringPreferencesKey("pairing_id")
-        val lastNotified = stringPreferencesKey("last_notified")
+        val notified = stringSetPreferencesKey("notified")
         val silentSince = longPreferencesKey("silent_since")
         val askedNotifications = intPreferencesKey("asked_notifications")
         val toldMissing = stringSetPreferencesKey("told_missing")
@@ -215,6 +228,7 @@ class AppState(private val context: Context) {
         val runs = stringPreferencesKey("runs")
         val sources = stringPreferencesKey("sources")
         val putOff = stringSetPreferencesKey("put_off")
+        val lastRunAt = longPreferencesKey("last_run_at")
     }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -249,12 +263,14 @@ class AppState(private val context: Context) {
         runs = runs(p),
         sources = sources(p),
         putOff = p[Keys.putOff].orEmpty(),
+        healthRead = !p[Keys.importTypes].isNullOrEmpty(),
+        lastRunAt = p[Keys.lastRunAt],
     )
 
     /**
-     * The pairing that scopes the per-type progress, and the types the last
-     * run read, which are the rows of the first-import list. A type the user
-     * revoked since drops out of it with the next run.
+     * The pairing that scopes the per-type progress, and the types that were
+     * read last, which are the rows of the first-import list. A type the user
+     * revoked since drops out of it with the next run that reads any.
      */
     val importScope: Flow<ImportScope> = context.appDataStore.data.map {
         ImportScope(it[Keys.pairingId], it[Keys.importTypes].orEmpty())
@@ -315,11 +331,12 @@ class AppState(private val context: Context) {
     suspend fun savePairing(server: String, sealedToken: String): String {
         val id = UUID.randomUUID().toString()
         context.appDataStore.edit {
-            // What the last pairing reached says nothing about this one; the
-            // user's own settings stay.
+            // What the last pairing reached says nothing about this one. What
+            // the user set for this phone stays; sending app names was a yes
+            // to the old connection and is asked again.
             it.keepOnly(
-                Keys.installId, Keys.askedNotifications, Keys.wifiOnly, Keys.screenTimeApps,
-                Keys.standbyBucket, Keys.putOff,
+                Keys.installId, Keys.askedNotifications, Keys.wifiOnly,
+                Keys.standbyBucket, Keys.lastRunAt, Keys.putOff,
             )
             it[Keys.server] = server
             it[Keys.sealedToken] = sealedToken
@@ -373,7 +390,11 @@ class AppState(private val context: Context) {
         return claim
     }
 
-    /** True the first time only: the app asks for the notification permission once. */
+    /**
+     * True the first time only: the app asks for the notification permission
+     * once, and once more when it was there and is gone, because Android takes
+     * it back with the others; see [notificationsAllowed].
+     */
     suspend fun firstNotificationAsk(): Boolean {
         var first = false
         context.appDataStore.edit {
@@ -381,6 +402,11 @@ class AppState(private val context: Context) {
             it[Keys.askedNotifications] = 1
         }
         return first
+    }
+
+    /** The notification permission is there. */
+    suspend fun notificationsAllowed() {
+        context.appDataStore.edit { it.remove(Keys.askedNotifications) }
     }
 
     /**
@@ -395,16 +421,21 @@ class AppState(private val context: Context) {
             if (it[Keys.pairingId] != pairingId) return@edit
             val since = SyncError.silence(code, it[Keys.silentSince], now)
             if (since == null) it.remove(Keys.silentSince) else it[Keys.silentSince] = since
-            notify = SyncError.shouldNotify(code, it[Keys.lastNotified], since, now)
-            if (notify) it[Keys.lastNotified] = code
+            val notified = it[Keys.notified].orEmpty()
+            notify = SyncError.shouldNotify(code, notified, since, now)
+            if (notify) it[Keys.notified] = notified + code
             it[Keys.lastError] = code
         }
         return notify
     }
 
-    /** The server answered: what earlier runs met on the way to it is over. */
+    /** The server answered: what earlier runs met on the way to it is over, whatever else this run finds. */
     suspend fun recordAnswer() {
-        context.appDataStore.edit { if (it[Keys.lastError] in SyncError.transient) it.settle() }
+        context.appDataStore.edit {
+            it.remove(Keys.silentSince)
+            it[Keys.notified] = it[Keys.notified].orEmpty() - SyncError.noAnswer
+            if (it[Keys.lastError] in SyncError.transient) it.remove(Keys.lastError)
+        }
     }
 
     suspend fun lastError(): String? = context.appDataStore.data.first()[Keys.lastError]
@@ -420,7 +451,7 @@ class AppState(private val context: Context) {
 
     private fun MutablePreferences.settle() {
         remove(Keys.lastError)
-        remove(Keys.lastNotified)
+        remove(Keys.notified)
         remove(Keys.silentSince)
     }
 
@@ -439,11 +470,15 @@ class AppState(private val context: Context) {
     }
 
     /**
-     * Written by hourly runs only. Opening the app moves it to the active
-     * bucket, so the app itself, in front, would always read the best one.
+     * Written by hourly runs while the app is not in front. Opening it moves
+     * it to the active bucket and lets a run start that is long overdue, so
+     * with the app in front neither says anything about the background.
      */
-    suspend fun recordStandbyBucket(bucket: Int) {
-        context.appDataStore.edit { it[Keys.standbyBucket] = bucket }
+    suspend fun recordBackgroundRun(bucket: Int, at: Long = System.currentTimeMillis()) {
+        context.appDataStore.edit {
+            it[Keys.standbyBucket] = bucket
+            it[Keys.lastRunAt] = at
+        }
     }
 
     suspend fun screenTimeApps(): Boolean = context.appDataStore.data.first()[Keys.screenTimeApps] == 1
@@ -465,7 +500,7 @@ class AppState(private val context: Context) {
         context.appDataStore.edit { it[Keys.routesWanted] = if (wanted) 1 else 0 }
     }
 
-    /** The types a run reads, written when it starts; see [importScope]. */
+    /** The types a run reads, written when it starts to read them; see [importScope] and [Status.healthRead]. */
     suspend fun recordImportTypes(types: Set<String>) {
         context.appDataStore.edit { it[Keys.importTypes] = types }
     }

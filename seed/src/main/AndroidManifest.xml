@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.health.WRITE_SLEEP" />
     <uses-permission android:name="android.permission.health.WRITE_STEPS" />
     <uses-permission android:name="android.permission.health.WRITE_WEIGHT" />
+    <!-- To see that Health Connect counts what was written, however long ago. -->
+    <uses-permission android:name="android.permission.health.READ_STEPS" />
+    <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_HISTORY" />
 
     <application android:label="Seed">
         <!-- Health Connect takes the permissions back from an app that shows no privacy policy. -->

@@ -194,9 +194,12 @@ def trust(ca, name):
     only. The copy with one more in it is laid over it where the apps are
     started from, so every app started from now on sees it.
     """
-    adb("root")
-    adb("wait-for-device")
-    until("root on the emulator", 60, lambda: shell("id", "-u", check=False).strip() == "0")
+    def root():
+        # The daemon answers late after a start and goes away for a moment to come back as root.
+        adb("root", check=False)
+        return shell("id", "-u", check=False).strip() == "0"
+
+    until("root on the emulator", 60, root)
     adb("push", str(ca), f"/data/local/tmp/{name}")
     adb("shell", f"""
         set -e
@@ -248,9 +251,15 @@ def tap(text):
 
 
 def seed(day, grams):
-    out = shell("am", "instrument", "-w", "-e", "day", day, "-e", "grams", str(grams), f"{SEED}/.Seed")
-    expect("INSTRUMENTATION_CODE: -1" in out, f"the seed did not finish: {out.strip()}")
-    log(f"seeded {day}")
+    """Writes a day to Health Connect. Again when it failed: the service may still be starting, and a repetition changes nothing."""
+    def written():
+        out = shell("am", "instrument", "-w", "--no-hidden-api-checks", "-e", "day", day, "-e", "grams", str(grams), f"{SEED}/.Seed")
+        if "INSTRUMENTATION_CODE: -1" in out:
+            return True
+        log(f"seed: {out.strip()}")
+        return False
+
+    until(f"{day} is in Health Connect", 90, written)
 
 
 def healthy():
@@ -351,7 +360,7 @@ def main():
         for scale in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
             shell("settings", "put", "global", scale, "0")
         shell("settings", "put", "global", "hide_error_dialogs", "1")
-        adb("install", "-r", "-g", str(args.seed), seconds=300)
+        adb("install", "-r", str(args.seed), seconds=300)
         for turn, apk in enumerate(args.apks):
             try:
                 walk(apk, Stub(cert, key), turn)

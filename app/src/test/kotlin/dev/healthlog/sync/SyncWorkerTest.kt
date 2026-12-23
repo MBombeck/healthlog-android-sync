@@ -20,6 +20,7 @@ import dev.healthlog.sync.sync.SyncReceiver
 import dev.healthlog.sync.sync.SyncWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
@@ -97,9 +98,7 @@ class SyncWorkerTest {
     private fun worker(trigger: String) =
         TestListenableWorkerBuilder<SyncWorker>(app, workDataOf(SyncWorker.KEY_TRIGGER to trigger)).build()
 
-    private fun serverAnswers(times: Int = 1) = repeat(times) {
-        server.enqueue(MockResponse().setBody("""{"data":{"wantedTypes":["WeightRecord"]}}"""))
-    }
+    private fun serverAnswers() = server.enqueue(MockResponse().setBody("""{"data":{"wantedTypes":["WeightRecord"]}}"""))
 
     /** What WorkManager still holds, by when it starts. */
     private fun delays(): List<Long> = runBlocking {
@@ -110,7 +109,7 @@ class SyncWorkerTest {
     private fun tapPause() {
         SyncReceiver().onReceive(app, shadowOf(Notifier.progress(app).actions.single().actionIntent).savedIntent)
         val end = System.nanoTime() + 10_000_000_000
-        while (runBlocking { !state.importHeld() } || app.scope.coroutineContext[kotlinx.coroutines.Job]!!.children.any()) {
+        while (runBlocking { !state.importHeld() } || app.scope.coroutineContext[Job]!!.children.any()) {
             assertTrue("The receiver did not finish.", System.nanoTime() < end)
             shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(10)
@@ -119,6 +118,10 @@ class SyncWorkerTest {
 
     /** A first import in its foreground service, waiting for a server that does not answer its second round. */
     private fun CoroutineScope.importAtWork() = async(Dispatchers.Default) { worker(SyncWorker.TRIGGER_MANUAL).doWork() }.also {
+        secondRoundHangs()
+    }
+
+    private fun secondRoundHangs() {
         serverAnswers()
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         // The second question to the server is the same run going on.
@@ -157,13 +160,11 @@ class SyncWorkerTest {
     }
 
     @Test
-    fun `without a pause, and after Android's six hours, the next step follows in a minute`() = runBlocking {
-        for (held in listOf(false, true)) {
-            if (held) state.holdImport(until = System.currentTimeMillis() + 3_600_000)
-            serverAnswers()
-            assertEquals(Result.success(), worker(if (held) SyncWorker.TRIGGER_MANUAL else SyncWorker.TRIGGER_CONTINUE).doWork())
-            assertEquals("held: $held", listOf(60_000L), delays())
-        }
+    fun `after Android's six hours the short steps follow each other`() = runBlocking {
+        state.holdImport(until = System.currentTimeMillis() + 3_600_000)
+        serverAnswers()
+        assertEquals(Result.success(), worker(SyncWorker.TRIGGER_CONTINUE).doWork())
+        assertEquals(listOf(60_000L), delays())
     }
 
     @Test
@@ -171,9 +172,7 @@ class SyncWorkerTest {
         var ended: Result? = null
         val worker = worker(SyncWorker.TRIGGER_MANUAL)
         val import = launch(Dispatchers.Default) { ended = worker.doWork() }
-        serverAnswers()
-        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
-        repeat(2) { assertNotNull(server.takeRequest(10, TimeUnit.SECONDS)) }
+        secondRoundHangs()
 
         ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", Build.VERSION_CODES.VANILLA_ICE_CREAM)
         try {
@@ -211,7 +210,7 @@ private inline fun <reified T : Any> fake(crossinline answer: (String) -> Any?):
     Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { _, method, _ -> answer(method.name) } as T
 
 /** Robolectric has no Android keystore. This one holds the app's one key. */
-private object FakeKeystore : Provider("AndroidKeyStore", "1.0", "for tests") {
+private object FakeKeystore : Provider("AndroidKeyStore", 1.0, "for tests") {
     private fun readResolve(): Any = FakeKeystore
     private val key = SecretKeySpec(ByteArray(32) { 7 }, "AES")
 

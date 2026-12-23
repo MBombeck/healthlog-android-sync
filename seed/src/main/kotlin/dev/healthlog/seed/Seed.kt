@@ -2,8 +2,6 @@ package dev.healthlog.seed
 
 import android.app.Activity
 import android.app.Instrumentation
-import android.content.pm.PackageManager
-import android.health.connect.HealthConnectManager
 import android.os.Bundle
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.records.BloodPressureRecord
@@ -28,12 +26,11 @@ import java.time.ZoneOffset
  * the phone does. scripts/smoke.py runs it and compares what the sync app
  * sends with the values here:
  *
- *     am instrument -w --no-hidden-api-checks -e day 2026-01-31 -e grams 81400 dev.healthlog.seed/.Seed
+ *     am instrument -w -e day 2026-01-31 -e grams 81400 dev.healthlog.seed/.Seed
  *
  * An instrumentation, because `am instrument -w` waits for it and says how it
- * ended. A failure is not caught and ends the process. Running it again for
- * the same day changes nothing, so it can be repeated until Health Connect,
- * which starts some time after the phone, is ready for it.
+ * ended: with OK once the day is written and Health Connect counts its steps.
+ * Running it again for the same day changes nothing.
  */
 class Seed : Instrumentation() {
     private lateinit var day: LocalDate
@@ -47,7 +44,6 @@ class Seed : Instrumentation() {
     }
 
     override fun onStart() {
-        allow()
         val counted = runBlocking {
             val client = HealthConnectClient.getOrCreate(targetContext)
             client.insertRecords(day(day, grams))
@@ -55,23 +51,10 @@ class Seed : Instrumentation() {
                 AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(day.atStartOfDay(), day.plusDays(1).atStartOfDay())),
             )[StepsRecord.COUNT_TOTAL]
         }
-        check(counted == STEPS) { "Health Connect counts $counted steps" }
-        finish(Activity.RESULT_OK, Bundle())
-    }
-
-    /**
-     * Takes the permissions the way Health Connect's own dialog gives them.
-     * That also puts the app on the list of those whose steps count towards a
-     * day's total, which `pm grant` does not.
-     */
-    private fun allow() {
-        val name = targetContext.packageName
-        val wanted = targetContext.packageManager.getPackageInfo(name, PackageManager.GET_PERMISSIONS).requestedPermissions!!
-        val manager = targetContext.getSystemService(HealthConnectManager::class.java)
-        val grant = HealthConnectManager::class.java.getMethod("grantHealthPermission", String::class.java, String::class.java)
-        uiAutomation.adoptShellPermissionIdentity("android.permission.MANAGE_HEALTH_PERMISSIONS")
-        wanted.filter { it.startsWith("android.permission.health.") }.forEach { grant.invoke(manager, name, it) }
-        uiAutomation.dropShellPermissionIdentity()
+        finish(
+            if (counted == STEPS) Activity.RESULT_OK else Activity.RESULT_CANCELED,
+            Bundle().apply { putString("counted", counted.toString()) },
+        )
     }
 
     private fun day(day: LocalDate, grams: Double): List<Record> {

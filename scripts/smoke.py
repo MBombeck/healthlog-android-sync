@@ -251,15 +251,24 @@ def tap(text):
 
 
 def seed(day, grams):
-    """Writes a day to Health Connect. Again when it failed: the service may still be starting, and a repetition changes nothing."""
-    def written():
-        out = shell("am", "instrument", "-w", "--no-hidden-api-checks", "-e", "day", day, "-e", "grams", str(grams), f"{SEED}/.Seed")
+    """Writes a day to Health Connect, until it is there and its steps count.
+
+    A day's total has only the apps on Health Connect's priority list. Its own
+    permission dialog puts an app there, `adb install -g` does not. Its daily
+    job makes up for that, as soon as the app has written something. The job is
+    there once Health Connect has started, some time after the phone.
+    """
+    def counted():
+        out = shell("am", "instrument", "-w", "-e", "day", day, "-e", "grams", str(grams), f"{SEED}/.Seed")
         if "INSTRUMENTATION_CODE: -1" in out:
             return True
-        log(f"seed: {out.strip()}")
+        log("seed: " + " ".join(out.split()))
+        job = re.search(r"HEALTH_CONNECT_DAILY_JOB\S*?/(-?\d+)", shell("dumpsys", "jobscheduler"))
+        if job:
+            log(shell("cmd", "jobscheduler", "run", "-f", "-n", "HEALTH_CONNECT_DAILY_JOB", "android", job[1], check=False).strip())
         return False
 
-    until(f"{day} is in Health Connect", 90, written)
+    until(f"{day} is in Health Connect", 90, counted)
 
 
 def healthy():
@@ -360,7 +369,7 @@ def main():
         for scale in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
             shell("settings", "put", "global", scale, "0")
         shell("settings", "put", "global", "hide_error_dialogs", "1")
-        adb("install", "-r", str(args.seed), seconds=300)
+        adb("install", "-r", "-g", str(args.seed), seconds=300)
         for turn, apk in enumerate(args.apks):
             try:
                 walk(apk, Stub(cert, key), turn)

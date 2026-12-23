@@ -86,7 +86,7 @@ Play statt nur Sideload, weil die Zielgruppe gerade die Android-Nutzer sind, die
 
 **Vollständige Android-App.** Von Marc ausgeschlossen, zu Recht.
 
-**FCM-Push für „jetzt synchronisieren“.** Siehe unten; für die erste Version verworfen.
+**Push für „jetzt synchronisieren“.** Siehe unten; für die erste Version verworfen.
 
 ## Architektur der Minimal-App
 
@@ -126,7 +126,9 @@ Auf Rate-Limits von Health Connect (eine `IllegalStateException` oder `RemoteExc
 
 ### Push für „jetzt synchronisieren“
 
-In der ersten Version gibt es keinen Push. FCM würde für jeden selbst gehosteten Server ein eigenes Firebase-Projekt oder einen zentralen Relay-Dienst verlangen, macht die App von Play-Diensten abhängig und schließt F-Droid aus. Der Nutzen ist klein: Health Connect selbst benachrichtigt keine App über neue Daten, ein Push könnte also nur einen Lauf anstoßen, den WorkManager ohnehin bald macht, und hohe Priorität ohne sichtbare Benachrichtigung stuft Android seit Version 13 herab. Für später gibt es einen sauberen Weg: UnifiedPush über ntfy, das der Server als Meldekanal schon kennt. Das passt auch zu dem für 1.7 geplanten Push-Relay der iOS-App.
+In der ersten Version gibt es keinen Push. Der Nutzen ist klein: Health Connect selbst benachrichtigt keine App über neue Daten, ein Push könnte also nur einen Lauf anstoßen, den WorkManager ohnehin bald macht, und hohe Priorität ohne sichtbare Benachrichtigung stuft Android seit Version 13 herab. Für später gibt es einen sauberen Weg ohne Firebase-Projekt und ohne Relay: Web Push mit dem VAPID-Schlüssel des eigenen Servers, das HealthLog für Browser schon spricht.
+
+Hier stand bis zum 23.12.2026, FCM verlange für jeden selbst gehosteten Server ein eigenes Firebase-Projekt oder einen zentralen Relay-Dienst. Das gilt nur für Googles eigene Bibliothek `firebase-messaging`. FCM nimmt Web Push von jedem Server an, der sich mit seinem VAPID-Schlüssel ausweist ([Chrome](https://developer.chrome.com/blog/web-push-interop-wins)); so erreichen Webseiten Chrome auf Android. Die freien UnifiedPush-Bibliotheken `connector` und `embedded-fcm-distributor` melden eine App auf demselben Weg bei den Play-Diensten an ([UnifiedPush](https://unifiedpush.org/news/20250131_push_for_decentralized/)). Auf einem Telefon ohne Play-Dienste übernimmt mit demselben Code ein installierter Verteiler wie ntfy. Zwei Vorbehalte bleiben: Google beschreibt den Weg nur für Browser, und auf einem Gerät ausprobiert ist er hier noch nicht. Die Telefone brauchen ein Token mit mehr Rechten, denn das der App darf keine Meldungen abonnieren.
 
 ## Server-Seite: Vertragsentwurf
 

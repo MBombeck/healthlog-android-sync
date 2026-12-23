@@ -25,7 +25,7 @@
     <!-- A pairing link was opened; the server's host stands between title and text -->
     <string name="pair_link_title">Connect to this server?</string>
     <string name="pair_link_text">Your health data will go there.</string>
-    <string name="pair_link_replaces">It replaces the connection to %1$s.</string>
+    <string name="pair_link_replaces">This replaces the connection to %1$s.</string>
 
     <!-- Status -->
     <string name="status_synced">Synced</string>

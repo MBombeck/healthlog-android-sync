@@ -91,7 +91,7 @@ class LinkCardTest {
     fun `on a connected phone the link asks before it replaces the connection`() {
         show("https://new.example.org", paired = true)
         compose.onNodeWithText("new.example.org").assertExists()
-        compose.onNodeWithText("It replaces the connection to home.example.org.", substring = true).assertExists()
+        compose.onNodeWithText("This replaces the connection to home.example.org.", substring = true).assertExists()
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("new.example.org").assertDoesNotExist()
         compose.onNodeWithText("Not synced yet").assertExists()

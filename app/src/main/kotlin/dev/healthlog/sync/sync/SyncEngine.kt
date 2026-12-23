@@ -55,10 +55,11 @@ data class RunResult(
  *
  * 1. A type without a change token gets one first, before anything is read,
  *    so nothing written during the backfill is missed.
- * 2. The change log is drained page by page. The new token is stored only
- *    after the server accepted the batch. An expired token (unused for 30
- *    days) is replaced by a fresh one, and the history is read again as in
- *    step 3, sending what was written since the last good sync.
+ * 2. The change log is drained page by page. The types share batches, and a
+ *    new token is stored only after the server accepted what was read before
+ *    it. An expired token (unused for 30 days) is replaced by a fresh one, and
+ *    the history is read again as in step 3, sending what was written since
+ *    the last good sync.
  * 3. The history is read newest first in windows of the server's
  *    `backfillWindowDays` (a week) down to the oldest record (or the server's
  *    history limit), taking turns: every pass gives each unfinished type one
@@ -568,6 +569,7 @@ class SyncEngine(
     private suspend fun drainChanges(kind: RecordKind, ctx: Ctx): Boolean {
         var st = store.load(kind.name)
         var token = st.changesToken ?: return true
+        val days = mutableSetOf<LocalDate>()
         while (true) {
             val page = source.changes(kind, token)
             val now = clock()
@@ -592,36 +594,57 @@ class SyncEngine(
                 return true
             }
             if (kind.summed) {
-                val days = page.upserts.flatMap { localDays(it.wire, zone) }.toMutableSet()
+                days += page.upserts.flatMap { localDays(it.wire, zone) }
                 // A deletion carries only the id, so the day it touched is unknown.
-                if (page.deletions.isNotEmpty()) {
-                    recountFrom(kind, st, now)?.let { first ->
-                        days += generateSequence(first) { it.plusDays(1) }.takeWhile { it <= dayOf(now) }
-                    }
-                }
-                for (run in contiguousRuns(days)) {
-                    dayTotals(kind, ctx, run.first(), run.last(), clearFrom = run.first()).forEach { ctx.batcher.add(it) }
-                }
+                if (page.deletions.isNotEmpty()) recountFrom(kind, st, now)?.let { days += daysFrom(it, dayOf(now)) }
+                if (!page.hasMore) days += finishedDays(kind, st, now)
             } else {
                 // Deletions first: a record that replaces another at the same
                 // time must not meet the old one when a page fills two batches.
                 page.deletions.forEach { ctx.batcher.delete(it) }
                 page.upserts.filter { it.wire.dataOrigin !in ctx.skip }.forEach { add(it, ctx) }
             }
-            ctx.batcher.flush()
             st = st.copy(
                 changesToken = page.nextToken,
                 lastSyncedAt = if (page.hasMore) st.lastSyncedAt else now.toEpochMilli(),
             )
-            store.save(kind.name, st)
             token = page.nextToken
-            if (!page.hasMore) return true
+            val read = st
+            if (!kind.summed) {
+                ctx.batcher.afterSent { store.save(kind.name, read) }
+                // The next page can bring a record of this one again, and one
+                // batch must not hold it twice.
+                if (page.hasMore) ctx.batcher.flush()
+            }
             // A long change log (weeks without a run) must not run into
-            // WorkManager's ten minutes. The token is stored per page, so the
-            // next run carries on from here.
-            if (clock() >= ctx.deadline) return false
+            // WorkManager's ten minutes. The next run carries on from here.
+            if (page.hasMore && clock() < ctx.deadline) continue
+            // The pages of a long log mostly touch the same days, so a summed
+            // type is counted once, at the end, and its token waits for that.
+            if (kind.summed) {
+                for (run in contiguousRuns(days)) {
+                    dayTotals(kind, ctx, run.first(), run.last(), clearFrom = run.first()).forEach { ctx.batcher.add(it) }
+                }
+                ctx.batcher.afterSent { store.save(kind.name, read) }
+            }
+            return !page.hasMore
         }
     }
+
+    /**
+     * The days that ended since the last sync, for a type that has a total
+     * without a record ([RecordKind.totalWithoutRecords]): no change says that
+     * such a day is over, and what went out for it before was only its morning.
+     */
+    private suspend fun finishedDays(kind: RecordKind, st: TypeState, now: Instant): List<LocalDate> {
+        val since = st.lastSyncedAt?.let { dayOf(Instant.ofEpochMilli(it)) } ?: return emptyList()
+        if (!kind.totalWithoutRecords || since >= dayOf(now)) return emptyList()
+        val first = recountFrom(kind, st, now) ?: return emptyList()
+        return daysFrom(maxOf(since, first), dayOf(now).minusDays(1))
+    }
+
+    private fun daysFrom(first: LocalDate, last: LocalDate): List<LocalDate> =
+        generateSequence(first) { it.plusDays(1) }.takeWhile { it <= last }.toList()
 
     private enum class Step { DONE, MORE, OUT_OF_TIME }
 

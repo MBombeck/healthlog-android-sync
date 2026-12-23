@@ -606,10 +606,43 @@ class SyncEngineTest {
         assertEquals(3, new.batches.flatMap { it.records }.single().recordingMethod)
     }
 
-    // ------------------------------------------------------------ one type that fails
+    // ------------------------------------------------------------ one request for all types, and one type that fails
 
     private fun change(id: String, kind: RecordKind, token: String, hasMore: Boolean = false) =
         ChangesPage(listOf(rec(id, now, kind)), emptyList(), token, hasMore)
+
+    @Test
+    fun `what is new in several types goes out in one request, and its failure moves no token`() = runTest {
+        val kinds = listOf("WeightRecord", "BodyFatRecord", "RestingHeartRateRecord", "BloodGlucoseRecord", "HeightRecord").map { RecordKinds.byName(it)!! }
+        val store = InMemorySyncStore()
+        kinds.forEach { store.save(it.name, TypeState(changesToken = "old", lastSyncedAt = now.toEpochMilli(), backfillDone = true)) }
+        val source = FakeSource()
+        fun news() = kinds.forEach { source.changes[it.name] = ArrayDeque(listOf(change(it.name, it, "new"))) }
+
+        news()
+        val down = Server(failAt = 1)
+        assertTrue(runCatching { engine(source, store, down).run(kinds, StateResponse(), far) }.isFailure)
+        kinds.forEach { assertEquals(it.name, "old", store.load(it.name).changesToken) }
+
+        news()
+        val server = Server()
+        engine(source, store, server).run(kinds, StateResponse(), far)
+        assertEquals(kinds.map { it.name }, server.batches.single().records.map { it.type })
+        kinds.forEach { assertEquals(it.name, "new", store.load(it.name).changesToken) }
+    }
+
+    @Test
+    fun `a long change log counts each day of a summed type once`() = runTest {
+        val source = FakeSource()
+        val store = InMemorySyncStore()
+        store.save("StepsRecord", TypeState(changesToken = "s0", lastSyncedAt = now.toEpochMilli(), backfillDone = true))
+        source.changes["StepsRecord"] = ArrayDeque((1..4).map { change("s$it", steps, "s$it", hasMore = it < 4) })
+        val server = Server()
+        engine(source, store, server).run(listOf(steps), StateResponse(), far)
+        assertEquals(listOf("2026-11-28"), server.batches.flatMap { it.aggregates }.map { it.day })
+        assertEquals(1, source.calls.count { it.startsWith("daily:") })
+        assertEquals("s4", store.load("StepsRecord").changesToken)
+    }
 
     @Test
     fun `a type Health Connect cannot read holds none of the others up`() = runTest {

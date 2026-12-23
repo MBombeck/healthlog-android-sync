@@ -1,0 +1,72 @@
+name: Smoke
+
+# Starts release APKs on an emulator and walks them through first start,
+# pairing and two syncs against a stub server (scripts/smoke.py). CI calls it
+# with the APKs of the commit, the release workflow with the ones it publishes.
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: The workflow artifact with the APKs, all of which are walked through.
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  # The app's targetSdk. The plain Google APIs image: Health Connect is in it,
+  # and unlike the one with the Play Store it allows root.
+  IMAGE: system-images;android-36;google_apis;x86_64
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - name: Build the app that fills Health Connect
+        run: ./gradlew --no-daemon :seed:assembleDebug
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/apks
+
+      - name: Start the emulator
+        timeout-minutes: 10
+        run: |
+          sudo chmod a+rw /dev/kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$tools/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
+          echo no | "$tools/avdmanager" create avd --name smoke --package "$IMAGE" --device pixel_6
+          nohup "$ANDROID_HOME/emulator/emulator" -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot \
+            -no-metrics -gpu swiftshader_indirect -memory 4096 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$adb" wait-for-device
+          until [ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do sleep 2; done
+
+      - name: Walk through the app
+        run: |
+          mapfile -t apks < <(find "$RUNNER_TEMP/apks" -name '*.apk' | sort)
+          python3 scripts/smoke.py --seed seed/build/outputs/apk/debug/seed-debug.apk --out smoke "${apks[@]}"
+
+      - name: Upload the last screens and the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke
+          path: |
+            smoke/
+            ${{ runner.temp }}/emulator.log
+          if-no-files-found: ignore
+          retention-days: 7

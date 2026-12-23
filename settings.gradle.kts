@@ -16,3 +16,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "healthlog-android-sync"
 include(":app")
+// Fills Health Connect on the emulator for scripts/smoke.py. Never released.
+include(":seed")

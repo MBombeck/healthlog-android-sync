@@ -1,6 +1,7 @@
 package dev.healthlog.sync
 
 import android.content.Context
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -52,6 +53,12 @@ data class Status(
     val runs: List<RunEntry> = emptyList(),
     /** The newest record sent per app that writes to Health Connect. */
     val sources: Map<String, SourceSeen> = emptyMap(),
+    /** Background hints the user has dealt with or put off; names of [dev.healthlog.sync.ui.Hold]. */
+    val putOff: Set<String> = emptySet(),
+    /** A run of this pairing has read Health Connect. With nothing allowed any more, that access was lost. */
+    val healthRead: Boolean = false,
+    /** When Android last let an hourly run start on its own, whatever came of it. */
+    val lastRunAt: Long? = null,
 )
 
 /** See [AppState.importScope]. */
@@ -64,6 +71,15 @@ object SyncError {
     const val UNAUTHORIZED = "unauthorized"
     const val OFFLINE = "offline"
     const val SERVER = "server"
+
+    /** The phone has a network, the server does not answer. */
+    const val SERVER_UNREACHABLE = "server_unreachable"
+
+    /** The server answers, but not to this app: switched off, or something in front of it blocks the way. */
+    const val SERVER_REFUSED = "server_refused"
+
+    /** The server's certificate is not one this phone accepts. Settled on the server, not here. */
+    const val CERTIFICATE = "certificate"
     const val NO_PERMISSION = "no_permission"
     const val NO_BACKGROUND = "no_background"
     /** Health Connect is missing or too old; the Play Store fixes it. */
@@ -89,7 +105,7 @@ object SyncError {
      */
     const val SOME_NOT_ALLOWED = "some_not_allowed"
 
-    /** Errors only the user can fix. These get one notification, the rest only show in the app. */
+    /** Errors only the user can fix on this phone. These get one notification right away; for the rest see [shouldNotify]. */
     val needsUser = setOf(
         UNAUTHORIZED, NO_PERMISSION, NO_BACKGROUND,
         HEALTH_CONNECT_UNAVAILABLE, HEALTH_CONNECT_OUTDATED, HEALTH_CONNECT_UNSUPPORTED,
@@ -97,11 +113,58 @@ object SyncError {
     )
 
     /**
-     * Whether [code] deserves a notification, given the code the last one was
-     * about. One per problem: a run that hits the same problem again stays quiet,
-     * and a successful run resets it.
+     * The server gave the app no answer. How long that lasts decides about a
+     * notification, and for that the two are one problem: a server that is off
+     * at night and has a bad certificate by day is said once.
      */
-    fun shouldNotify(code: String, lastNotified: String?): Boolean = code in needsUser && code != lastNotified
+    val noAnswer = setOf(SERVER_UNREACHABLE, CERTIFICATE)
+
+    /** A certificate does not mend itself, but a hotel's Wi-Fi can fake a bad one for a while. */
+    private const val CERTIFICATE_AFTER_MS = 3_600_000L
+
+    /** Most outages are over within a day. */
+    private const val UNREACHABLE_AFTER_MS = 24 * 3_600_000L
+
+    /** The server answered the call, with an error. */
+    private val answers = setOf(UNAUTHORIZED, APP_TOO_OLD, SERVER, SERVER_REFUSED)
+
+    /**
+     * Whether [code] deserves a notification, given the codes that were
+     * [notified] since a run last got past its problems. One per problem, also
+     * when two of them take turns. A server that gives no answer is said once
+     * it has been silent for long enough, [silentSince] the first run that met
+     * it; see [silence].
+     */
+    fun shouldNotify(code: String, notified: Set<String>, silentSince: Long? = null, now: Long = 0): Boolean {
+        val silent = if (silentSince == null) 0L else now - silentSince
+        val told = if (code in noAnswer) notified.any { it in noAnswer } else code in notified
+        return !told && when (code) {
+            CERTIFICATE -> silent >= CERTIFICATE_AFTER_MS
+            SERVER_UNREACHABLE -> silent >= UNREACHABLE_AFTER_MS
+            else -> code in needsUser
+        }
+    }
+
+    /**
+     * Since when the server has been silent, after a run that ended with
+     * [code]. Counted from the first run without an answer and not from the
+     * last sync, because a phone that was off for a week knows nothing about
+     * the server. Any answer ends the silence, see also [AppState.recordAnswer].
+     * A run that had no network, or stopped at Health Connect or at a missing
+     * permission, learns nothing new about the server.
+     */
+    fun silence(code: String, since: Long?, now: Long): Long? = when (code) {
+        in noAnswer -> since ?: now
+        in answers -> null
+        else -> since
+    }
+
+    /** The code for a call that got no whole answer. Decided when it fails: later the network may be another one. */
+    fun forConnection(certificate: Boolean, online: Boolean): String = when {
+        certificate -> CERTIFICATE
+        online -> SERVER_UNREACHABLE
+        else -> OFFLINE
+    }
 
     /**
      * A stored token whose keystore key is gone for certain. When the keystore
@@ -111,22 +174,8 @@ object SyncError {
     fun isOrphaned(sealedToken: String?, keyPresent: Boolean?): Boolean =
         sealedToken != null && keyPresent == false
 
-    /** Problems the app waits out by itself; a later run gets past them without the user. */
-    val transient = setOf(OFFLINE, SERVER, RATE_LIMITED, HEALTH_CONNECT_BUSY)
-
-    /**
-     * The error the status card shows for the stored [code], or null. The
-     * stored code is what the last failed run met, not how things stand: a run
-     * at work has got past a transient problem, and "waiting for the network"
-     * is only true while the phone has no network the sync may use, which is
-     * the one thing that holds the queued run back.
-     */
-    fun shown(code: String?, running: Boolean, online: Boolean): String? = when {
-        code == null -> null
-        running && code in transient -> null
-        code == OFFLINE && online -> null
-        else -> code
-    }
+    /** Problems the app keeps trying to get past; a later run may, without anything changing on this phone. */
+    val transient = setOf(OFFLINE, SERVER, RATE_LIMITED, HEALTH_CONNECT_BUSY, SERVER_UNREACHABLE, SERVER_REFUSED, CERTIFICATE)
 
     /**
      * The code for a read Health Connect refused in the middle of a run. With
@@ -165,7 +214,8 @@ class AppState(private val context: Context) {
         val backfillDone = intPreferencesKey("backfill_done")
         val backfillTotal = intPreferencesKey("backfill_total")
         val pairingId = stringPreferencesKey("pairing_id")
-        val lastNotified = stringPreferencesKey("last_notified")
+        val notified = stringSetPreferencesKey("notified")
+        val silentSince = longPreferencesKey("silent_since")
         val askedNotifications = intPreferencesKey("asked_notifications")
         val toldMissing = stringSetPreferencesKey("told_missing")
         val importTypes = stringSetPreferencesKey("import_types")
@@ -177,6 +227,8 @@ class AppState(private val context: Context) {
         val lastDataAt = longPreferencesKey("last_data_at")
         val runs = stringPreferencesKey("runs")
         val sources = stringPreferencesKey("sources")
+        val putOff = stringSetPreferencesKey("put_off")
+        val lastRunAt = longPreferencesKey("last_run_at")
     }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -210,12 +262,15 @@ class AppState(private val context: Context) {
         lastDataAt = p[Keys.lastDataAt],
         runs = runs(p),
         sources = sources(p),
+        putOff = p[Keys.putOff].orEmpty(),
+        healthRead = !p[Keys.importTypes].isNullOrEmpty(),
+        lastRunAt = p[Keys.lastRunAt],
     )
 
     /**
-     * The pairing that scopes the per-type progress, and the types the last
-     * run read, which are the rows of the first-import list. A type the user
-     * revoked since drops out of it with the next run.
+     * The pairing that scopes the per-type progress, and the types that were
+     * read last, which are the rows of the first-import list. A type the user
+     * revoked since drops out of it with the next run that reads any.
      */
     val importScope: Flow<ImportScope> = context.appDataStore.data.map {
         ImportScope(it[Keys.pairingId], it[Keys.importTypes].orEmpty())
@@ -263,20 +318,29 @@ class AppState(private val context: Context) {
             return false
         }
         clear()
-        recordError(SyncError.RESTORED)
+        // For the screen; a run that meets it also notifies.
+        context.appDataStore.edit { it[Keys.lastError] = SyncError.RESTORED }
         return true
     }
 
-    /** @return the id of the new pairing, which scopes its sync progress. */
-    suspend fun savePairing(server: String, token: String): String {
-        val sealed = TokenVault.encrypt(token)
+    /**
+     * [sealedToken] comes from [TokenVault.encrypt].
+     *
+     * @return the id of the new pairing, which scopes its sync progress.
+     */
+    suspend fun savePairing(server: String, sealedToken: String): String {
         val id = UUID.randomUUID().toString()
         context.appDataStore.edit {
+            // What the last pairing reached says nothing about this one. What
+            // the user set for this phone stays; sending app names was a yes
+            // to the old connection and is asked again.
+            it.keepOnly(
+                Keys.installId, Keys.askedNotifications, Keys.wifiOnly,
+                Keys.standbyBucket, Keys.lastRunAt, Keys.putOff,
+            )
             it[Keys.server] = server
-            it[Keys.sealedToken] = sealed
+            it[Keys.sealedToken] = sealedToken
             it[Keys.pairingId] = id
-            it.remove(Keys.lastError)
-            it.remove(Keys.lastNotified)
         }
         return id
     }
@@ -308,19 +372,8 @@ class AppState(private val context: Context) {
             it[Keys.lastSent] = sent
             it[Keys.backfillPending] = if (backfillPending) 1 else 0
             it[Keys.lastDropped] = dropped
-            it.remove(Keys.lastError)
-            it.remove(Keys.lastNotified)
+            it.settle()
         }
-    }
-
-    /** Marks [code] as notified; false when it was already, so no second notification goes out. */
-    suspend fun claimNotification(code: String): Boolean {
-        var claim = false
-        context.appDataStore.edit {
-            claim = SyncError.shouldNotify(code, it[Keys.lastNotified])
-            if (claim) it[Keys.lastNotified] = code
-        }
-        return claim
     }
 
     /**
@@ -337,7 +390,11 @@ class AppState(private val context: Context) {
         return claim
     }
 
-    /** True the first time only: the app asks for the notification permission once. */
+    /**
+     * True the first time only: the app asks for the notification permission
+     * once, and once more when it was there and is gone, because Android takes
+     * it back with the others; see [notificationsAllowed].
+     */
     suspend fun firstNotificationAsk(): Boolean {
         var first = false
         context.appDataStore.edit {
@@ -347,8 +404,38 @@ class AppState(private val context: Context) {
         return first
     }
 
-    suspend fun recordError(code: String) {
-        context.appDataStore.edit { it[Keys.lastError] = code }
+    /** The notification permission is there. */
+    suspend fun notificationsAllowed() {
+        context.appDataStore.edit { it.remove(Keys.askedNotifications) }
+    }
+
+    /**
+     * Stores what a run of the pairing [pairingId] ended with. A run that ends
+     * after the phone was paired again says nothing about the new pairing.
+     *
+     * @return whether to notify; see [SyncError.shouldNotify].
+     */
+    suspend fun recordError(code: String, pairingId: String?, now: Long = System.currentTimeMillis()): Boolean {
+        var notify = false
+        context.appDataStore.edit {
+            if (it[Keys.pairingId] != pairingId) return@edit
+            val since = SyncError.silence(code, it[Keys.silentSince], now)
+            if (since == null) it.remove(Keys.silentSince) else it[Keys.silentSince] = since
+            val notified = it[Keys.notified].orEmpty()
+            notify = SyncError.shouldNotify(code, notified, since, now)
+            if (notify) it[Keys.notified] = notified + code
+            it[Keys.lastError] = code
+        }
+        return notify
+    }
+
+    /** The server answered: what earlier runs met on the way to it is over, whatever else this run finds. */
+    suspend fun recordAnswer() {
+        context.appDataStore.edit {
+            it.remove(Keys.silentSince)
+            it[Keys.notified] = it[Keys.notified].orEmpty() - SyncError.noAnswer
+            if (it[Keys.lastError] in SyncError.transient) it.remove(Keys.lastError)
+        }
     }
 
     suspend fun lastError(): String? = context.appDataStore.data.first()[Keys.lastError]
@@ -359,10 +446,13 @@ class AppState(private val context: Context) {
      * and the status would show a problem that is already solved all that time.
      */
     suspend fun clearError() {
-        context.appDataStore.edit {
-            it.remove(Keys.lastError)
-            it.remove(Keys.lastNotified)
-        }
+        context.appDataStore.edit { it.settle() }
+    }
+
+    private fun MutablePreferences.settle() {
+        remove(Keys.lastError)
+        remove(Keys.notified)
+        remove(Keys.silentSince)
     }
 
     /** How far the first import is, written while it runs. */
@@ -380,17 +470,26 @@ class AppState(private val context: Context) {
     }
 
     /**
-     * Written by hourly runs only. Opening the app moves it to the active
-     * bucket, so the app itself, in front, would always read the best one.
+     * Written by hourly runs while the app is not in front. Opening it moves
+     * it to the active bucket and lets a run start that is long overdue, so
+     * with the app in front neither says anything about the background.
      */
-    suspend fun recordStandbyBucket(bucket: Int) {
-        context.appDataStore.edit { it[Keys.standbyBucket] = bucket }
+    suspend fun recordBackgroundRun(bucket: Int, at: Long = System.currentTimeMillis()) {
+        context.appDataStore.edit {
+            it[Keys.standbyBucket] = bucket
+            it[Keys.lastRunAt] = at
+        }
     }
 
     suspend fun screenTimeApps(): Boolean = context.appDataStore.data.first()[Keys.screenTimeApps] == 1
 
     suspend fun setScreenTimeApps(on: Boolean) {
         context.appDataStore.edit { it[Keys.screenTimeApps] = if (on) 1 else 0 }
+    }
+
+    /** The user has dealt with a background hint, or wants it later; see [Status.putOff]. */
+    suspend fun putOff(hint: String) {
+        context.appDataStore.edit { it[Keys.putOff] = it[Keys.putOff].orEmpty() + hint }
     }
 
     suspend fun recordScreenTimeWanted(wanted: Boolean) {
@@ -401,20 +500,18 @@ class AppState(private val context: Context) {
         context.appDataStore.edit { it[Keys.routesWanted] = if (wanted) 1 else 0 }
     }
 
-    /** The types a run reads, written when it starts; see [importScope]. */
+    /** The types a run reads, written when it starts to read them; see [importScope] and [Status.healthRead]. */
     suspend fun recordImportTypes(types: Set<String>) {
         context.appDataStore.edit { it[Keys.importTypes] = types }
     }
 
     /** Forget token, server and sync progress. Data on the server stays. */
     suspend fun clear() {
-        context.appDataStore.edit {
-            val installId = it[Keys.installId]
-            val asked = it[Keys.askedNotifications]
-            it.clear()
-            if (installId != null) it[Keys.installId] = installId
-            if (asked != null) it[Keys.askedNotifications] = asked
-        }
+        context.appDataStore.edit { it.keepOnly(Keys.installId, Keys.askedNotifications) }
         TokenVault.deleteKey()
+    }
+
+    private fun MutablePreferences.keepOnly(vararg keys: Preferences.Key<*>) {
+        for (key in asMap().keys - keys.toSet()) remove(key)
     }
 }

@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -18,11 +19,17 @@ import org.robolectric.annotation.Config
 class StatusStateTest {
     private val state = AppState(RuntimeEnvironment.getApplication())
 
+    /** The store outlives a test; a new pairing starts it over. */
+    @Before
+    fun pair() {
+        runBlocking { state.savePairing("https://healthlog.example.org/", "sealed") }
+    }
+
     @Test
     fun `an error from an earlier run goes when a run gets past its checks, and can notify again later`() = runBlocking {
-        state.recordError(SyncError.NO_PERMISSION)
-        assertTrue(state.claimNotification(SyncError.NO_PERMISSION))
-        assertFalse(state.claimNotification(SyncError.NO_PERMISSION))
+        val pairing = state.pairingId()
+        assertTrue(state.recordError(SyncError.NO_PERMISSION, pairing))
+        assertFalse(state.recordError(SyncError.NO_PERMISSION, pairing))
         assertEquals(SyncError.NO_PERMISSION, state.status.first().lastError)
 
         state.clearError()
@@ -32,7 +39,24 @@ class StatusStateTest {
         // Nothing else of the status moved: no run has succeeded yet.
         assertNull(state.status.first().lastSuccessAt)
         // The same problem coming back later is a new problem.
-        assertTrue(state.claimNotification(SyncError.NO_PERMISSION))
+        assertTrue(state.recordError(SyncError.NO_PERMISSION, pairing))
+    }
+
+    @Test
+    fun `the app asks for notifications once, and once more after the permission was there and went`() = runBlocking {
+        state.notificationsAllowed()
+        assertTrue(state.firstNotificationAsk())
+        assertFalse(state.firstNotificationAsk())
+        state.notificationsAllowed()
+        assertTrue(state.firstNotificationAsk())
+        assertFalse(state.firstNotificationAsk())
+    }
+
+    @Test
+    fun `a background hint stays put off`() = runBlocking {
+        state.putOff("MAKER")
+        state.putOff("UNUSED")
+        assertEquals(setOf("MAKER", "UNUSED"), state.status.first().putOff)
     }
 
     @Test

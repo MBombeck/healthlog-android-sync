@@ -47,10 +47,22 @@ class BackgroundReliabilityTest {
 
     @Test
     fun `a pause starts after a day without a successful run`() {
-        assertNull(Background.pausedHours(null, now))
-        assertNull(Background.pausedHours(now - 23 * hour - 59 * 60_000L, now))
-        assertEquals(24, Background.pausedHours(now - 24 * hour, now))
-        assertEquals(73, Background.pausedHours(now - 73 * hour - 1, now))
+        assertNull(Background.pausedHours(null, null, now))
+        assertNull(Background.pausedHours(now - 23 * hour - 59 * 60_000L, null, now))
+        assertEquals(24, Background.pausedHours(now - 24 * hour, null, now))
+        assertEquals(73, Background.pausedHours(now - 73 * hour - 1, null, now))
+    }
+
+    @Test
+    fun `runs that started and came to nothing are no pause`() {
+        // Everything was withdrawn by hand on Monday; the hourly run has said so since.
+        val monday = now - 48 * hour
+        assertNull(Background.pausedHours(monday, lastRunAt = now - hour, now))
+        // Android let nothing run for months: the last run was the last sync.
+        val months = now - 120 * 24 * hour
+        assertEquals(120 * 24, Background.pausedHours(months, lastRunAt = months, now))
+        // Runs came to nothing for a while, and then none started any more.
+        assertEquals(48, Background.pausedHours(monday, lastRunAt = now - 30 * hour, now))
     }
 
     @Test
@@ -67,15 +79,46 @@ class BackgroundReliabilityTest {
 
     @Test
     fun `the maker's button sits beside the exemption, and leads once Android lets the app run`() {
-        val optimised = card(exempt = false, vendor = Fix.DEVICE_CARE)!!
-        assertEquals(Fix.ALLOW to Fix.DEVICE_CARE, optimised.primary to optimised.secondary)
+        val optimised = card(exempt = false, vendor = Fix.NEVER_SLEEPING)!!
+        assertEquals(Fix.ALLOW to Fix.NEVER_SLEEPING, optimised.primary to optimised.secondary)
 
         // Exempt and still paused: Samsung's sleeping apps are what is left.
-        val paused = card(exempt = true, paused = 31, vendor = Fix.DEVICE_CARE)!!
-        assertEquals(Hold.NONE, paused.hold)
+        val paused = card(exempt = true, paused = 31, vendor = Fix.NEVER_SLEEPING)!!
+        assertEquals(Hold.MAKER, paused.hold)
         assertEquals(31, paused.pausedHours)
-        assertEquals(Fix.DEVICE_CARE, paused.primary)
+        assertEquals(Fix.NEVER_SLEEPING, paused.primary)
         assertNull(paused.secondary)
+    }
+
+    @Test
+    fun `the card is gone only when every obstacle is settled, and shows the worst one first`() {
+        val samsung = Fix.NEVER_SLEEPING
+        assertEquals(Hold.OPTIMISED, card(exempt = false, vendor = samsung, hibernates = true)!!.hold)
+        assertEquals(Hold.MAKER, card(exempt = true, vendor = samsung, hibernates = true)!!.hold)
+        val unused = card(exempt = true, vendor = samsung, hibernates = true, putOff = setOf(Hold.MAKER.name))!!
+        assertEquals(Hold.UNUSED to Fix.APP_INFO, unused.hold to unused.primary)
+        assertEquals(Hold.UNUSED, card(exempt = true, hibernates = true)!!.hold)
+        assertNull(card(exempt = true, vendor = samsung, putOff = setOf(Hold.MAKER.name)))
+        assertNull(card(exempt = true, hibernates = true, putOff = setOf(Hold.UNUSED.name)))
+        // Other makers have no list to be on.
+        assertNull(card(exempt = true, vendor = Fix.AUTOSTART))
+    }
+
+    @Test
+    fun `only what has not stopped the app yet can be put off, and a pause brings it back`() {
+        assertTrue(card(exempt = true, vendor = Fix.NEVER_SLEEPING)!!.canWait)
+        assertTrue(card(exempt = true, hibernates = true)!!.canWait)
+        assertFalse(card(exempt = false, hibernates = true)!!.canWait)
+        assertFalse(card(exempt = false, restricted = true)!!.canWait)
+        val all = Hold.entries.map { it.name }.toSet()
+        val paused = card(exempt = true, paused = 30, vendor = Fix.NEVER_SLEEPING, hibernates = true, putOff = all)!!
+        assertEquals(Hold.MAKER, paused.hold)
+        assertFalse(paused.canWait)
+        // Samsung's list may not be the reason: Android's own pause is one tap away too.
+        assertEquals(Fix.APP_INFO, paused.secondary)
+        // Putting off never reaches what Android does to the app right now.
+        assertEquals(Hold.OPTIMISED, card(exempt = false, putOff = all)!!.hold)
+        assertEquals(Hold.BLOCKED, card(exempt = false, restricted = true, putOff = all)!!.hold)
     }
 
     @Test
@@ -107,7 +150,7 @@ class BackgroundReliabilityTest {
     @Test
     fun `a maker's jump is offered only when its settings app is on the phone`() {
         val none: (String) -> Boolean = { false }
-        assertEquals(Fix.DEVICE_CARE, VendorSettings.fix(Vendor.SAMSUNG) { it == "com.samsung.android.sm" })
+        assertEquals(Fix.NEVER_SLEEPING, VendorSettings.fix(Vendor.SAMSUNG) { it == "com.samsung.android.sm" })
         assertEquals(Fix.MAKER_TIPS, VendorSettings.fix(Vendor.SAMSUNG, none))
         assertEquals(Fix.AUTOSTART, VendorSettings.fix(Vendor.XIAOMI) { it == "com.miui.securitycenter" })
         assertEquals(Fix.MAKER_TIPS, VendorSettings.fix(Vendor.XIAOMI, none))
@@ -164,5 +207,7 @@ class BackgroundReliabilityTest {
         paused: Int? = null,
         directDialog: Boolean = true,
         vendor: Fix = Fix.MAKER_TIPS,
-    ) = Background.card(exempt, bucket, restricted, paused, directDialog, vendor)
+        hibernates: Boolean = false,
+        putOff: Set<String> = emptySet(),
+    ) = Background.card(exempt, bucket, restricted, paused, directDialog, vendor, hibernates, putOff)
 }

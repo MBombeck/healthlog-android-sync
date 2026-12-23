@@ -42,8 +42,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 
 object Space {
@@ -145,12 +148,42 @@ fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modi
     )
 }
 
-/** Two actions side by side, same width: the secondary on the left, the primary on the right. */
+/**
+ * Two actions side by side, same width: the secondary on the left, the
+ * primary on the right. When a label does not fit its half in one line, they
+ * stack instead, the primary on top.
+ */
 @Composable
-fun ButtonPair(secondary: String, onSecondary: () -> Unit, primary: String, onPrimary: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-        SecondaryButton(secondary, onSecondary, Modifier.weight(1f))
-        PrimaryButton(primary, onPrimary, Modifier.weight(1f))
+fun ButtonPair(
+    secondary: String,
+    onSecondary: () -> Unit,
+    primary: String,
+    onPrimary: () -> Unit,
+    enabled: Boolean = true,
+) {
+    Layout(
+        content = {
+            SecondaryButton(secondary, onSecondary, enabled = enabled)
+            PrimaryButton(primary, onPrimary, enabled = enabled)
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) { buttons, constraints ->
+        val gap = Space.sm.roundToPx()
+        val width = constraints.maxWidth
+        val half = (width - gap) / 2
+        val stacked = buttons.any { it.maxIntrinsicWidth(Constraints.Infinity) > half }
+        val (left, right) = buttons.map { it.measure(Constraints.fixedWidth(if (stacked) width else half)) }
+        if (stacked) {
+            layout(width, right.height + gap + left.height) {
+                right.place(0, 0)
+                left.place(0, right.height + gap)
+            }
+        } else {
+            layout(width, maxOf(left.height, right.height)) {
+                left.placeRelative(0, 0)
+                right.placeRelative(half + gap, 0)
+            }
+        }
     }
 }
 
@@ -180,7 +213,8 @@ private fun FlatButton(
             disabledContentColor = HL.colors.textSecondary,
         ),
     ) {
-        Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = weight, maxLines = 1)
+        // As many lines as the label needs: a large system font must not cut it off.
+        Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = weight, textAlign = TextAlign.Center)
     }
 }
 

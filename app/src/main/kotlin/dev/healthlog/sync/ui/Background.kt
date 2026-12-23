@@ -1,17 +1,34 @@
 package dev.healthlog.sync.ui
 
-/** How far Android holds the app back in the background, worst last. */
-enum class Hold { NONE, OPTIMISED, RARE, BLOCKED }
+import android.content.ComponentName
+import android.content.Intent
+
+/** What holds the app back in the background, or will one day; worst last. */
+enum class Hold {
+    NONE,
+
+    /** Android hibernates an app nobody opens for months: no runs, and its permissions go. */
+    UNUSED,
+
+    /** Samsung puts an app nobody opens to sleep, unless it is on the list of those that never sleep. */
+    MAKER,
+    OPTIMISED,
+    RARE,
+    BLOCKED,
+}
 
 /** What a button on the background card does. */
-enum class Fix { ALLOW, BATTERY_SETTINGS, APP_INFO, DEVICE_CARE, AUTOSTART, MAKER_TIPS }
+enum class Fix { ALLOW, BATTERY_SETTINGS, APP_INFO, NEVER_SLEEPING, AUTOSTART, MAKER_TIPS }
 
 /**
- * The background card: why Android may keep the app from running, and what
- * fixes it. [pausedHours] is set when the app found, on opening, that it had
- * not synced for a day or more.
+ * The background card: why the app may not get to run, and what fixes it.
+ * [pausedHours] is set when the app found, on opening, that it had not synced
+ * for a day or more.
  */
-data class BackgroundCard(val hold: Hold, val pausedHours: Int?, val primary: Fix, val secondary: Fix?)
+data class BackgroundCard(val hold: Hold, val pausedHours: Int?, val primary: Fix, val secondary: Fix?) {
+    /** Nothing has stopped yet, so the user may put it off. */
+    val canWait: Boolean get() = pausedHours == null && hold <= Hold.MAKER
+}
 
 /** Phone makers with background limits of their own that no app can query. */
 enum class Vendor { SAMSUNG, XIAOMI, OTHER;
@@ -25,16 +42,34 @@ enum class Vendor { SAMSUNG, XIAOMI, OTHER;
     }
 }
 
-/** A settings screen of the phone maker: a package plus a class or an action. */
-data class VendorTarget(val pkg: String, val cls: String? = null, val action: String? = null)
+/**
+ * A settings screen of the phone maker: a package plus a class or an action.
+ * [list] picks the list a screen opens on; only that is the very place where
+ * the switch is.
+ */
+data class VendorTarget(val pkg: String, val cls: String? = null, val action: String? = null, val list: Int? = null) {
+    fun intent(): Intent = (action?.let { Intent(it) } ?: Intent()).apply {
+        if (cls != null) component = ComponentName(pkg, cls) else setPackage(pkg)
+        if (list != null) putExtra("activity_type", list)
+    }
+}
 
 /**
- * The maker's own background settings. Samsung's "sleeping apps" sit in
- * Device care, Xiaomi's autostart in the Security app. The screens are
- * tried in order; when none opens, the app info is the fallback.
+ * The maker's own background settings. Samsung documents the jump to its
+ * "Never sleeping apps" (developer.samsung.com/mobile/app-management.html);
+ * the battery page behind it is for versions that do not know the action.
+ * Xiaomi's autostart sits in the Security app. The screens are tried in
+ * order; when none opens, the app info is the fallback.
  */
 object VendorSettings {
+    private const val SAMSUNG_NEVER_SLEEPING = 2
+
     private val samsung = listOf(
+        VendorTarget(
+            "com.samsung.android.lool",
+            action = "com.samsung.android.sm.ACTION_OPEN_CHECKABLE_LISTACTIVITY",
+            list = SAMSUNG_NEVER_SLEEPING,
+        ),
         VendorTarget("com.samsung.android.lool", cls = "com.samsung.android.sm.battery.ui.BatteryActivity"),
         VendorTarget("com.samsung.android.lool", cls = "com.samsung.android.sm.ui.battery.BatteryActivity"),
         VendorTarget("com.samsung.android.sm", cls = "com.samsung.android.sm.ui.battery.BatteryActivity"),
@@ -60,7 +95,7 @@ object VendorSettings {
     fun fix(vendor: Vendor, installed: (String) -> Boolean): Fix {
         val present = targets(vendor).any { installed(it.pkg) }
         return when {
-            vendor == Vendor.SAMSUNG && present -> Fix.DEVICE_CARE
+            vendor == Vendor.SAMSUNG && present -> Fix.NEVER_SLEEPING
             vendor == Vendor.XIAOMI && present -> Fix.AUTOSTART
             else -> Fix.MAKER_TIPS
         }
@@ -90,17 +125,31 @@ object Background {
         else -> Hold.OPTIMISED
     }
 
-    /** Whole hours since the last successful run, from [PAUSE_AFTER_HOURS] on; null before or without one. */
-    fun pausedHours(lastSuccessAt: Long?, now: Long): Int? {
-        if (lastSuccessAt == null) return null
-        val hours = (now - lastSuccessAt) / 3_600_000L
+    /**
+     * Whole hours since the last successful run, from [PAUSE_AFTER_HOURS] on;
+     * null before or without one. Also null when an hourly run started since
+     * ([lastRunAt]) and only came to nothing: the phone does let the app run,
+     * and what stopped it was said by that run.
+     */
+    fun pausedHours(lastSuccessAt: Long?, lastRunAt: Long?, now: Long): Int? {
+        fun hoursSince(at: Long) = (now - at) / 3_600_000L
+        if (lastSuccessAt == null || (lastRunAt != null && hoursSince(lastRunAt) < PAUSE_AFTER_HOURS)) return null
+        val hours = hoursSince(lastSuccessAt)
         return if (hours >= PAUSE_AFTER_HOURS) hours.coerceAtMost(Int.MAX_VALUE.toLong()).toInt() else null
     }
 
     /**
-     * The card, or null when nothing holds the app back and it has not paused.
+     * The card for the worst thing in the way, or null when there is none and
+     * the app has not paused; the next one shows once that is settled.
      * [directDialog]: this build may ask with the system's exemption dialog.
      * [vendor]: the maker's button, see [VendorSettings.fix].
+     * [hibernates]: Android may hibernate the app when nobody opens it.
+     * [putOff]: names of the holds the user has dealt with or put off. No app
+     * can ask whether it is on Samsung's list, so a tap that led there counts
+     * as done, but only until the app does pause: then every hold is back.
+     * [accessLost]: the Health Connect permissions are gone, which explains the
+     * pause. Hibernation is the one hold that takes them along, so on a phone
+     * where it can strike the card says that and nothing else.
      */
     fun card(
         exempt: Boolean,
@@ -109,16 +158,29 @@ object Background {
         pausedHours: Int?,
         directDialog: Boolean,
         vendor: Fix,
+        hibernates: Boolean = false,
+        putOff: Set<String> = emptySet(),
+        accessLost: Boolean = false,
     ): BackgroundCard? {
-        val hold = hold(exempt, bucket, restricted)
+        if (accessLost && pausedHours != null) {
+            if (hibernates) return BackgroundCard(Hold.UNUSED, pausedHours, Fix.APP_INFO, secondary = null)
+            return card(exempt, bucket, restricted, pausedHours = null, directDialog, vendor, hibernates = false, putOff)
+        }
+        val ahead = listOfNotNull(
+            Hold.MAKER.takeIf { vendor == Fix.NEVER_SLEEPING },
+            Hold.UNUSED.takeIf { hibernates },
+        ).filter { pausedHours != null || it.name !in putOff }
+        val hold = hold(exempt, bucket, restricted).takeIf { it != Hold.NONE } ?: ahead.firstOrNull() ?: Hold.NONE
         if (hold == Hold.NONE && pausedHours == null) return null
         val primary = when {
             // "Restricted" is undone on the app's battery page, not in the optimisation list.
-            restricted -> Fix.APP_INFO
+            restricted || hold == Hold.UNUSED -> Fix.APP_INFO
             !exempt -> if (directDialog) Fix.ALLOW else Fix.BATTERY_SETTINGS
             // Android lets the app run, so the maker's own limits are left.
             else -> vendor
         }
-        return BackgroundCard(hold, pausedHours, primary, vendor.takeIf { it != primary })
+        // On a Samsung phone Android's own pause may be the reason all the same.
+        val card = BackgroundCard(hold, pausedHours, primary, vendor.takeIf { it != primary } ?: Fix.APP_INFO.takeIf { hibernates })
+        return if (card.canWait) card.copy(secondary = null) else card
     }
 }

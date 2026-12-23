@@ -6,6 +6,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import dev.healthlog.sync.Status
 import dev.healthlog.sync.health.Readiness
+import dev.healthlog.sync.sync.Work
 import dev.healthlog.sync.ui.MainActions
 import dev.healthlog.sync.ui.PermissionSummary
 import dev.healthlog.sync.ui.StatusContent
@@ -32,7 +33,7 @@ class RoutesCardTest {
     )
 
     private fun show(open: Int, s: Status = status, p: PermissionSummary = perms, actions: MainActions = MainActions(), running: Boolean = false) =
-        compose.setContent { HealthLogTheme { StatusContent(s, p, actions, running = running, openRoutes = open) } }
+        compose.setContent { HealthLogTheme { StatusContent(s, p, actions, work = Work(running = running), openRoutes = open) } }
 
     @Test
     fun `a workout that waits for its track asks for it`() {

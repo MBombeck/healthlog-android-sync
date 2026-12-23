@@ -13,6 +13,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -52,6 +53,33 @@ enum class RunScope { ALL, SCREEN_TIME_ONLY, NOTHING }
 /** [error] is what the run reports when it is done, or instead of running. */
 data class RunPlan(val scope: RunScope, val error: String?)
 
+/**
+ * The sync work as WorkManager holds it. The hourly run is always queued and
+ * says nothing by that; only the one-time runs do.
+ */
+data class Work(
+    val running: Boolean = false,
+    /** A one-time run waits, for its turn, its time or its network. */
+    val queued: Boolean = false,
+    /** One of them waits for neither an earlier run nor a set time. */
+    val startsNow: Boolean = false,
+    /** When a run that failed is tried again. */
+    val retryAt: Long? = null,
+) {
+    companion object {
+        fun of(hourly: List<WorkInfo>, oneTime: List<WorkInfo>): Work {
+            val waiting = oneTime.filter { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
+            return Work(
+                running = (hourly + oneTime).any { it.state == WorkInfo.State.RUNNING },
+                queued = waiting.isNotEmpty(),
+                startsNow = waiting.any { it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount == 0 && it.initialDelayMillis == 0L },
+                retryAt = (hourly + oneTime).filter { it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount > 0 }
+                    .minOfOrNull { it.nextScheduleTimeMillis },
+            )
+        }
+    }
+}
+
 /** How a one-time run is asked for, which decides what becomes of the one that is there; see [SyncWorker.policy]. */
 enum class Ask {
     /** A tap: now, unless a run is at work already. */
@@ -83,7 +111,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val trigger = inputData.getString(KEY_TRIGGER) ?: TRIGGER_PERIODIC
         if (state.dropOrphanedPairing()) {
             cancelAll(applicationContext)
-            return fail(state, SyncError.RESTORED, Result.success())
+            return fail(state, null, SyncError.RESTORED, Result.success())
         }
         val pairing = state.pairing() ?: return Result.success()
         val server = pairing.server.toHttpUrl()
@@ -94,47 +122,60 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             enqueue(applicationContext, TRIGGER_CONTINUE, Ask.AFTER, delaySeconds = 0, wifiOnly = true)
             return Result.success()
         }
-        // Only an hourly run sees the bucket Android keeps the app in; any
-        // run started from the open app would see the active one.
-        if (trigger == TRIGGER_PERIODIC) {
-            state.recordStandbyBucket(applicationContext.getSystemService(UsageStatsManager::class.java).appStandbyBucket)
+        if (trigger == TRIGGER_PERIODIC && !appInFront()) {
+            state.recordBackgroundRun(applicationContext.getSystemService(UsageStatsManager::class.java).appStandbyBucket)
         }
 
         // Missing, too old, or without background and history reads: no run
         // at all, rather than one that quietly brings over only part of the data.
         HealthConnectGate.errorCode(HealthConnectGate.check(applicationContext))?.let { code ->
-            return fail(state, code, Result.success())
+            return fail(state, pairing.id, code, Result.success())
         }
         val client = HealthConnectClient.getOrCreate(applicationContext)
 
         return try {
-            val granted = client.permissionController.getGrantedPermissions()
-            val backgroundOk = trigger == TRIGGER_MANUAL || RecordKinds.BACKGROUND in granted
+            var granted = client.permissionController.getGrantedPermissions()
+            fun backgroundOk() = trigger == TRIGGER_MANUAL || RecordKinds.BACKGROUND in granted
+            val before = state.status.first()
+            fun planFor(kindsAllowed: Boolean, screenTime: Boolean): RunPlan {
+                val anyAllowed = RecordKinds.anyAllowed(granted)
+                return plan(
+                    kindsAllowed, backgroundOk(), screenTime,
+                    awaitsGrant = awaitsGrant(anyAllowed, before.lastSuccessAt),
+                    accessLost = accessLost(anyAllowed, before.healthRead),
+                )
+            }
             val screenTime = UsageStatsScreenTime(applicationContext) { state.screenTimeApps() }
             // Without background reading and without screen time there is
             // nothing to do, and no reason to ask the server.
-            if (!backgroundOk && !screenTime.granted()) return fail(state, SyncError.NO_BACKGROUND, Result.success())
+            if (!backgroundOk() && !screenTime.granted()) {
+                return stop(state, pairing.id, planFor(kindsAllowed = false, screenTime = false))
+            }
             val serverState = app.api.state(server, pairing.token)
+            state.recordAnswer()
+            // Again, because the server may take its time and the first run after
+            // pairing goes on while the user chooses. No other run would follow.
+            granted = client.permissionController.getGrantedPermissions()
             val screenTimeWanted = WireAggregate.SCREEN_TIME in serverState.wantedAggregates
             state.recordScreenTimeWanted(screenTimeWanted)
             state.recordRoutesWanted(serverState.takesRoutes)
             // Types the user has not allowed are left out; the rest syncs.
             val selection = RecordKinds.select(granted, serverState) { RecordKinds.isAvailable(it, client.features) }
-            val plan = plan(
-                kindsAllowed = selection.kinds.isNotEmpty(),
-                backgroundOk = backgroundOk,
-                screenTime = screenTimeWanted && screenTime.granted(),
-            )
-            if (plan.scope == RunScope.NOTHING) return fail(state, plan.error!!, Result.success())
+            val plan = planFor(kindsAllowed = selection.kinds.isNotEmpty(), screenTime = screenTimeWanted && screenTime.granted())
+            if (plan.scope == RunScope.NOTHING) return stop(state, pairing.id, plan)
             // Screen time alone: Health Connect is not read in this run.
             val kinds = if (plan.scope == RunScope.ALL) selection.kinds else emptyList()
 
             // The run can read and has something to read: whatever an earlier
             // run reported is settled. Waiting for the end of the run would
             // leave "No data allowed" on the screen through a whole first import.
-            state.clearError()
-            Notifier.clearProblem(applicationContext)
-            state.recordImportTypes(kinds.map { it.name }.toSet())
+            // A run that ends with a problem of its own settles nothing, or it
+            // would be news every hour.
+            if (plan.error == null) {
+                state.clearError()
+                Notifier.clearProblem(applicationContext)
+            }
+            if (kinds.isNotEmpty()) state.recordImportTypes(kinds.map { it.name }.toSet())
 
             // A first import gets a foreground service while the user started it
             // or the app is in front, so it keeps going when the app is closed
@@ -181,7 +222,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             )
             if (state.pairingId() != pairing.id) return Result.success()
             // Screen time went out, but Health Connect could not be read.
-            plan.error?.let { return fail(state, it, Result.success()) }
+            plan.error?.let { return fail(state, pairing.id, it, Result.success()) }
             // Read before the success is written: a run that finished the
             // first import still counts as part of it in the history.
             val firstImport = state.status.first().backfillPending || result.backfillPending
@@ -207,40 +248,51 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         } catch (e: PairingChanged) {
             Result.success()
         } catch (e: ApiException.Unauthorized) {
-            cancelPeriodic(applicationContext)
-            fail(state, SyncError.UNAUTHORIZED, Result.failure())
+            // Pairing again with the same server ends the old token; the
+            // hourly run is the new pairing's by then.
+            if (state.pairingId() == pairing.id) cancelPeriodic(applicationContext)
+            fail(state, pairing.id, SyncError.UNAUTHORIZED, Result.failure())
         } catch (e: SecurityException) {
             // A permission was revoked while running, or the app left the
             // foreground without background reading. Progress up to the last
             // accepted batch is stored; the next run reads what is still allowed.
-            fail(state, SyncError.forRefusedRead(backgroundGranted(client)), Result.success())
+            fail(state, pairing.id, SyncError.forRefusedRead(backgroundGranted(client)), Result.success())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val setback = setback(e)
+            // Asked now, because later the network may be another one.
+            val setback = setback(e, Connectivity.now(applicationContext).online)
             when {
-                setback != null -> waitOut(state, trigger, setback)
-                e is ApiException.Failed && e.code == 426 -> fail(state, SyncError.APP_TOO_OLD, Result.failure())
-                e is ApiException.Failed -> { state.recordError(SyncError.SERVER); Result.failure() }
+                setback != null -> waitOut(state, pairing.id, trigger, setback)
+                e is ApiException.Failed && e.code == 426 -> fail(state, pairing.id, SyncError.APP_TOO_OLD, Result.failure())
+                e is ApiException.Failed -> fail(state, pairing.id, SyncError.SERVER_REFUSED, Result.failure())
                 else -> throw e
             }
         }
     }
 
-    /** The one way out for a run that can be tried again: its error is stored, and either a time is set or [retries] decides. */
-    private suspend fun waitOut(state: AppState, trigger: String, setback: Setback): Result {
-        state.recordError(setback.error)
-        if (setback.waitSeconds == null) return if (retries(trigger, runAttemptCount)) Result.retry() else Result.success()
-        enqueue(applicationContext, TRIGGER_CONTINUE, Ask.AFTER, delaySeconds = setback.waitSeconds, wifiOnly = state.wifiOnly())
-        return Result.success()
+    /** The one way out for a run that can be tried again: its error is reported, and either a time is set or [retries] decides. */
+    private suspend fun waitOut(state: AppState, pairingId: String, trigger: String, setback: Setback): Result {
+        val result = when {
+            setback.waitSeconds != null -> {
+                enqueue(applicationContext, TRIGGER_CONTINUE, Ask.AFTER, delaySeconds = setback.waitSeconds, wifiOnly = state.wifiOnly())
+                Result.success()
+            }
+            retries(trigger, runAttemptCount) -> Result.retry()
+            else -> Result.success()
+        }
+        return fail(state, pairingId, setback.error, result)
     }
 
-    /** Records [code] and notifies once if only the user can fix it. */
-    private suspend fun fail(state: AppState, code: String, result: Result): Result {
-        state.recordError(code)
-        if (state.claimNotification(code)) Notifier.problem(applicationContext, code)
+    /** The one way a run reports a problem: stored for the screen, and notified when it is time; see [AppState.recordError]. */
+    private suspend fun fail(state: AppState, pairingId: String?, code: String, result: Result): Result {
+        if (state.recordError(code, pairingId)) Notifier.problem(applicationContext, code)
         return result
     }
+
+    /** Ends a run that has nothing to read, with the reason when there is one to tell. */
+    private suspend fun stop(state: AppState, pairingId: String, plan: RunPlan): Result =
+        if (plan.error == null) Result.success() else fail(state, pairingId, plan.error, Result.success())
 
     /** Asked again after a refused read, because the grant may have changed during the run. */
     private suspend fun backgroundGranted(client: HealthConnectClient): Boolean = try {
@@ -311,10 +363,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         fun foregroundWanted(trigger: String, backfillPending: Boolean, appInFront: Boolean): Boolean =
             backfillPending && (trigger == TRIGGER_MANUAL || appInFront)
 
-        /** What [e] means for a run that may be tried again; null for anything waiting does not settle. */
-        fun setback(e: Exception): Setback? = when (e) {
+        /** What [e] means for a run that may be tried again, [online] whether the phone has a network; null for anything waiting does not settle. */
+        fun setback(e: Exception, online: Boolean): Setback? = when (e) {
             is ApiException.RetryLater -> Setback(SyncError.SERVER, e.retryAfterSeconds?.coerceIn(1, 6 * 3600))
-            is ApiException.Offline -> Setback(SyncError.OFFLINE)
+            is ApiException.Offline -> Setback(SyncError.forConnection(e.certificate, online))
             // The same batch is still being processed under its key.
             is ApiException.Failed -> if (e.code == 409) Setback(SyncError.SERVER) else null
             else -> when (HealthConnectErrors.classify(e)) {
@@ -401,27 +453,79 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
 
         /**
-         * Screen time needs neither a Health Connect type nor background
-         * reading, so a user who allowed only usage access still gets it.
+         * Whether the user has yet to choose data after pairing: nothing is
+         * allowed and no run has ever succeeded. The screen asks for it then;
+         * it is not a problem to report.
          */
-        fun plan(kindsAllowed: Boolean, backgroundOk: Boolean, screenTime: Boolean): RunPlan = when {
+        fun awaitsGrant(anyAllowed: Boolean, lastSuccessAt: Long?): Boolean = !anyAllowed && lastSuccessAt == null
+
+        /**
+         * Whether Health Connect was read before and nothing is allowed there
+         * any more. Usage access is no Health Connect permission and outlasts
+         * the others, so screen time that still goes out does not make up for it.
+         */
+        fun accessLost(anyAllowed: Boolean, healthRead: Boolean): Boolean = !anyAllowed && healthRead
+
+        /**
+         * Screen time needs neither a Health Connect type nor background
+         * reading, so a user who allowed only usage access still gets it. What
+         * is missing beside it is reported all the same; see [accessLost].
+         */
+        fun plan(
+            kindsAllowed: Boolean,
+            backgroundOk: Boolean,
+            screenTime: Boolean,
+            awaitsGrant: Boolean = false,
+            accessLost: Boolean = false,
+        ): RunPlan = when {
             kindsAllowed && backgroundOk -> RunPlan(RunScope.ALL, null)
-            screenTime -> RunPlan(RunScope.SCREEN_TIME_ONLY, if (!backgroundOk && kindsAllowed) SyncError.NO_BACKGROUND else null)
+            screenTime -> RunPlan(
+                RunScope.SCREEN_TIME_ONLY,
+                when {
+                    kindsAllowed -> SyncError.NO_BACKGROUND
+                    accessLost -> SyncError.NO_PERMISSION
+                    else -> null
+                },
+            )
+            awaitsGrant -> RunPlan(RunScope.NOTHING, null)
+            accessLost -> RunPlan(RunScope.NOTHING, SyncError.NO_PERMISSION)
             !backgroundOk -> RunPlan(RunScope.NOTHING, SyncError.NO_BACKGROUND)
             else -> RunPlan(RunScope.NOTHING, SyncError.NO_PERMISSION)
         }
 
         /**
-         * True while a sync is actually running, whichever request started it.
-         * Read from WorkManager and not from a stored flag, which would stay
-         * set when the process is killed in the middle of a run.
+         * What the sync is doing, whichever request started it. Read from
+         * WorkManager and not from a stored flag, which would stay set when the
+         * process is killed in the middle of a run.
          */
-        fun running(context: Context): Flow<Boolean> {
+        fun work(context: Context): Flow<Work> {
             val wm = WorkManager.getInstance(context)
-            val works = listOf(PERIODIC, ONE_TIME, CONTINUE).map(wm::getWorkInfosForUniqueWorkFlow)
-            return combine(works) { infos -> infos.any { list -> list.any { it.state == WorkInfo.State.RUNNING } } }
-                .distinctUntilChanged()
+            return combine(listOf(PERIODIC, ONE_TIME, CONTINUE).map(wm::getWorkInfosForUniqueWorkFlow)) { (hourly, now, next) ->
+                Work.of(hourly, now + next)
+            }.distinctUntilChanged()
         }
+
+        /**
+         * "Only Wi-Fi" was switched. The hourly run and the one-time runs that
+         * wait take the new network at once; otherwise a run queued under the
+         * old choice would go on waiting for Wi-Fi nobody asks for any more.
+         */
+        suspend fun networkChoiceChanged(context: Context) {
+            schedulePeriodic(context)
+            val wm = WorkManager.getInstance(context)
+            val wifiOnly = wifiOnly(context)
+            for ((name, trigger) in listOf(ONE_TIME to TRIGGER_MANUAL, CONTINUE to TRIGGER_CONTINUE)) {
+                wm.getWorkInfosForUniqueWorkFlow(name).first()
+                    .filter { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
+                    .forEach { wm.updateWork(request(trigger, wifiOnly).setInitialDelay(it.initialDelayMillis, TimeUnit.MILLISECONDS).setId(it.id).build()) }
+            }
+        }
+
+        private fun request(trigger: String, wifiOnly: Boolean): OneTimeWorkRequest.Builder =
+            OneTimeWorkRequestBuilder<SyncWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(networkType(wifiOnly)).build())
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+                .setInputData(workDataOf(KEY_TRIGGER to trigger))
 
         private suspend fun enqueue(
             context: Context,
@@ -431,10 +535,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             wifiOnly: Boolean,
             expedited: Boolean = false,
         ) {
-            val request = OneTimeWorkRequestBuilder<SyncWorker>()
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(networkType(wifiOnly)).build())
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
-                .setInputData(workDataOf(KEY_TRIGGER to trigger))
+            val request = request(trigger, wifiOnly)
                 // Expedited work cannot be delayed.
                 .apply {
                     if (expedited) {

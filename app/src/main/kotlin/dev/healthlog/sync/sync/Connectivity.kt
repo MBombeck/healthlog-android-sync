@@ -9,30 +9,39 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 
+/**
+ * The phone's network as WorkManager's constraints see it, so it says what a
+ * queued run is held back by: [online] is the default network with internet,
+ * checked by the system; [metered] is what "Only on Wi-Fi" waits out.
+ */
+data class Net(val online: Boolean = true, val metered: Boolean = false)
+
 object Connectivity {
-    /**
-     * Whether the phone has a network the sync's work may run on: the default
-     * network, with internet and checked by the system. This is the condition
-     * WorkManager waits for, so it says whether a queued run is held back by
-     * the network or merely waiting for its turn.
-     */
-    fun online(context: Context): Flow<Boolean> = callbackFlow {
+    fun watch(context: Context): Flow<Net> = callbackFlow {
         val cm = context.getSystemService(ConnectivityManager::class.java)
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                trySend(usable(caps))
+                trySend(net(caps))
             }
 
             override fun onLost(network: Network) {
-                trySend(false)
+                trySend(net(null))
             }
         }
-        trySend(cm.getNetworkCapabilities(cm.activeNetwork)?.let(::usable) == true)
+        trySend(now(context))
         cm.registerDefaultNetworkCallback(callback)
         awaitClose { cm.unregisterNetworkCallback(callback) }
     }.distinctUntilChanged()
 
-    private fun usable(caps: NetworkCapabilities): Boolean =
-        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    fun now(context: Context): Net {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        return net(cm.getNetworkCapabilities(cm.activeNetwork))
+    }
+
+    private fun net(caps: NetworkCapabilities?): Net = Net(
+        online = caps != null &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+        metered = caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+    )
 }

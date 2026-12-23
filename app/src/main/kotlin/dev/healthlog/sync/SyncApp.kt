@@ -7,17 +7,28 @@ import dev.healthlog.sync.api.HealthLogApi
 import dev.healthlog.sync.api.VersionInfo
 import dev.healthlog.sync.api.PairRequest
 import dev.healthlog.sync.api.WireRoutePoint
+import dev.healthlog.sync.auth.TokenVault
+import dev.healthlog.sync.sync.Connectivity
 import dev.healthlog.sync.sync.DataStoreSyncStore
 import dev.healthlog.sync.sync.ImportProgress
+import dev.healthlog.sync.sync.Notifier
 import dev.healthlog.sync.sync.ScopedSyncStore
 import dev.healthlog.sync.sync.TypeProgress
 import dev.healthlog.sync.sync.SyncEngine
 import dev.healthlog.sync.sync.SyncStore
 import dev.healthlog.sync.sync.SyncWorker
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 
 /** The few shared objects, created once. No DI framework needed at this size. */
@@ -69,11 +80,53 @@ class SyncApp : Application() {
 
         /** The code is unknown, expired or used. */
         data object CodeInvalid : PairResult
-        data class Failed(val reason: String) : PairResult
+
+        /** No whole answer; [code] is one of [SyncError.forConnection]. */
+        data class NoConnection(val code: String) : PairResult
+
+        /** The server is there but answered with an error of its own. */
+        data class ServerError(val status: Int) : PairResult
+
+        /** Something on the phone, the keystore for instance. */
+        data object Failed : PairResult
+    }
+
+    /** A pairing the user asked for: at work while [result] is null, afterwards kept until the screen has dealt with the answer. */
+    data class PairAttempt(val server: String, val code: String, val result: PairResult? = null) {
+        val atWork: Boolean get() = result == null
+
+        /** What went wrong with this address and code, if they are the ones that were tried. */
+        fun problem(server: String, code: String): PairResult? =
+            result.takeIf { it != PairResult.Ok && server == this.server && code == this.code }
+    }
+
+    private val scope = MainScope()
+    private val attempts = MutableStateFlow<PairAttempt?>(null)
+    val attempt: StateFlow<PairAttempt?> = attempts.asStateFlow()
+    private var pairing: Job? = null
+
+    /** Storing a pairing and forgetting one take several steps each, and never mix. */
+    private val storing = Mutex()
+
+    /**
+     * Pairs with a server, one at a time. This belongs to the app and not to
+     * the screen: a code works once, and pairing again with the same server
+     * ends the old token at once, so an answer that finds the screen rotated
+     * away must still be stored.
+     */
+    fun pair(server: String, code: String) {
+        if (attempts.value?.atWork == true) return
+        attempts.value = PairAttempt(server, code)
+        pairing = scope.launch { attempts.value = PairAttempt(server, code, exchange(server, code)) }
+    }
+
+    /** The screen has dealt with the last answer. An attempt at work stays. */
+    fun forgetAttempt() {
+        if (attempts.value?.atWork == false) attempts.value = null
     }
 
     /** Exchanges the one-time code for a token and starts syncing. */
-    suspend fun pair(serverInput: String, code: String): PairResult {
+    internal suspend fun exchange(serverInput: String, code: String): PairResult {
         val server = HealthLogApi.parseServer(serverInput, allowHttp = BuildConfig.DEBUG)
             ?: return PairResult.InvalidServer
         return try {
@@ -92,30 +145,47 @@ class SyncApp : Application() {
                 if (e.code != 409) throw e
                 api.pair(server, request(appState.renewInstallId()))
             }
-            // A run of the previous pairing must not carry on under the new one.
-            SyncWorker.cancelAll(this)
-            syncStore.clear()
-            appState.savePairing(server.toString(), response.token)
-            SyncWorker.schedulePeriodic(this)
-            // Expedited, so the first import gets going even if the user
-            // leaves the app right after connecting.
-            SyncWorker.syncNow(this, expedited = true)
+            storing.withLock {
+                // First, because the keystore can fail: until here the old connection is untouched.
+                val sealed = TokenVault.encrypt(response.token)
+                // A run of the previous pairing must not carry on under the new one.
+                SyncWorker.cancelAll(this)
+                syncStore.clear()
+                sharedRoutes.clear()
+                appState.savePairing(server.toString(), sealed)
+                Notifier.clearProblem(this)
+                SyncWorker.schedulePeriodic(this)
+                // Expedited, so the first import gets going even if the user
+                // leaves the app right after connecting. When nothing is allowed
+                // in Health Connect yet, the run ends at once and says nothing.
+                SyncWorker.syncNow(this, expedited = true)
+            }
             PairResult.Ok
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiException.Unauthorized) {
             PairResult.CodeInvalid
         } catch (e: ApiException.Failed) {
-            if (e.code == 403 || e.code == 404) PairResult.NotSupported else PairResult.Failed(e.message ?: "HTTP ${e.code}")
+            // 2xx: something answers there, but not HealthLog.
+            if (e.code == 403 || e.code == 404 || e.code in 200..299) PairResult.NotSupported else PairResult.ServerError(e.code)
+        } catch (e: ApiException.RetryLater) {
+            PairResult.ServerError(e.code)
+        } catch (e: ApiException.Offline) {
+            PairResult.NoConnection(SyncError.forConnection(e.certificate, Connectivity.now(this).online))
         } catch (e: Exception) {
-            PairResult.Failed(e.message ?: e.javaClass.simpleName)
+            PairResult.Failed
         }
     }
 
+    /** Forgets the connection, and drops an attempt at another one that is still at work: it must not bring the phone back. */
     suspend fun disconnect() {
-        SyncWorker.cancelAll(this)
-        syncStore.clear()
-        sharedRoutes.clear()
-        appState.clear()
+        pairing?.cancel()
+        attempts.value = null
+        storing.withLock {
+            SyncWorker.cancelAll(this)
+            syncStore.clear()
+            sharedRoutes.clear()
+            appState.clear()
+        }
     }
 }

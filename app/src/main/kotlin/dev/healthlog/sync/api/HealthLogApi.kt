@@ -14,26 +14,49 @@ import java.util.zip.GZIPOutputStream
 import okhttp3.Response
 import java.io.IOException
 import java.security.MessageDigest
+import java.security.cert.CertPathValidatorException
+import java.security.cert.CertificateException
 import java.time.Duration
 import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLPeerUnverifiedException
 
 /** Why a call to the server did not succeed, in the terms the worker acts on. */
-sealed class ApiException(message: String) : Exception(message) {
+sealed class ApiException(message: String, cause: Throwable? = null) : Exception(message, cause) {
     /** 401: token revoked or expired. The user has to pair again. */
     class Unauthorized : ApiException("unauthorized")
 
     /** 429, 503 or another 5xx: try again later, after [retryAfterSeconds] if given. */
     class RetryLater(val code: Int, val retryAfterSeconds: Long?) : ApiException("retry later ($code)")
 
-    /** Network failure before any response. */
-    class Offline(cause: IOException) : ApiException(cause.message ?: "offline")
+    /** No whole answer: no network, no server at the address, or a [certificate] this phone does not accept. */
+    class Offline(cause: IOException) : ApiException(cause.message ?: "offline", cause) {
+        val certificate: Boolean = isCertificateProblem(cause)
+    }
 
     /** Any other non-2xx, with the server's `meta.errorCode` when it sent one. Not retried automatically. */
     class Failed(val code: Int, val serverMessage: String?, val errorCode: String? = null) :
         ApiException(serverMessage ?: errorCode ?: "HTTP $code")
+}
+
+/**
+ * Whether [e] is about the certificate itself (expired, unknown authority,
+ * another host name). A handshake that merely broke off is an SSLException
+ * too, so the exception types above it do not decide. A server with several
+ * addresses is tried on each, and OkHttp keeps the failures of the others as
+ * suppressed ones: IPv4 may refuse the certificate and IPv6 the connection.
+ */
+private fun isCertificateProblem(e: Throwable, depth: Int = 0): Boolean =
+    e is CertificateException || e is CertPathValidatorException || e is SSLPeerUnverifiedException ||
+        (depth < 10 && (listOfNotNull(e.cause) + e.suppressed).any { isCertificateProblem(it, depth + 1) })
+
+/** The server as the user should recognise it: the host in its ASCII form, and the port when it is not the usual one. */
+fun HttpUrl.hostLabel(): String {
+    // OkHttp leaves out the brackets of an IPv6 address, and a port would read as part of it.
+    val name = if (':' in host) "[$host]" else host
+    return if (port == HttpUrl.defaultPort(scheme)) name else "$name:$port"
 }
 
 class HealthLogApi(
@@ -84,20 +107,23 @@ class HealthLogApi(
     }
 
     private suspend fun <T> execute(request: Request, parse: (String) -> T): T = withContext(Dispatchers.IO) {
-        val response: Response = try {
-            http.newCall(request).execute()
+        val (response: Response, text) = try {
+            // The body still comes over the network, so it belongs to the call.
+            http.newCall(request).execute().use { it to it.body.string() }
         } catch (e: IOException) {
             throw ApiException.Offline(e)
         }
-        response.use {
-            val text = it.body.string()
-            when {
-                it.isSuccessful -> parse(text)
-                it.code == 401 -> throw ApiException.Unauthorized()
-                it.code == 429 || it.code >= 500 ->
-                    throw ApiException.RetryLater(it.code, retryAfterSeconds(it.header("Retry-After")))
-                else -> serverError(text).let { e -> throw ApiException.Failed(it.code, e?.message, e?.code) }
+        when {
+            response.isSuccessful -> try {
+                parse(text)
+            } catch (e: IllegalArgumentException) {
+                // A login page of something in front of HealthLog, for instance.
+                throw ApiException.Failed(response.code, "not an answer from HealthLog")
             }
+            response.code == 401 -> throw ApiException.Unauthorized()
+            response.code == 429 || response.code >= 500 ->
+                throw ApiException.RetryLater(response.code, retryAfterSeconds(response.header("Retry-After")))
+            else -> serverError(text).let { e -> throw ApiException.Failed(response.code, e?.message, e?.code) }
         }
     }
 
@@ -151,7 +177,9 @@ class HealthLogApi(
         /**
          * Normalises what the user typed or the QR code carried into a base
          * URL ending in "/". HTTPS only; plain HTTP is accepted in debug builds
-         * for an emulator talking to a local server.
+         * for an emulator talking to a local server. A user name in front of
+         * the host is refused, because `known.example@other.example` reads as
+         * the wrong server, and so are a query and a fragment.
          */
         fun parseServer(input: String, allowHttp: Boolean): HttpUrl? {
             val trimmed = input.trim().trimEnd('/')
@@ -159,6 +187,8 @@ class HealthLogApi(
             val withScheme = if ("://" in trimmed) trimmed else "https://$trimmed"
             val url = "$withScheme/".toHttpUrlOrNull() ?: return null
             if (url.scheme != "https" && !(allowHttp && url.scheme == "http")) return null
+            if (url.username.isNotEmpty() || url.password.isNotEmpty()) return null
+            if (url.query != null || url.fragment != null) return null
             return url
         }
     }

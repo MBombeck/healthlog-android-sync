@@ -2,12 +2,16 @@ package dev.healthlog.sync.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.PreviewLightDark
+import androidx.compose.ui.tooling.preview.PreviewParameter
+import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import dev.healthlog.sync.Status
 import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.health.Readiness
 import dev.healthlog.sync.health.RecordKinds
+import dev.healthlog.sync.sync.Net
 import dev.healthlog.sync.sync.TypeProgress
+import dev.healthlog.sync.sync.Work
 import dev.healthlog.sync.ui.theme.HealthLogTheme
 
 /**
@@ -43,6 +47,10 @@ object Samples {
         batteryUnrestricted = true,
     )
 
+    private val nothingAllowed = granted.copy(grantedTypes = 0, background = false, history = false, checked = true)
+    private val hoursAgo = synced.copy(lastSuccessAt = NOW - 3 * 3_600_000L)
+    private val monthsAgo = synced.copy(lastSuccessAt = NOW - 120 * 24 * 3_600_000L)
+
     /** A first import part way through: some types in, the rest counting. */
     private val importing = listOf(
         TypeProgress("BloodPressureRecord", done = true, sent = 1_284, stored = 1_284),
@@ -62,14 +70,20 @@ object Samples {
         s: Status = synced,
         p: PermissionSummary = granted,
         confirm: Boolean = false,
-        online: Boolean = true,
+        work: Work = Work(),
+        net: Net = Net(),
         rows: List<TypeProgress> = emptyList(),
         paused: Int? = null,
         routes: Int = 0,
+        top: @Composable () -> Unit = {},
     ) = StatusContent(
         s, p, MainActions(),
-        online = online, importRows = rows, openRoutes = routes, pausedHours = paused, now = NOW, confirmDisconnect = confirm,
+        work = work, net = net, importRows = rows, openRoutes = routes, pausedHours = paused, now = NOW, confirmDisconnect = confirm, top = top,
     )
+
+    @Composable
+    private fun Link(replaces: String? = null, problem: SyncApp.PairResult? = null) =
+        LinkCard(SERVER, replaces, busy = false, problem = problem, onConnect = {}, onDrop = {})
 
     val all = listOf(
         ScreenSample("01-pair-scan") { Pairing() },
@@ -80,7 +94,7 @@ object Samples {
         ScreenSample("06-status-first-import") {
             Paired(synced.copy(backfillPending = true, backfillDone = 3, backfillTotal = importing.size), rows = importing)
         },
-        ScreenSample("07-status-offline") { Paired(synced.copy(lastError = SyncError.OFFLINE), online = false) },
+        ScreenSample("07-status-offline") { Paired(synced.copy(lastError = SyncError.OFFLINE), net = Net(online = false)) },
         ScreenSample("08-status-battery") { Paired(p = granted.copy(batteryUnrestricted = false)) },
         ScreenSample("09-access-partial") { Paired(p = granted.copy(grantedTypes = total * 2 / 3)) },
         ScreenSample("10-access-background-history-off") { Paired(p = granted.copy(background = false, history = false)) },
@@ -94,11 +108,11 @@ object Samples {
         ScreenSample("18-status-syncing") {
             StatusContent(
                 synced.copy(lastSuccessAt = null, backfillPending = true, backfillDone = 3, backfillTotal = importing.size),
-                granted, MainActions(), running = true, importRows = importing, now = NOW,
+                granted, MainActions(), work = Work(running = true), importRows = importing, now = NOW,
             )
         },
         ScreenSample("19-status-paused-samsung") {
-            Paired(synced.copy(lastSuccessAt = NOW - 31 * 3_600_000L), p = granted.copy(vendorFix = Fix.DEVICE_CARE), paused = 31)
+            Paired(synced.copy(lastSuccessAt = NOW - 31 * 3_600_000L), p = granted.copy(vendorFix = Fix.NEVER_SLEEPING, hibernates = true), paused = 31)
         },
         ScreenSample("20-status-rarely-started") {
             Paired(synced.copy(standbyBucket = Background.BUCKET_RARE), p = granted.copy(batteryUnrestricted = false))
@@ -108,32 +122,34 @@ object Samples {
             Paired(synced.copy(screenTimeWanted = true, screenTimeApps = true), p = granted.copy(usageAccess = true))
         },
         ScreenSample("23-routes-to-allow") { Paired(synced.copy(routesWanted = true), routes = 12) },
+        ScreenSample("24-pair-link") { PairingPage(notice = null, onPrivacy = {}) { Link() } },
+        ScreenSample("25-pair-link-certificate") {
+            PairingPage(notice = null, onPrivacy = {}) { Link(problem = SyncApp.PairResult.NoConnection(SyncError.CERTIFICATE)) }
+        },
+        ScreenSample("26-pair-link-while-connected") { Paired(top = { Link(replaces = "https://old.example.org") }) },
+        ScreenSample("27-status-choose-data") {
+            Paired(synced.copy(lastSuccessAt = null, backfillPending = true), p = nothingAllowed)
+        },
+        ScreenSample("28-error-permissions-gone") { Paired(monthsAgo, p = nothingAllowed.copy(hibernates = true), paused = 120 * 24) },
+        ScreenSample("29-error-server-unreachable") { Paired(hoursAgo.copy(lastError = SyncError.SERVER_UNREACHABLE)) },
+        ScreenSample("30-error-certificate") { Paired(hoursAgo.copy(lastError = SyncError.CERTIFICATE)) },
+        ScreenSample("31-status-waits-for-wifi") {
+            Paired(hoursAgo.copy(wifiOnly = true), work = Work(queued = true, startsNow = true), net = Net(metered = true))
+        },
+        ScreenSample("32-status-next-try") {
+            Paired(hoursAgo.copy(lastError = SyncError.OFFLINE), work = Work(queued = true, retryAt = NOW + 12 * 60_000))
+        },
+        ScreenSample("33-background-samsung") { Paired(p = granted.copy(vendorFix = Fix.NEVER_SLEEPING)) },
+        ScreenSample("34-background-unused") { Paired(p = granted.copy(hibernates = true)) },
+        ScreenSample("35-status-starting") { Paired(hoursAgo, work = Work(queued = true, startsNow = true)) },
+        ScreenSample("36-pair-link-same-server") { Paired(top = { Link(replaces = SERVER) }) },
     )
 }
 
-@Composable
-private fun Show(i: Int) = HealthLogTheme { Samples.all[i].content() }
+private class EverySample : PreviewParameterProvider<ScreenSample> {
+    override val values = Samples.all.asSequence()
+}
 
-@PreviewLightDark @Composable private fun PairScan() = Show(0)
-@PreviewLightDark @Composable private fun PairTyped() = Show(1)
-@PreviewLightDark @Composable private fun PairRestored() = Show(2)
-@PreviewLightDark @Composable private fun PairNotOffered() = Show(3)
-@PreviewLightDark @Composable private fun StatusSynced() = Show(4)
-@PreviewLightDark @Composable private fun StatusFirstImport() = Show(5)
-@PreviewLightDark @Composable private fun StatusOffline() = Show(6)
-@PreviewLightDark @Composable private fun StatusBattery() = Show(7)
-@PreviewLightDark @Composable private fun AccessPartial() = Show(8)
-@PreviewLightDark @Composable private fun AccessBackgroundHistoryOff() = Show(9)
-@PreviewLightDark @Composable private fun ErrorTokenRevoked() = Show(10)
-@PreviewLightDark @Composable private fun ErrorAppTooOld() = Show(11)
-@PreviewLightDark @Composable private fun ErrorHealthConnectMissing() = Show(12)
-@PreviewLightDark @Composable private fun DisconnectConfirm() = Show(13)
-@PreviewLightDark @Composable private fun Privacy() = Show(14)
-@PreviewLightDark @Composable private fun ErrorHealthConnectOutdated() = Show(15)
-@PreviewLightDark @Composable private fun ErrorHealthConnectUnsupported() = Show(16)
-@PreviewLightDark @Composable private fun StatusSyncing() = Show(17)
-@PreviewLightDark @Composable private fun StatusPausedSamsung() = Show(18)
-@PreviewLightDark @Composable private fun StatusRarelyStarted() = Show(19)
-@PreviewLightDark @Composable private fun ScreenTimeOff() = Show(20)
-@PreviewLightDark @Composable private fun ScreenTimeOn() = Show(21)
-@PreviewLightDark @Composable private fun RoutesToAllow() = Show(22)
+@PreviewLightDark
+@Composable
+private fun Screens(@PreviewParameter(EverySample::class) sample: ScreenSample) = HealthLogTheme { sample.content() }

@@ -184,6 +184,9 @@ object RecordKinds {
 
     data class Selection(val kinds: List<RecordKind>, val missing: Set<String>)
 
+    /** Whether the app may read any type at all. */
+    fun anyAllowed(granted: Set<String>): Boolean = all.any { it.readPermission in granted }
+
     const val BACKGROUND = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
     const val HISTORY = HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY
 

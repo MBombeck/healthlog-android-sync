@@ -10,6 +10,7 @@ import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.health.Readiness
 import dev.healthlog.sync.ui.Background
 import dev.healthlog.sync.ui.Fix
+import dev.healthlog.sync.ui.Hold
 import dev.healthlog.sync.ui.MainActions
 import dev.healthlog.sync.ui.PermissionSummary
 import dev.healthlog.sync.ui.StatusContent
@@ -56,13 +57,34 @@ class BackgroundCardTest {
     }
 
     @Test
-    fun `a pause on a Samsung phone leads to Device care`() {
+    fun `a pause on a Samsung phone leads to the apps that never sleep`() {
         val tapped = mutableListOf<Fix>()
-        show(p = exempt.copy(vendorFix = Fix.DEVICE_CARE), paused = 31, actions = MainActions(onFix = { tapped += it }))
+        show(p = exempt.copy(vendorFix = Fix.NEVER_SLEEPING), paused = 31, actions = MainActions(onFix = { tapped += it }))
         compose.onNodeWithText("No sync for 31 hours").assertExists()
-        compose.onNodeWithText("Samsung can put the app to sleep.").assertExists()
-        compose.onNodeWithText("Device care").performClick()
-        assertEquals(listOf(Fix.DEVICE_CARE), tapped)
+        compose.onNodeWithText("Samsung stops apps", substring = true).assertExists()
+        compose.onNodeWithText("Later").assertDoesNotExist()
+        compose.onNodeWithText("Never sleeping apps").performClick()
+        assertEquals(listOf(Fix.NEVER_SLEEPING), tapped)
+    }
+
+    @Test
+    fun `an exempt Samsung phone is told of the list before anything stops, and may put it off`() {
+        val later = mutableListOf<Hold>()
+        show(p = exempt.copy(vendorFix = Fix.NEVER_SLEEPING), actions = MainActions(onLater = { later += it }))
+        compose.onNodeWithText("Sleeping apps").assertExists()
+        // Samsung has a list of that name too, and it does the opposite.
+        compose.onNodeWithText("list \"Never sleeping apps\"", substring = true).assertExists()
+        compose.onNodeWithText("Later").performClick()
+        assertEquals(listOf(Hold.MAKER), later)
+    }
+
+    @Test
+    fun `the pause for unused apps is explained and leads to the app info`() {
+        val tapped = mutableListOf<Fix>()
+        show(p = exempt.copy(hibernates = true), actions = MainActions(onFix = { tapped += it }))
+        compose.onNodeWithText("Unused apps").assertExists()
+        compose.onNodeWithText("App info").performClick()
+        assertEquals(listOf(Fix.APP_INFO), tapped)
     }
 
     @Test

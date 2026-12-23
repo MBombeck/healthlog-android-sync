@@ -13,6 +13,8 @@ import dev.healthlog.sync.sync.Ask
 import dev.healthlog.sync.sync.Batch
 import dev.healthlog.sync.sync.InMemorySyncStore
 import dev.healthlog.sync.sync.RefusalBrake
+import dev.healthlog.sync.sync.RunPlan
+import dev.healthlog.sync.sync.RunScope
 import dev.healthlog.sync.sync.ScopedSyncStore
 import dev.healthlog.sync.sync.Setback
 import dev.healthlog.sync.sync.SyncWorker
@@ -28,6 +30,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.IOException
+import java.security.cert.CertificateException
 import java.time.Instant
 import java.util.UUID
 
@@ -129,13 +132,13 @@ class BackgroundHardeningTest {
 
     @Test
     fun `a problem only the user can fix notifies once until a run succeeds`() {
-        assertTrue(SyncError.shouldNotify(SyncError.UNAUTHORIZED, lastNotified = null))
-        assertFalse(SyncError.shouldNotify(SyncError.UNAUTHORIZED, lastNotified = SyncError.UNAUTHORIZED))
-        assertTrue(SyncError.shouldNotify(SyncError.NO_PERMISSION, lastNotified = SyncError.UNAUTHORIZED))
+        assertTrue(SyncError.shouldNotify(SyncError.UNAUTHORIZED, notified = emptySet()))
+        assertFalse(SyncError.shouldNotify(SyncError.UNAUTHORIZED, notified = setOf(SyncError.UNAUTHORIZED)))
+        assertTrue(SyncError.shouldNotify(SyncError.NO_PERMISSION, notified = setOf(SyncError.UNAUTHORIZED)))
         // Things the app retries on its own never notify.
-        assertFalse(SyncError.shouldNotify(SyncError.OFFLINE, lastNotified = null))
-        assertFalse(SyncError.shouldNotify(SyncError.SERVER, lastNotified = null))
-        assertFalse(SyncError.shouldNotify(SyncError.RATE_LIMITED, lastNotified = null))
+        assertFalse(SyncError.shouldNotify(SyncError.OFFLINE, notified = emptySet()))
+        assertFalse(SyncError.shouldNotify(SyncError.SERVER, notified = emptySet()))
+        assertFalse(SyncError.shouldNotify(SyncError.RATE_LIMITED, notified = emptySet()))
     }
 
     @Test
@@ -192,23 +195,24 @@ class BackgroundHardeningTest {
 
     @Test
     fun `whatever stops a run for now is stored as an error, and only the rest is final`() {
-        assertEquals(Setback(SyncError.SERVER), SyncWorker.setback(ApiException.RetryLater(502, null)))
-        assertEquals(Setback(SyncError.SERVER, 90), SyncWorker.setback(ApiException.RetryLater(429, 90)))
-        assertEquals(Setback(SyncError.SERVER, 21_600), SyncWorker.setback(ApiException.RetryLater(503, 86_400)))
-        assertEquals(Setback(SyncError.OFFLINE), SyncWorker.setback(ApiException.Offline(IOException("timeout"))))
-        assertEquals(Setback(SyncError.SERVER), SyncWorker.setback(ApiException.Failed(409, "in progress")))
-        assertEquals(Setback(SyncError.HEALTH_CONNECT_BUSY), SyncWorker.setback(IllegalStateException("binder died")))
-        assertEquals(Setback(SyncError.RATE_LIMITED, 1800), SyncWorker.setback(IllegalStateException("API call quota exceeded")))
+        assertEquals(Setback(SyncError.SERVER), SyncWorker.setback(ApiException.RetryLater(502, null), online = true))
+        assertEquals(Setback(SyncError.SERVER, 90), SyncWorker.setback(ApiException.RetryLater(429, 90), online = true))
+        assertEquals(Setback(SyncError.SERVER, 21_600), SyncWorker.setback(ApiException.RetryLater(503, 86_400), online = true))
+        assertEquals(Setback(SyncError.SERVER_UNREACHABLE), SyncWorker.setback(ApiException.Offline(IOException("timeout")), online = true))
+        assertEquals(Setback(SyncError.OFFLINE), SyncWorker.setback(ApiException.Offline(IOException("timeout")), online = false))
+        assertEquals(Setback(SyncError.CERTIFICATE), SyncWorker.setback(ApiException.Offline(IOException(CertificateException())), online = true))
+        assertEquals(Setback(SyncError.SERVER), SyncWorker.setback(ApiException.Failed(409, "in progress"), online = true))
+        assertEquals(Setback(SyncError.HEALTH_CONNECT_BUSY), SyncWorker.setback(IllegalStateException("binder died"), online = true))
+        assertEquals(Setback(SyncError.RATE_LIMITED, 1800), SyncWorker.setback(IllegalStateException("API call quota exceeded"), online = true))
 
         for (e in listOf(ApiException.Failed(422, "invalid"), ApiException.Failed(426, null), ApiException.Unauthorized(), SecurityException("revoked"), NullPointerException())) {
-            assertNull(e.toString(), SyncWorker.setback(e))
+            assertNull(e.toString(), SyncWorker.setback(e, online = true))
         }
     }
 
     @Test
     fun `a Health Connect that does not answer is waited out without a notification`() {
-        assertFalse(SyncError.shouldNotify(SyncError.HEALTH_CONNECT_BUSY, lastNotified = null))
-        assertNull(SyncError.shown(SyncError.HEALTH_CONNECT_BUSY, running = true, online = true))
+        assertFalse(SyncError.shouldNotify(SyncError.HEALTH_CONNECT_BUSY, notified = emptySet()))
     }
 
     @Test
@@ -258,6 +262,44 @@ class BackgroundHardeningTest {
         assertEquals("https://dontkillmyapp.com/xiaomi", DontKillMyApp.url("POCO"))
         assertEquals("https://dontkillmyapp.com", DontKillMyApp.url("Fairphone"))
         assertEquals("https://dontkillmyapp.com", DontKillMyApp.url(null))
+    }
+
+    @Test
+    fun `before anything is allowed after pairing, no run reports a problem`() {
+        val worker = dev.healthlog.sync.sync.SyncWorker
+        val kinds = dev.healthlog.sync.health.RecordKinds
+        assertFalse(kinds.anyAllowed(setOf(kinds.BACKGROUND, kinds.HISTORY)))
+        assertTrue(kinds.anyAllowed(setOf(kinds.byName("WeightRecord")!!.readPermission)))
+        assertTrue(worker.awaitsGrant(anyAllowed = false, lastSuccessAt = null))
+        assertFalse(worker.awaitsGrant(anyAllowed = true, lastSuccessAt = null))
+        assertFalse(worker.awaitsGrant(anyAllowed = false, lastSuccessAt = 1L))
+        // The run the app starts, and the hourly one, which has no background access either.
+        for (backgroundOk in listOf(true, false)) {
+            val plan = worker.plan(kindsAllowed = false, backgroundOk = backgroundOk, screenTime = false, awaitsGrant = true)
+            assertEquals(dev.healthlog.sync.sync.RunPlan(dev.healthlog.sync.sync.RunScope.NOTHING, null), plan)
+        }
+        // Usage access was allowed first: screen time goes out all the same.
+        assertEquals(
+            dev.healthlog.sync.sync.RunScope.SCREEN_TIME_ONLY,
+            worker.plan(kindsAllowed = false, backgroundOk = true, screenTime = true, awaitsGrant = true).scope,
+        )
+    }
+
+    @Test
+    fun `when all health data was withdrawn every run says so, and screen time still goes out`() {
+        assertFalse(SyncWorker.accessLost(anyAllowed = false, healthRead = false))
+        assertFalse(SyncWorker.accessLost(anyAllowed = true, healthRead = true))
+        assertTrue(SyncWorker.accessLost(anyAllowed = false, healthRead = true))
+        for (backgroundOk in listOf(true, false)) {
+            assertEquals(
+                RunPlan(RunScope.SCREEN_TIME_ONLY, SyncError.NO_PERMISSION),
+                SyncWorker.plan(kindsAllowed = false, backgroundOk = backgroundOk, screenTime = true, accessLost = true),
+            )
+            assertEquals(
+                RunPlan(RunScope.NOTHING, SyncError.NO_PERMISSION),
+                SyncWorker.plan(kindsAllowed = false, backgroundOk = backgroundOk, screenTime = false, accessLost = true),
+            )
+        }
     }
 
     @Test

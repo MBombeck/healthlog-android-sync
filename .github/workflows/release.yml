@@ -20,7 +20,6 @@ jobs:
     outputs:
       name: ${{ steps.version.outputs.name }}
       code: ${{ steps.version.outputs.code }}
-      latest: ${{ steps.version.outputs.latest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,9 +30,7 @@ jobs:
 
       - name: Version from the tag
         id: version
-        run: |
-          mapfile -t tags < <(git tag --list 'v*')
-          python3 scripts/version_code.py "$GITHUB_REF_NAME" "${tags[@]}" | tee -a "$GITHUB_OUTPUT"
+        run: python3 scripts/version_code.py "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
 
   check:
     needs: tag
@@ -138,7 +135,7 @@ jobs:
       artifact: signed-apks
 
   publish:
-    needs: [tag, smoke]
+    needs: smoke
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -151,19 +148,22 @@ jobs:
 
       # The asset name never changes, so
       # releases/latest/download/healthlog-sync.apk always points at the newest
-      # build. GitHub's "latest" skips releases flagged as pre-release, so a
-      # beta does not carry that flag.
+      # version that is out. It must never lead to a release without the APK, so
+      # a new release appears together with its files, and one that is there
+      # already becomes the latest only after they are uploaded.
       - name: Attach to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          LATEST: ${{ needs.tag.outputs.latest }}
         run: |
           tag="$GITHUB_REF_NAME"
+          published="$(gh release list --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName')"
+          latest=false
+          if [ "$(printf '%s\n' "$tag" "$published" | sort -V | tail -1)" = "$tag" ]; then latest=true; fi
           if gh release view "$tag" > /dev/null 2>&1; then
-            gh release edit "$tag" --title "$tag" --latest="$LATEST"
+            gh release upload "$tag" release/* --clobber
+            gh release edit "$tag" --title "$tag" --draft=false --latest="$latest"
           else
-            gh release create "$tag" --title "$tag" --generate-notes --latest="$LATEST" \
+            gh release create "$tag" release/* --title "$tag" --generate-notes --latest="$latest" \
               --notes "Signed release build. Check the download with \`sha256sum -c healthlog-sync.apk.sha256\`."
           fi
-          gh release upload "$tag" release/* --clobber

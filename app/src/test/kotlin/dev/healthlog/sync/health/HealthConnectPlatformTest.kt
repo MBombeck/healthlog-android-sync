@@ -8,6 +8,7 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.health.connect.client.PermissionController
+import dev.healthlog.sync.MergedManifest
 import dev.healthlog.sync.ui.PrivacyActivity
 import dev.healthlog.sync.ui.VendorSettings
 import org.junit.Assert.assertEquals
@@ -42,12 +43,20 @@ class HealthConnectPlatformTest {
         assertEquals(Build.VERSION_CODES.P, context.applicationInfo.minSdkVersion)
     }
 
+    /** Each health permission has to be explained to Google Play, so one nobody uses is as wrong as a missing one. */
     @Test
-    fun asksForBackgroundAndHistoryReads() {
+    fun declaresExactlyTheHealthPermissionsItUses() {
+        // The sums and the curve of a workout, see HealthConnectSource.workoutDetail.
+        val inWorkouts = setOf("ActiveCaloriesBurnedRecord", "DistanceRecord", "StepsRecord", "ElevationGainedRecord", "HeartRateRecord")
+        val used = RecordKinds.all.filter {
+            RecordEncoder.supports(it) || HealthConnectSource.dailyMetric(it) != null || it.name in inWorkouts
+        }
+        assertEquals("types nothing reads", emptyList<String>(), (RecordKinds.all - used.toSet()).map { it.name })
+        val declared = MergedManifest.permissions.filter { it.startsWith("android.permission.health.") }
+        val expected = used.map { it.readPermission }.toSet() + RecordKinds.BACKGROUND + RecordKinds.HISTORY + RecordKinds.ROUTES
+        assertEquals(expected.sorted(), declared.sorted())
         val requested = pm.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions!!.toSet()
-        assertTrue(RecordKinds.BACKGROUND in requested)
-        assertTrue(RecordKinds.HISTORY in requested)
-        for (kind in RecordKinds.all) assertTrue(kind.readPermission, kind.readPermission in requested)
+        assertTrue(requested.containsAll(expected))
     }
 
     /** Health Connect from the Play Store (Android 9 to 13) opens the policy with this action. */

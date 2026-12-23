@@ -53,7 +53,6 @@ class PrivacyActivity : ComponentActivity() {
 
 /** The points of the policy, each a title and what is behind it; docs/privacy.md has them in full. */
 internal val privacyPoints = listOfNotNull(
-    R.string.privacy_server_title to R.string.privacy_server,
     R.string.privacy_sent_title to R.string.privacy_sent,
     R.string.routes_title to R.string.privacy_routes,
     R.string.privacy_background_title to R.string.privacy_background,

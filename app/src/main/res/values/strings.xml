@@ -40,8 +40,7 @@
     <string name="status_waits_wifi_text">\"Only on Wi-Fi\" is switched on.</string>
     <string name="status_retry">The network was gone</string>
     <string name="status_retry_at">Next try: %1$s</string>
-    <string name="status_choose_data">Choose your data</string>
-    <string name="status_choose_data_text">No health data goes to your server yet.</string>
+    <string name="status_choose_data">No data chosen yet</string>
     <string name="status_backfill">Import running</string>
     <string name="status_backfill_text">Earlier data moves over in the background.</string>
     <string name="status_backfill_progress">%1$d of %2$d data types done</string>
@@ -65,7 +64,8 @@
     <string name="access_hint_history">Without history only the last 30 days come along.</string>
     <string name="permissions_open">Choose data</string>
 
-    <!-- The screen before Health Connect's dialog. Google Play asks for this text: what is sent, where to, and that it happens with the app closed. The name is the server's host. -->
+    <string name="data_title">Choose your data</string>
+    <!-- On the screen before Health Connect's dialog. Google Play asks for this text: what is sent, where to, and that it happens with the app closed. The name is the server's host. -->
     <string name="data_disclosure">HealthLog Sync reads the data you pick here from Health Connect and sends it to your server %1$s, so you can see it in HealthLog. It does this about once an hour, also when the app is closed or not in use. The first time it sends your whole history.</string>
     <string name="data_continue">Continue to Health Connect</string>
     <string name="data_asking">One moment</string>
@@ -176,10 +176,8 @@
 
     <!-- Privacy policy, also shown by Health Connect -->
     <string name="privacy_subtitle">Your data goes to your server and nowhere else.</string>
-    <string name="privacy_server_title">Only your server</string>
-    <string name="privacy_server">The app sends what you choose to the HealthLog server you connected, so you can see it there.</string>
     <string name="privacy_sent_title">What it sends</string>
-    <string name="privacy_sent">What you allow in Health Connect; cycle and sexual activity only when you switch them on. With it go titles and notes of sleep, workouts and mindfulness, the names of meals, and the app and device a value comes from.</string>
+    <string name="privacy_sent">The data you choose in the app and allow in Health Connect, so you can see it in HealthLog. In a new connection, cycle and sexual activity are off until you switch them on. Titles and notes of sleep, workouts and mindfulness, the names of meals, and the app and device a value comes from go along.</string>
     <string name="privacy_routes">The GPS track of a workout only when you allow it in Health Connect and your server keeps routes.</string>
     <string name="privacy_background_title">Background and history</string>
     <string name="privacy_background">The app reads and sends about once an hour, also when it is closed. The first sync brings your whole history.</string>
@@ -223,7 +221,7 @@
     <!-- Health Connect data types -->
     <string name="type_active_calories">Active energy</string>
     <string name="type_basal_body_temperature">Basal body temperature</string>
-    <string name="type_basal_metabolic_rate">Basal metabolic rate</string>
+    <string name="type_basal_metabolic_rate">Resting energy</string>
     <string name="type_blood_glucose">Blood glucose</string>
     <string name="type_blood_pressure">Blood pressure</string>
     <string name="type_body_fat">Body fat</string>
@@ -234,7 +232,7 @@
     <string name="type_distance">Distance</string>
     <string name="type_elevation_gained">Elevation gained</string>
     <string name="type_exercise">Workouts</string>
-    <string name="type_floors_climbed">Floors climbed</string>
+    <string name="type_floors_climbed">Flights climbed</string>
     <string name="type_heart_rate">Heart rate</string>
     <string name="type_hrv">Heart rate variability</string>
     <string name="type_height">Height</string>
@@ -253,7 +251,7 @@
     <string name="type_skin_temperature">Skin temperature</string>
     <string name="type_sleep">Sleep</string>
     <string name="type_steps">Steps</string>
-    <string name="type_vo2_max">VO2 max</string>
+    <string name="type_vo2_max">VO₂ max</string>
     <string name="type_weight">Weight</string>
     <string name="type_wheelchair_pushes">Wheelchair pushes</string>
     <string name="history">History</string>

@@ -61,6 +61,11 @@ data class TypeState(
     val sessions: Map<String, SentSession> = emptyMap(),
     /** Workouts only: the sessions whose GPS track is still to come, by id, with their start. */
     val openRoutes: Map<String, Long> = emptyMap(),
+    /**
+     * Workouts only ([SyncEngine.WORKOUT_DETAIL_STATE]): the types their detail
+     * could be read from in the last run; null from a version that did not say.
+     */
+    val detailTypes: Set<String>? = null,
 ) {
     /**
      * Where this phone's own history of the type starts; what the server holds

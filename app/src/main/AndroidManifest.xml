@@ -12,8 +12,8 @@
         WorkManager adds ACCESS_NETWORK_STATE, WAKE_LOCK and RECEIVE_BOOT_COMPLETED
         itself and reschedules after a reboot, so there is no boot receiver here.
         REQUEST_IGNORE_BATTERY_OPTIMIZATIONS and PACKAGE_USAGE_STATS come with
-        the github flavour only (src/github/AndroidManifest.xml). Not requested on purpose: SCHEDULE_EXACT_ALARM,
-        ACTIVITY_RECOGNITION.
+        the github flavour only (src/github/AndroidManifest.xml). Not requested
+        on purpose: SCHEDULE_EXACT_ALARM, ACTIVITY_RECOGNITION.
     -->
 
     <!--

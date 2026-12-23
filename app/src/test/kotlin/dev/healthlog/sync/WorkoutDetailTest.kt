@@ -225,6 +225,43 @@ class WorkoutDetailTest {
     }
 
     @Test
+    fun `a type of the detail that can be read only later brings the workouts once more`() = runTest {
+        val source = History(listOf(SourceRecord(RecordEncoder.encode(exercise, run())!!)))
+        val done = TypeState(changesToken = "t", backfillDone = true, counted = true, stored = 1)
+        val now = start.plus(Duration.ofDays(1))
+        val server = StateResponse(wantedTypes = listOf(exercise.name), capabilities = listOf("workout-detail"))
+        suspend fun InMemorySyncStore.sent(readable: Set<String>, kinds: List<RecordKind> = listOf(exercise)): List<String> {
+            val sent = mutableListOf<Batch>()
+            SyncEngine(source, this, { sent += it; null }, { now }, ZoneOffset.UTC).run(kinds, server, now.plusSeconds(3600), workoutTypes = readable)
+            return sent.flatMap { it.records }.map { it.id }
+        }
+        val steps = setOf("StepsRecord")
+        val all = steps + "ElevationGainedRecord" + "HeartRateRecord"
+
+        // Connected before the server took the climb, so nobody was asked for it; allowed after the update.
+        val store = InMemorySyncStore().apply { save(exercise.name, done) }
+        assertEquals(listOf(uuid), store.sent(steps))
+        assertEquals(emptyList<String>(), store.sent(steps))
+        assertEquals(listOf(uuid), store.sent(steps + "ElevationGainedRecord"))
+        // The group with the heart rate off, then on.
+        assertEquals(listOf(uuid), store.sent(all))
+        assertEquals(emptyList<String>(), store.sent(all))
+        assertEquals(emptyList<String>(), store.sent(all - "HeartRateRecord"))
+        assertEquals(listOf(uuid), store.sent(all))
+        // The workouts themselves off and on again: nothing went out without its detail meanwhile.
+        assertEquals(emptyList<String>(), store.sent(setOf("HeartRateRecord"), kinds = emptyList()))
+        assertEquals(emptyList<String>(), store.sent(all))
+
+        // Read by a version that did not keep the types: what is allowed now is taken as known.
+        val older = InMemorySyncStore().apply {
+            save(exercise.name, done)
+            save(SyncEngine.WORKOUT_DETAIL_STATE, TypeState(backfillDone = true))
+        }
+        assertEquals(emptyList<String>(), older.sent(steps))
+        assertEquals(listOf(uuid), older.sent(all))
+    }
+
+    @Test
     fun `a phone that never sent a workout reads nothing again`() = runTest {
         val store = InMemorySyncStore()
         val now = start.plus(Duration.ofDays(1))

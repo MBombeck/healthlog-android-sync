@@ -75,10 +75,34 @@ class StatusStateTest {
         state.savePairing("https://new.example.org/", "sealed too")
         assertFalse(state.status.first().agreed)
 
-        // As an update finds it: health data was read, and nothing about agreeing is stored.
-        state.recordImportTypes(setOf("WeightRecord"))
-        assertTrue(state.status.first().agreed)
+        // A run of the old connection that is still going is no yes to the new one.
+        state.recordImportTypes(state.pairingId(), setOf("WeightRecord"))
+        assertFalse(state.status.first().agreed)
         assertEquals(setOf(DataGroup.CYCLE), state.status.first().groupsOff)
+
+        // As an update finds it, with nothing about agreeing stored: in use, or never.
+        assertTrue(AppState.agreed(stored = null, healthRead = true, lastSuccessAt = null))
+        assertTrue(AppState.agreed(stored = null, healthRead = false, lastSuccessAt = 1_000))
+        assertFalse(AppState.agreed(stored = null, healthRead = false, lastSuccessAt = null))
+    }
+
+    @Test
+    fun `a run stops sending once a group is switched off or the phone is paired again, and writes nothing for the new pairing`() = runBlocking {
+        val old = state.pairingId()!!
+        state.agree(offered = setOf(DataGroup.BODY, DataGroup.SLEEP), on = setOf(DataGroup.BODY))
+        val off = state.status.first().groupsOff
+        assertTrue(state.stillAllows(old, off))
+        state.agree(offered = setOf(DataGroup.BODY, DataGroup.SLEEP), on = setOf(DataGroup.BODY, DataGroup.SLEEP))
+        assertTrue(state.stillAllows(old, off))
+        state.agree(offered = setOf(DataGroup.BODY, DataGroup.SLEEP), on = setOf(DataGroup.SLEEP))
+        assertFalse(state.stillAllows(old, off))
+
+        state.savePairing("https://new.example.org/", "sealed too")
+        assertFalse(state.stillAllows(old, state.status.first().groupsOff))
+        state.recordImportTypes(old, setOf("WeightRecord"))
+        state.recordOffer(old, StateResponse(wantedTypes = listOf("WeightRecord")))
+        assertFalse(state.status.first().healthRead)
+        assertNull(state.status.first().usefulTypes)
     }
 
     @Test
@@ -119,16 +143,16 @@ class StatusStateTest {
         // Nothing is being imported yet, and the screen does not say so.
         assertFalse(state.status.first().backfillPending)
         state.agree(offered = setOf(DataGroup.BODY), on = setOf(DataGroup.BODY))
-        state.recordImportTypes(setOf("WeightRecord"))
+        state.recordImportTypes(state.pairingId(), setOf("WeightRecord"))
         assertTrue(state.status.first().backfillPending)
     }
 
     @Test
     fun `what the server takes is kept for the screens, and an answer without any type changes nothing`() = runBlocking {
         assertNull(state.status.first().usefulTypes)
-        state.recordOffer(StateResponse(wantedTypes = listOf("WeightRecord", "SomethingNewRecord"), wantedAggregates = listOf(WireAggregate.STEPS)))
+        state.recordOffer(state.pairingId(), StateResponse(wantedTypes = listOf("WeightRecord", "SomethingNewRecord"), wantedAggregates = listOf(WireAggregate.STEPS)))
         assertEquals(setOf("StepsRecord", "WeightRecord"), state.status.first().usefulTypes)
-        state.recordOffer(StateResponse())
+        state.recordOffer(state.pairingId(), StateResponse())
         assertEquals(setOf("StepsRecord", "WeightRecord"), state.status.first().usefulTypes)
     }
 

@@ -47,7 +47,7 @@ class PlayBuildTest {
         assertNull(UsageAccess.source(context) { true })
         val state = AppState(context)
         state.savePairing("https://healthlog.example.org/", "sealed")
-        state.recordOffer(StateResponse(wantedTypes = listOf("WeightRecord"), wantedAggregates = listOf(WireAggregate.SCREEN_TIME)))
+        state.recordOffer(state.pairingId(), StateResponse(wantedTypes = listOf("WeightRecord"), wantedAggregates = listOf(WireAggregate.SCREEN_TIME)))
         assertFalse(state.status.first().screenTimeWanted)
         assertTrue(privacyPoints.none { (title, _) -> title == R.string.privacy_screen_time_title })
     }

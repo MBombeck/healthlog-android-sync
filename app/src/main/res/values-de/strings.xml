@@ -34,8 +34,7 @@
     <string name="status_waits_wifi_text">„Nur über WLAN“ ist eingeschaltet.</string>
     <string name="status_retry">Das Netz war weg</string>
     <string name="status_retry_at">Nächster Versuch: %1$s</string>
-    <string name="status_choose_data">Daten auswählen</string>
-    <string name="status_choose_data_text">Noch gehen keine Gesundheitsdaten an deinen Server.</string>
+    <string name="status_choose_data">Noch keine Daten ausgewählt</string>
     <string name="status_backfill">Import läuft</string>
     <string name="status_backfill_text">Frühere Daten kommen im Hintergrund nach.</string>
     <string name="status_backfill_progress">%1$d von %2$d Datentypen fertig</string>
@@ -58,6 +57,7 @@
     <string name="access_hint_history">Ohne Verlauf kommen nur die letzten 30 Tage mit.</string>
     <string name="permissions_open">Daten auswählen</string>
 
+    <string name="data_title">Daten auswählen</string>
     <string name="data_disclosure">HealthLog Sync liest die Daten, die du hier auswählst, aus Health Connect und schickt sie an deinen Server %1$s, damit du sie in HealthLog siehst. Das passiert etwa stündlich, auch wenn die App geschlossen ist oder nicht benutzt wird. Beim ersten Mal schickt sie deinen ganzen Verlauf.</string>
     <string name="data_continue">Weiter zu Health Connect</string>
     <string name="data_asking">Einen Moment</string>
@@ -163,10 +163,8 @@
     <string name="screen_time_settings">Nutzungszugriff</string>
 
     <string name="privacy_subtitle">Deine Daten gehen an deinen Server und sonst nirgendwohin.</string>
-    <string name="privacy_server_title">Nur dein Server</string>
-    <string name="privacy_server">Die App schickt, was du auswählst, an den HealthLog-Server, mit dem du sie verbunden hast, damit du es dort siehst.</string>
     <string name="privacy_sent_title">Was sie schickt</string>
-    <string name="privacy_sent">Was du in Health Connect freigibst; Zyklus und Sexualität nur, wenn du sie einschaltest. Mit dabei sind Titel und Notizen von Schlaf, Trainings und Achtsamkeit, Namen von Mahlzeiten und die App und das Gerät, von denen ein Wert stammt.</string>
+    <string name="privacy_sent">Die Daten, die du in der App auswählst und in Health Connect freigibst, damit du sie in HealthLog siehst. Zyklus und Sexualität sind bei einer neuen Verbindung aus, bis du sie einschaltest. Mit dabei sind Titel und Notizen von Schlaf, Trainings und Achtsamkeit, Namen von Mahlzeiten und die App und das Gerät, von denen ein Wert stammt.</string>
     <string name="privacy_routes">Die GPS-Strecke eines Trainings nur, wenn du sie in Health Connect erlaubst und dein Server Routen speichert.</string>
     <string name="privacy_background_title">Hintergrund und Verlauf</string>
     <string name="privacy_background">Die App liest und schickt etwa stündlich, auch wenn sie geschlossen ist. Beim ersten Mal kommt dein ganzer Verlauf mit.</string>
@@ -208,7 +206,7 @@
     <!-- Health Connect data types -->
     <string name="type_active_calories">Aktive Energie</string>
     <string name="type_basal_body_temperature">Basaltemperatur</string>
-    <string name="type_basal_metabolic_rate">Grundumsatz</string>
+    <string name="type_basal_metabolic_rate">Ruheenergie</string>
     <string name="type_blood_glucose">Blutzucker</string>
     <string name="type_blood_pressure">Blutdruck</string>
     <string name="type_body_fat">Körperfett</string>
@@ -219,12 +217,12 @@
     <string name="type_distance">Strecke</string>
     <string name="type_elevation_gained">Höhenmeter</string>
     <string name="type_exercise">Trainings</string>
-    <string name="type_floors_climbed">Etagen</string>
+    <string name="type_floors_climbed">Stockwerke</string>
     <string name="type_heart_rate">Herzfrequenz</string>
     <string name="type_hrv">Herzfrequenzvariabilität</string>
     <string name="type_height">Größe</string>
     <string name="type_hydration">Trinkmenge</string>
-    <string name="type_intermenstrual_bleeding">Zwischenblutung</string>
+    <string name="type_intermenstrual_bleeding">Schmierblutung</string>
     <string name="type_lean_body_mass">Magermasse</string>
     <string name="type_menstruation_flow">Menstruation</string>
     <string name="type_menstruation_period">Periodenzeiträume</string>
@@ -238,7 +236,7 @@
     <string name="type_skin_temperature">Hauttemperatur</string>
     <string name="type_sleep">Schlaf</string>
     <string name="type_steps">Schritte</string>
-    <string name="type_vo2_max">VO2max</string>
+    <string name="type_vo2_max">VO₂max</string>
     <string name="type_weight">Gewicht</string>
     <string name="type_wheelchair_pushes">Rollstuhlschübe</string>
     <string name="history">Verlauf</string>

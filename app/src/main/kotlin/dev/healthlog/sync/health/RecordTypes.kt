@@ -105,48 +105,49 @@ data class RecordKind(
 }
 
 object RecordKinds {
+    /** By group, and within one in the order they are named to the user, the common ones first. */
     val all: List<RecordKind> = listOf(
-        RecordKind("ActiveCaloriesBurnedRecord", ActiveCaloriesBurnedRecord::class, DataGroup.ACTIVITY, inWorkouts = true, summed = true),
-        RecordKind("BasalBodyTemperatureRecord", BasalBodyTemperatureRecord::class, DataGroup.CYCLE),
-        RecordKind("BasalMetabolicRateRecord", BasalMetabolicRateRecord::class, DataGroup.BODY, summed = true, totalWithoutRecords = true),
-        RecordKind("BloodGlucoseRecord", BloodGlucoseRecord::class, DataGroup.BODY),
-        RecordKind("BloodPressureRecord", BloodPressureRecord::class, DataGroup.BODY),
-        RecordKind("BodyFatRecord", BodyFatRecord::class, DataGroup.BODY),
-        RecordKind("BodyTemperatureRecord", BodyTemperatureRecord::class, DataGroup.BODY),
-        RecordKind("BodyWaterMassRecord", BodyWaterMassRecord::class, DataGroup.BODY),
-        RecordKind("BoneMassRecord", BoneMassRecord::class, DataGroup.BODY),
-        RecordKind("CervicalMucusRecord", CervicalMucusRecord::class, DataGroup.CYCLE),
+        RecordKind("StepsRecord", StepsRecord::class, DataGroup.ACTIVITY, inWorkouts = true, summed = true),
         RecordKind("DistanceRecord", DistanceRecord::class, DataGroup.ACTIVITY, inWorkouts = true, summed = true),
-        RecordKind("ElevationGainedRecord", ElevationGainedRecord::class, DataGroup.ACTIVITY, inWorkouts = true),
-        RecordKind("ExerciseSessionRecord", ExerciseSessionRecord::class, DataGroup.ACTIVITY),
         RecordKind("FloorsClimbedRecord", FloorsClimbedRecord::class, DataGroup.ACTIVITY, summed = true),
+        RecordKind("ActiveCaloriesBurnedRecord", ActiveCaloriesBurnedRecord::class, DataGroup.ACTIVITY, inWorkouts = true, summed = true),
+        RecordKind("ExerciseSessionRecord", ExerciseSessionRecord::class, DataGroup.ACTIVITY),
+        RecordKind("ElevationGainedRecord", ElevationGainedRecord::class, DataGroup.ACTIVITY, inWorkouts = true),
+        RecordKind("Vo2MaxRecord", Vo2MaxRecord::class, DataGroup.ACTIVITY),
+        RecordKind("WheelchairPushesRecord", WheelchairPushesRecord::class, DataGroup.ACTIVITY, summed = true),
+        RecordKind("WeightRecord", WeightRecord::class, DataGroup.BODY),
+        RecordKind("BodyFatRecord", BodyFatRecord::class, DataGroup.BODY),
+        RecordKind("BloodPressureRecord", BloodPressureRecord::class, DataGroup.BODY),
         RecordKind("HeartRateRecord", HeartRateRecord::class, DataGroup.BODY, inWorkouts = true),
+        RecordKind("RestingHeartRateRecord", RestingHeartRateRecord::class, DataGroup.BODY),
         RecordKind("HeartRateVariabilityRmssdRecord", HeartRateVariabilityRmssdRecord::class, DataGroup.BODY),
-        RecordKind("HeightRecord", HeightRecord::class, DataGroup.BODY),
-        RecordKind("HydrationRecord", HydrationRecord::class, DataGroup.NUTRITION, summed = true, clearsEmptyDays = true),
-        RecordKind("IntermenstrualBleedingRecord", IntermenstrualBleedingRecord::class, DataGroup.CYCLE),
-        RecordKind("LeanBodyMassRecord", LeanBodyMassRecord::class, DataGroup.BODY),
-        RecordKind("MenstruationFlowRecord", MenstruationFlowRecord::class, DataGroup.CYCLE),
-        RecordKind("MenstruationPeriodRecord", MenstruationPeriodRecord::class, DataGroup.CYCLE),
-        RecordKind(
-            "MindfulnessSessionRecord", MindfulnessSessionRecord::class, DataGroup.SLEEP,
-            feature = HealthConnectFeatures.FEATURE_MINDFULNESS_SESSION,
-        ),
-        RecordKind("NutritionRecord", NutritionRecord::class, DataGroup.NUTRITION),
-        RecordKind("OvulationTestRecord", OvulationTestRecord::class, DataGroup.CYCLE),
+        RecordKind("BloodGlucoseRecord", BloodGlucoseRecord::class, DataGroup.BODY),
         RecordKind("OxygenSaturationRecord", OxygenSaturationRecord::class, DataGroup.BODY),
         RecordKind("RespiratoryRateRecord", RespiratoryRateRecord::class, DataGroup.BODY),
-        RecordKind("RestingHeartRateRecord", RestingHeartRateRecord::class, DataGroup.BODY),
-        RecordKind("SexualActivityRecord", SexualActivityRecord::class, DataGroup.CYCLE),
+        RecordKind("BodyTemperatureRecord", BodyTemperatureRecord::class, DataGroup.BODY),
         RecordKind(
             "SkinTemperatureRecord", SkinTemperatureRecord::class, DataGroup.BODY,
             feature = HealthConnectFeatures.FEATURE_SKIN_TEMPERATURE,
         ),
+        RecordKind("HeightRecord", HeightRecord::class, DataGroup.BODY),
+        RecordKind("LeanBodyMassRecord", LeanBodyMassRecord::class, DataGroup.BODY),
+        RecordKind("BodyWaterMassRecord", BodyWaterMassRecord::class, DataGroup.BODY),
+        RecordKind("BoneMassRecord", BoneMassRecord::class, DataGroup.BODY),
+        RecordKind("BasalMetabolicRateRecord", BasalMetabolicRateRecord::class, DataGroup.BODY, summed = true, totalWithoutRecords = true),
         RecordKind("SleepSessionRecord", SleepSessionRecord::class, DataGroup.SLEEP),
-        RecordKind("StepsRecord", StepsRecord::class, DataGroup.ACTIVITY, inWorkouts = true, summed = true),
-        RecordKind("Vo2MaxRecord", Vo2MaxRecord::class, DataGroup.ACTIVITY),
-        RecordKind("WeightRecord", WeightRecord::class, DataGroup.BODY),
-        RecordKind("WheelchairPushesRecord", WheelchairPushesRecord::class, DataGroup.ACTIVITY, summed = true),
+        RecordKind(
+            "MindfulnessSessionRecord", MindfulnessSessionRecord::class, DataGroup.SLEEP,
+            feature = HealthConnectFeatures.FEATURE_MINDFULNESS_SESSION,
+        ),
+        RecordKind("HydrationRecord", HydrationRecord::class, DataGroup.NUTRITION, summed = true, clearsEmptyDays = true),
+        RecordKind("NutritionRecord", NutritionRecord::class, DataGroup.NUTRITION),
+        RecordKind("MenstruationFlowRecord", MenstruationFlowRecord::class, DataGroup.CYCLE),
+        RecordKind("MenstruationPeriodRecord", MenstruationPeriodRecord::class, DataGroup.CYCLE),
+        RecordKind("IntermenstrualBleedingRecord", IntermenstrualBleedingRecord::class, DataGroup.CYCLE),
+        RecordKind("BasalBodyTemperatureRecord", BasalBodyTemperatureRecord::class, DataGroup.CYCLE),
+        RecordKind("OvulationTestRecord", OvulationTestRecord::class, DataGroup.CYCLE),
+        RecordKind("CervicalMucusRecord", CervicalMucusRecord::class, DataGroup.CYCLE),
+        RecordKind("SexualActivityRecord", SexualActivityRecord::class, DataGroup.CYCLE),
     )
 
     fun byName(name: String): RecordKind? = all.firstOrNull { it.name == name }
@@ -190,15 +191,17 @@ object RecordKinds {
 
     /**
      * The groups of [offered] that are on when the user comes to choose. A
-     * sensitive one is on only when the user allowed some of it before.
+     * new connection starts with the sensitive one in [off]. One from before
+     * the app asked has nothing there: for it the group is on only when the
+     * user allowed some of it.
      */
     fun preset(offered: List<RecordKind>, off: Set<DataGroup>, granted: Set<String>): Set<DataGroup> =
         offered.filter { it.group !in off && (!it.group.sensitive || it.readPermission in granted) }.map { it.group }.toSet()
 
     /**
      * The types a run reads: wanted by the server, allowed by the user and
-     * supported by this Health Connect. [Selection.missing] are the wanted and
-     * supported ones the user has not allowed; the rest syncs without them.
+     * supported by this Health Connect. [Selection.missing] are the [useful]
+     * and supported ones the user has not allowed; the rest syncs without them.
      *
      * A server before 1.50 lists neither hydration nor the menstruation types,
      * so they are not read and nothing it can't take is sent. Once the server
@@ -211,12 +214,17 @@ object RecordKinds {
         state: StateResponse,
         available: (RecordKind) -> Boolean = { true },
     ): Selection {
-        val candidates = all.filter { wanted(it, state) && available(it) }
-        val (allowed, missing) = candidates.partition { it.readPermission in granted }
-        return Selection(allowed, missing.map { it.name }.toSet())
+        val useful = useful(state)
+        val (allowed, missing) = all.filter { it.name in useful && available(it) }.partition { it.readPermission in granted }
+        return Selection(
+            kinds = allowed.filter { wanted(it, state) },
+            missing = missing.map { it.name }.toSet(),
+            inWorkouts = allowed.filter { it.inWorkouts }.map { it.name }.toSet(),
+        )
     }
 
-    data class Selection(val kinds: List<RecordKind>, val missing: Set<String>)
+    /** [inWorkouts] are the types a workout's detail can be read from, see [RecordKind.inWorkouts]. */
+    data class Selection(val kinds: List<RecordKind>, val missing: Set<String>, val inWorkouts: Set<String>)
 
     /** Whether the app may read any of [kinds]. */
     fun anyAllowed(granted: Set<String>, kinds: List<RecordKind>): Boolean = kinds.any { it.readPermission in granted }

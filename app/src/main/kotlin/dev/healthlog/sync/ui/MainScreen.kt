@@ -122,7 +122,7 @@ fun MainScreen(
     actions: MainActions,
 ) {
     val current by status.collectAsState(initial = null)
-    val perms by permissions.collectAsState()
+    val held by permissions.collectAsState()
     val runs by work.collectAsState(initial = Work())
     val network by net.collectAsState(initial = Net())
     val link by pairingLink.collectAsState()
@@ -133,6 +133,7 @@ fun MainScreen(
     val choice by choosing.collectAsState()
     val problem by offerProblem.collectAsState()
     val s = current
+    val perms = if (s == null) held else held.counted(s)
     when {
         s == null -> Page {}
         // Without a Health Connect that can read in the background and the
@@ -442,7 +443,7 @@ private fun StatusCard(s: Status, standing: Standing, actions: MainActions, now:
                 val code = standing.code
                 CardTitle(stringResource(errorTitle(code)), stringResource(errorText(code)), errorTone(code))
             }
-            Standing.ChooseData -> CardTitle(stringResource(R.string.status_choose_data), stringResource(R.string.status_choose_data_text))
+            Standing.ChooseData -> CardTitle(stringResource(R.string.status_choose_data))
             Standing.Running -> CardTitle(
                 stringResource(R.string.status_running),
                 stringResource(if (s.backfillPending) R.string.status_backfill_text else R.string.status_running_text),

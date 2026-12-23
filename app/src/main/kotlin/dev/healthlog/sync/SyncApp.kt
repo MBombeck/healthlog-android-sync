@@ -201,17 +201,12 @@ class SyncApp : Application() {
         val pairing = appState.pairing() ?: return SyncError.RESTORED
         return try {
             val state = api.state(pairing.server.toHttpUrl(), pairing.token)
-            if (appState.pairingId() == pairing.id) appState.recordOffer(state)
+            appState.recordOffer(pairing.id, state)
             if (RecordKinds.useful(state).isEmpty()) SyncError.SERVER_REFUSED else null
         } catch (e: CancellationException) {
             throw e
-        } catch (e: ApiException.Unauthorized) {
-            SyncError.UNAUTHORIZED
         } catch (e: Exception) {
-            when {
-                e is ApiException.Failed && e.code == 426 -> SyncError.APP_TOO_OLD
-                else -> SyncWorker.setback(e, Connectivity.now(this).online)?.error ?: SyncError.SERVER_REFUSED
-            }
+            SyncWorker.problem(e, Connectivity.now(this).online) ?: SyncError.SERVER_REFUSED
         }
     }
 

@@ -101,8 +101,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     /** Expedited work runs as a foreground service before Android 12 and needs this. */
     override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo()
 
-    /** Thrown from the send path when the pairing changed while the run was going. */
-    private class PairingChanged : Exception()
+    /** Thrown from the send path when what the run began with no longer holds, see [AppState.stillAllows]. */
+    private class Superseded : Exception()
 
     private suspend fun sync(): Result {
         val app = applicationContext as SyncApp
@@ -157,7 +157,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             // Again, because the server may take its time and the first run after
             // pairing goes on while the user chooses.
             granted = client.permissionController.getGrantedPermissions()
-            state.recordOffer(serverState)
+            state.recordOffer(pairing.id, serverState)
             status = state.status.first()
             // Types the user has not allowed are left out; the rest syncs.
             // Before the user has agreed there is nothing to read, and nothing
@@ -179,12 +179,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 state.clearError()
                 Notifier.clearProblem(applicationContext)
             }
-            if (kinds.isNotEmpty()) state.recordImportTypes(kinds.map { it.name }.toSet())
+            if (kinds.isNotEmpty()) state.recordImportTypes(pairing.id, kinds.map { it.name }.toSet())
 
             // A first import gets a foreground service while the user started it
             // or the app is in front, so it keeps going when the app is closed
             // and isn't cut at ten minutes. From the background Android refuses it.
-            val foreground = foregroundWanted(trigger, state.status.first().backfillPending, appInFront())
+            val foreground = kinds.isNotEmpty() && foregroundWanted(trigger, state.status.first().backfillPending, appInFront())
             val budget = if (foreground && runInForeground()) {
                 FOREGROUND_BUDGET
             } else {
@@ -196,12 +196,14 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val spacing = 60_000L / serverState.limits.batchesPerMinute.coerceAtLeast(1)
             var lastSent = 0L
             val store = ScopedSyncStore(app.syncStore, pairing.id)
+            val off = status.groupsOff
             val engine = SyncEngine(
-                source = HealthConnectSource(client, leftOut = RecordKinds.all.filter { it.group in status.groupsOff }.map { it.type }.toSet()),
+                source = HealthConnectSource(client, leftOut = RecordKinds.all.filter { it.group in off }.map { it.type }.toSet()),
                 store = store,
                 send = { batch ->
-                    // Data read for one pairing never goes out under another.
-                    if (state.pairingId() != pairing.id) throw PairingChanged()
+                    // Data read for one pairing never goes out under another,
+                    // and none of a group the user has switched off meanwhile.
+                    if (!state.stillAllows(pairing.id, off)) throw Superseded()
                     val wait = lastSent + spacing - System.currentTimeMillis()
                     if (wait > 0) delay(wait)
                     lastSent = System.currentTimeMillis()
@@ -223,13 +225,14 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 kinds, serverState,
                 deadline = Instant.now().plus(budget),
                 history = RecordKinds.HISTORY in granted,
+                workoutTypes = selection.inWorkouts,
             )
             if (state.pairingId() != pairing.id) return Result.success()
             // Screen time went out, but Health Connect could not be read.
             plan.error?.let { return fail(state, pairing.id, it, Result.success()) }
             // Read before the success is written: a run that finished the
             // first import still counts as part of it in the history.
-            val firstImport = state.status.first().backfillPending || result.backfillPending
+            val firstImport = kinds.isNotEmpty() && (state.status.first().backfillPending || result.backfillPending)
             state.recordSuccess(
                 at = System.currentTimeMillis(),
                 sent = result.records + result.aggregates + result.deletes,
@@ -249,7 +252,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             }
             if (result.pending) enqueue(applicationContext, TRIGGER_CONTINUE, Ask.AFTER, delaySeconds = 60, wifiOnly = wifiOnly)
             Result.success()
-        } catch (e: PairingChanged) {
+        } catch (e: Superseded) {
+            // The change has queued a run of its own.
             Result.success()
         } catch (e: ApiException.Unauthorized) {
             // Pairing again with the same server ends the old token; the
@@ -265,12 +269,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             throw e
         } catch (e: Exception) {
             // Asked now, because later the network may be another one.
-            val setback = setback(e, Connectivity.now(applicationContext).online)
-            when {
-                setback != null -> waitOut(state, pairing.id, trigger, setback)
-                e is ApiException.Failed && e.code == 426 -> fail(state, pairing.id, SyncError.APP_TOO_OLD, Result.failure())
-                e is ApiException.Failed -> fail(state, pairing.id, SyncError.SERVER_REFUSED, Result.failure())
-                else -> throw e
+            val online = Connectivity.now(applicationContext).online
+            val setback = setback(e, online)
+            if (setback != null) {
+                waitOut(state, pairing.id, trigger, setback)
+            } else {
+                fail(state, pairing.id, problem(e, online) ?: throw e, Result.failure())
             }
         }
     }
@@ -382,6 +386,14 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             }
         }
 
+        /** The code for a call to the server that ended with [e], in a run or for a screen; null when [e] comes from elsewhere. */
+        fun problem(e: Exception, online: Boolean): String? = setback(e, online)?.error ?: when {
+            e is ApiException.Unauthorized -> SyncError.UNAUTHORIZED
+            e is ApiException.Failed && e.code == 426 -> SyncError.APP_TOO_OLD
+            e is ApiException.Failed -> SyncError.SERVER_REFUSED
+            else -> null
+        }
+
         /**
          * Whether a run that failed for now asks WorkManager for a retry.
          * [attempt] counts the retries before it. The wait doubles each time,
@@ -417,9 +429,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
         /**
          * The user asked for a sync. [expedited] is for the first run after
-         * pairing, and after choosing the data: it starts at once even when the user leaves the app straight
-         * away, as long as Android's quota allows, and as an ordinary run
-         * otherwise.
+         * pairing, and after choosing the data: it starts at once even when the
+         * user leaves the app straight away, as long as Android's quota allows,
+         * and as an ordinary run otherwise.
          */
         suspend fun syncNow(context: Context, expedited: Boolean = false) =
             enqueue(context, TRIGGER_MANUAL, Ask.NOW, delaySeconds = 0, wifiOnly = wifiOnly(context), expedited = expedited)

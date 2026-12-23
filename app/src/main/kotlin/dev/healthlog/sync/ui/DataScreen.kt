@@ -46,7 +46,7 @@ fun DataContent(
     // Only what was tapped: the preset may still change with what the phone answers.
     var tapped by rememberSaveable { mutableStateOf(mapOf<String, Boolean>()) }
     Page {
-        PageHeader(stringResource(R.string.status_choose_data))
+        PageHeader(stringResource(R.string.data_title))
         HLCard {
             Text(stringResource(R.string.data_disclosure, host), style = MaterialTheme.typography.bodyLarge, color = HL.colors.textPrimary)
         }

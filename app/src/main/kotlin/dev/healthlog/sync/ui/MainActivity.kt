@@ -24,6 +24,7 @@ import dev.healthlog.sync.health.Readiness
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import dev.healthlog.sync.Status
 import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.api.PairingLink
@@ -37,10 +38,7 @@ import dev.healthlog.sync.sync.Notifier
 import dev.healthlog.sync.sync.SyncWorker
 import dev.healthlog.sync.ui.theme.HealthLogTheme
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -95,16 +93,11 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) intent?.pairingLink()?.let(::ask) else link.value = savedInstanceState.pairingLink()
         storeOffered = savedInstanceState?.getBoolean(STORE_OFFERED) ?: false
         askedRoute = savedInstanceState?.getString(ASKED_ROUTE)
-        choosing.value = savedInstanceState?.getBoolean(CHOOSING) ?: false
+        // Asked again, because the question to the server went with the process.
+        if (savedInstanceState?.getBoolean(CHOOSING) == true) chooseData()
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 app.attempt.collect { if (it?.result == SyncApp.PairResult.Ok) paired(it) }
-            }
-        }
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                // What the server takes and what is switched on decide what the access card counts.
-                app.appState.status.map { it.usefulTypes to it.groupsOff }.distinctUntilChanged().drop(1).collect { refreshPermissions() }
             }
         }
 
@@ -359,15 +352,8 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val client = HealthConnectClient.getOrCreate(this@MainActivity)
             val granted = client.permissionController.getGrantedPermissions()
-            // Only the types this phone's Health Connect has, the server takes
-            // and the user left on, so the count can reach its total.
-            val available = RecordKinds.all.filter { RecordKinds.isAvailable(it, client.features) }
-            val status = app.appState.status.first()
-            val kinds = RecordKinds.chosen(status.usefulTypes, status.groupsOff).filter { it in available }
             val summary = PermissionSummary(
                 readiness = Readiness.READY,
-                grantedTypes = kinds.count { it.readPermission in granted },
-                totalTypes = kinds.size,
                 background = RecordKinds.BACKGROUND in granted,
                 history = RecordKinds.HISTORY in granted,
                 routes = RecordKinds.ROUTES in granted,
@@ -378,13 +364,14 @@ class MainActivity : ComponentActivity() {
                 hibernates = hibernates,
                 checked = true,
                 granted = granted,
-                available = available,
+                available = RecordKinds.all.filter { RecordKinds.isAvailable(it, client.features) },
             )
             permissions.value = summary
             // An error about permissions that are granted by now goes at once,
             // not when the next run gets round to it.
             val appState = app.appState
-            if (SyncError.settledByPermissions(appState.lastError(), summary.grantedTypes > 0, summary.background)) {
+            val counted = summary.counted(appState.status.first())
+            if (SyncError.settledByPermissions(appState.lastError(), counted.grantedTypes > 0, counted.background)) {
                 appState.clearError()
                 Notifier.clearProblem(this@MainActivity)
             }
@@ -417,6 +404,7 @@ internal fun Bundle.pairingLink(): PairingLink? {
 
 data class PermissionSummary(
     val readiness: Readiness = Readiness.READY,
+    /** How many types are allowed, of those the access card counts; see [counted]. */
     val grantedTypes: Int = 0,
     val totalTypes: Int = RecordKinds.all.size,
     val background: Boolean = false,
@@ -441,4 +429,15 @@ data class PermissionSummary(
 ) {
     /** What the user can pick from, for a server that has use for the types named in [useful]. */
     fun offered(useful: Set<String>): List<RecordKind> = RecordKinds.chosen(useful, off = emptySet()).filter { it in available }
+
+    /**
+     * This with its counts, once Health Connect has been asked: only the types
+     * this phone's Health Connect has, the server takes and the user left on,
+     * so the count can reach its total.
+     */
+    fun counted(s: Status): PermissionSummary {
+        if (!checked) return this
+        val kinds = RecordKinds.chosen(s.usefulTypes, s.groupsOff).filter { it in available }
+        return copy(grantedTypes = kinds.count { it.readPermission in granted }, totalTypes = kinds.size)
+    }
 }

@@ -6,13 +6,13 @@ HealthLog Sync reads health data from Health Connect on your phone and sends it 
 
 ## What the app reads and sends
 
-You choose twice: first in the app, by group, then in Health Connect, by type. The app offers only what your server takes. The cycle group is off until you switch it on. What you leave out is not read.
+You choose twice: first in the app, by group, then in Health Connect, by type. The app offers only what your server takes. In a new connection the cycle group is off until you switch it on. What you leave out is not read. A connection made with an earlier version of the app, which did not ask by group, goes on with what you had allowed in Health Connect, the cycle included, until you switch a group off.
 
-- **Activity and workouts:** Steps, Distance, Floors climbed, Active energy, Wheelchair pushes, VO2 max, and Workouts with the sport, their time and their energy, distance, steps, elevation gained, heart rate and pauses.
-- **Body and vitals:** Weight, Height, Body fat, Lean body mass, Body water, Bone mass, Basal metabolic rate, Heart rate, Resting heart rate, Heart rate variability, Blood pressure, Blood glucose, Blood oxygen, Respiratory rate, Body temperature and Skin temperature. A workout also brings its heart-rate curve, unless this group is off.
-- **Sleep and mindfulness:** sleep with its stages, and Mindfulness sessions.
+- **Activity and workouts:** Steps, Distance, Flights climbed, Active energy, Elevation gained with a workout, VO₂ max, Wheelchair pushes, and Workouts with the sport, their time and their energy, distance, steps, elevation gained, heart rate and pauses.
+- **Body and vitals:** Weight, Body fat, Blood pressure, Heart rate, Resting heart rate, Heart rate variability, Blood glucose, Blood oxygen, Respiratory rate, Body temperature, Skin temperature, Height, Lean body mass, Body water, Bone mass and Resting energy (Health Connect calls it basal metabolic rate). A workout also brings its heart-rate curve, unless this group is off.
+- **Sleep and mindfulness:** Sleep with its stages, and Mindfulness.
 - **Food and water:** Hydration, and Nutrition: the name of a meal, the kind of meal, and its energy and nutrients.
-- **Cycle and sexual activity:** Menstruation and how heavy it is, Menstrual periods, Spotting, Basal body temperature, the result of an ovulation test (Ovulation tests), Cervical mucus, and Sexual activity with whether protection was used.
+- **Cycle and sexual activity:** Menstruation with how heavy it is, Menstrual periods, Spotting, Basal body temperature, Ovulation tests with their result, Cervical mucus, and Sexual activity with whether protection was used.
 
 Each entry goes with its value, its time and time zone, when it was last changed and how it was recorded (by hand or by a device), the app that wrote it, the kind of device that measured it, and that device's maker and model when Health Connect knows them. Sleep, workouts and mindfulness sessions keep the title and note they have in Health Connect. When an entry is deleted in Health Connect, its ID goes to the server, so it can be deleted there too. Some types go out as totals per day or averages per hour instead of single entries.
 

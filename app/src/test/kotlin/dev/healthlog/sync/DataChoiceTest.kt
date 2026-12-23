@@ -4,6 +4,7 @@ import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.health.DataGroup
 import dev.healthlog.sync.health.RecordKinds
+import dev.healthlog.sync.ui.PermissionSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -80,6 +81,24 @@ class DataChoiceTest {
                 s.kinds.map { it.name }.toSet() + s.missing,
             )
         }
+    }
+
+    @Test
+    fun `the access card counts what the server takes, the phone has and the user left on`() {
+        val s = Status(
+            paired = true, server = null, lastSuccessAt = null, lastError = null, lastSent = 0, backfillPending = true,
+            usefulTypes = RecordKinds.useful(withCycle), groupsOff = setOf(DataGroup.CYCLE),
+        )
+        val held = PermissionSummary(
+            checked = true, granted = read("WEIGHT", "SLEEP", "MENSTRUATION", "HYDRATION"),
+            available = RecordKinds.all.filter { it.name != "SleepSessionRecord" },
+        )
+        val counted = held.counted(s)
+        assertEquals(1 to 6, counted.grantedTypes to counted.totalTypes)
+        // One permission stands for the days and the periods.
+        assertEquals(3, held.counted(s.copy(groupsOff = emptySet())).grantedTypes)
+        // Before Health Connect has answered there is nothing to count.
+        assertEquals(PermissionSummary(), PermissionSummary().counted(s))
     }
 
     @Test

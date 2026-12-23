@@ -3,6 +3,8 @@ package dev.healthlog.sync
 import dev.healthlog.sync.api.BatchRequest
 import dev.healthlog.sync.api.PairRequest
 import dev.healthlog.sync.health.RecordKinds
+import dev.healthlog.sync.screen.UsageAccess
+import dev.healthlog.sync.ui.privacyPoints
 import dev.healthlog.sync.ui.typeName
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.SerialDescriptor
@@ -20,14 +22,29 @@ import java.io.File
 @Config(sdk = [34], qualifiers = "en")
 class PrivacyCoverageTest {
     private val context = RuntimeEnvironment.getApplication()
-    private val policy = File("../docs/privacy.md").let { if (it.exists()) it.readText() else "" }.replace(Regex("\\s+"), " ")
+    private val text = File("../docs/privacy.md").readText()
+    private val policy = text.replace(Regex("\\s+"), " ")
 
     private fun missing(phrases: Collection<String>) = phrases.filterNot { policy.contains(it, ignoreCase = true) }
 
     @Test
     fun `every data type the app may read is named`() {
+        // The items of the list alone: half of the names turn up in the sentences too, in what a workout brings.
+        val items = text.lines().filter { it.startsWith("- **") }.flatMap { it.substringAfter(":** ").split(Regex("[,.:()]| and ")) }
+            .map { it.trim().removePrefix("and ").substringBefore(" with ") }.toSet()
         val names = RecordKinds.all.map { context.getString(typeName(it.name)!!) }
-        assertEquals(emptyList<String>(), missing(names))
+        assertEquals(emptyList<String>(), names - items)
+    }
+
+    @Test
+    fun `the text in the app says in short what the policy says`() {
+        val short = privacyPoints.joinToString(" ") { (title, text) -> context.getString(title) + ". " + context.getString(text) }
+        val said = listOf(
+            "allow in Health Connect", "cycle and sexual activity", "titles and notes", "names of meals", "app and device", "GPS track",
+            "about once an hour", "when it is closed", "whole history", "maker and model", "random ID", "HTTPS",
+            "not a medical device", "healthcare professional", "privacy@healthlog.dev",
+        ) + if (UsageAccess.OFFERED) listOf("minutes per day and after 21:00", "unlocks", "app categories", "app names") else emptyList()
+        assertEquals(emptyList<String>(), said.filterNot { short.contains(it, ignoreCase = true) })
     }
 
     /** What each field of a request says in the policy. A field that is not here fails the test below. */
@@ -59,7 +76,7 @@ class PrivacyCoverageTest {
         "WireRecord.name" to "name of a meal",
         "WireRecord.mealType" to "kind of meal",
         "WireRecord.temperature" to "Basal body temperature",
-        "WireRecord.result" to "result of an ovulation test",
+        "WireRecord.result" to "Ovulation tests with their result",
         "WireRecord.appearance" to "Cervical mucus",
         "WireRecord.protectionUsed" to "protection was used",
         "WireRecord.height" to "Height",

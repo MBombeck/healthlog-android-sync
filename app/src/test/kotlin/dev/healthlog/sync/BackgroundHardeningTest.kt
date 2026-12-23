@@ -208,6 +208,13 @@ class BackgroundHardeningTest {
         for (e in listOf(ApiException.Failed(422, "invalid"), ApiException.Failed(426, null), ApiException.Unauthorized(), SecurityException("revoked"), NullPointerException())) {
             assertNull(e.toString(), SyncWorker.setback(e, online = true))
         }
+        // One wording for a run and for the screen that asks the server itself.
+        val codes = mapOf(
+            ApiException.Failed(422, "invalid") to SyncError.SERVER_REFUSED, ApiException.Failed(426, null) to SyncError.APP_TOO_OLD,
+            ApiException.Unauthorized() to SyncError.UNAUTHORIZED, ApiException.RetryLater(502, null) to SyncError.SERVER,
+        )
+        for ((e, code) in codes) assertEquals(e.toString(), code, SyncWorker.problem(e, online = true))
+        assertNull(SyncWorker.problem(NullPointerException(), online = true))
     }
 
     @Test

@@ -268,7 +268,8 @@ class AppState(private val context: Context) {
         lastSuccessAt = p[Keys.lastSuccessAt],
         lastError = p[Keys.lastError],
         lastSent = p[Keys.lastSent] ?: 0,
-        backfillPending = (p[Keys.backfillPending] ?: 1) == 1,
+        // Screen time alone brings no history along, so nothing is said to be on its way.
+        backfillPending = (p[Keys.backfillPending] ?: 1) == 1 && (healthRead(p) || p[Keys.lastSuccessAt] == null),
         lastDropped = p[Keys.lastDropped] ?: 0,
         backfillDone = p[Keys.backfillDone] ?: 0,
         backfillTotal = p[Keys.backfillTotal] ?: 0,
@@ -281,13 +282,14 @@ class AppState(private val context: Context) {
         runs = runs(p),
         sources = sources(p),
         putOff = p[Keys.putOff].orEmpty(),
-        healthRead = !p[Keys.importTypes].isNullOrEmpty(),
+        healthRead = healthRead(p),
         lastRunAt = p[Keys.lastRunAt],
-        // A connection from before the app asked, and in use since: its sync goes on.
-        agreed = p[Keys.agreed] == 1 || !p[Keys.importTypes].isNullOrEmpty(),
+        agreed = agreed(p[Keys.agreed], healthRead(p), p[Keys.lastSuccessAt]),
         usefulTypes = p[Keys.usefulTypes],
         groupsOff = groupsOff(p),
     )
+
+    private fun healthRead(p: Preferences): Boolean = !p[Keys.importTypes].isNullOrEmpty()
 
     private fun groupsOff(p: Preferences): Set<DataGroup> {
         val names = p[Keys.groupsOff].orEmpty()
@@ -368,10 +370,23 @@ class AppState(private val context: Context) {
             it[Keys.server] = server
             it[Keys.sealedToken] = sealedToken
             it[Keys.pairingId] = id
+            it[Keys.agreed] = 0
+            it[Keys.groupsOff] = DataGroup.entries.filter { g -> g.sensitive }.map { g -> g.name }.toSet()
         }
         return id
     }
 
+    /**
+     * Whether a run that began for [pairingId] without the groups in [off] may
+     * still send what it reads: the phone was not paired again, and the user
+     * has switched no other group off since.
+     */
+    suspend fun stillAllows(pairingId: String, off: Set<DataGroup>): Boolean {
+        val p = context.appDataStore.data.first()
+        return p[Keys.pairingId] == pairingId && off.containsAll(groupsOff(p))
+    }
+
+    /** What a run brought over. One that read no health data ([backfillTotal] 0) says nothing about the first import. */
     suspend fun recordSuccess(
         at: Long,
         sent: Int,
@@ -393,11 +408,13 @@ class AppState(private val context: Context) {
                 val merged = RunLog.mergeSources(sources(it), sources, at, ZoneId.systemDefault())
                 it[Keys.sources] = json.encodeToString(sourcesSerializer, merged)
             }
-            it[Keys.backfillDone] = backfillDone
-            it[Keys.backfillTotal] = backfillTotal
+            if (backfillTotal > 0) {
+                it[Keys.backfillDone] = backfillDone
+                it[Keys.backfillTotal] = backfillTotal
+                it[Keys.backfillPending] = if (backfillPending) 1 else 0
+            }
             it[Keys.lastSuccessAt] = at
             it[Keys.lastSent] = sent
-            it[Keys.backfillPending] = if (backfillPending) 1 else 0
             it[Keys.lastDropped] = dropped
             it.settle()
         }
@@ -519,10 +536,15 @@ class AppState(private val context: Context) {
         context.appDataStore.edit { it[Keys.putOff] = it[Keys.putOff].orEmpty() + hint }
     }
 
-    /** What the server takes, for the screens. An answer that lists no type at all leaves the types as they were. */
-    suspend fun recordOffer(server: StateResponse) {
+    /**
+     * What the server of the pairing [pairingId] takes, for the screens. An
+     * answer that lists no type at all leaves the types as they were, and one
+     * that comes after the phone was paired again says nothing.
+     */
+    suspend fun recordOffer(pairingId: String?, server: StateResponse) {
         val useful = RecordKinds.useful(server)
         context.appDataStore.edit {
+            if (it[Keys.pairingId] != pairingId) return@edit
             if (useful.isNotEmpty()) it[Keys.usefulTypes] = useful
             it[Keys.screenTimeWanted] = if (UsageAccess.OFFERED && WireAggregate.SCREEN_TIME in server.wantedAggregates) 1 else 0
             it[Keys.routesWanted] = if (server.takesRoutes) 1 else 0
@@ -531,7 +553,8 @@ class AppState(private val context: Context) {
 
     /**
      * The user went on to Health Connect with [on] switched on of the groups
-     * in [offered]. A group that was not offered keeps what was set for it.
+     * in [offered]. A group that was not offered keeps what was set for it,
+     * so a sensitive one stays off until the user has seen and switched it.
      */
     suspend fun agree(offered: Set<DataGroup>, on: Set<DataGroup>) {
         context.appDataStore.edit {
@@ -540,9 +563,9 @@ class AppState(private val context: Context) {
         }
     }
 
-    /** The types a run reads, written when it starts to read them; see [importScope] and [Status.healthRead]. */
-    suspend fun recordImportTypes(types: Set<String>) {
-        context.appDataStore.edit { it[Keys.importTypes] = types }
+    /** The types a run of the pairing [pairingId] reads, written when it starts to read them; see [importScope] and [Status.healthRead]. */
+    suspend fun recordImportTypes(pairingId: String?, types: Set<String>) {
+        context.appDataStore.edit { if (it[Keys.pairingId] == pairingId) it[Keys.importTypes] = types }
     }
 
     /** Forget token, server and sync progress. Data on the server stays. */
@@ -553,5 +576,16 @@ class AppState(private val context: Context) {
 
     private fun MutablePreferences.keepOnly(vararg keys: Preferences.Key<*>) {
         for (key in asMap().keys - keys.toSet()) remove(key)
+    }
+
+    companion object {
+        /**
+         * See [Status.agreed]. A new pairing stores 0 and [agree] stores 1.
+         * Nothing [stored] means the phone was paired before the app asked:
+         * such a connection goes on when it was in use, and versions before
+         * 0.3 kept no more of that than the time of the last sync.
+         */
+        fun agreed(stored: Int?, healthRead: Boolean, lastSuccessAt: Long?): Boolean =
+            if (stored == null) healthRead || lastSuccessAt != null else stored == 1
     }
 }

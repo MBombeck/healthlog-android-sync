@@ -15,10 +15,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -35,6 +34,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.healthlog.sync.BuildConfig
 import dev.healthlog.sync.R
 import dev.healthlog.sync.Status
@@ -53,6 +53,7 @@ import dev.healthlog.sync.sync.RunLog
 import dev.healthlog.sync.sync.SkipGroup
 import dev.healthlog.sync.sync.TypeProgress
 import dev.healthlog.sync.sync.Work
+import dev.healthlog.sync.ui.theme.Announced
 import dev.healthlog.sync.ui.theme.ButtonPair
 import dev.healthlog.sync.ui.theme.CardTitle
 import dev.healthlog.sync.ui.theme.Field
@@ -71,8 +72,8 @@ import dev.healthlog.sync.ui.theme.SwitchRow
 import dev.healthlog.sync.ui.theme.Tick
 import dev.healthlog.sync.ui.theme.Tone
 import dev.healthlog.sync.ui.theme.ValueRow
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.text.Collator
@@ -135,7 +136,6 @@ fun MainScreen(
     val choice by choosing.collectAsStateWithLifecycle()
     val problem by offerProblem.collectAsStateWithLifecycle()
     val s = current
-    val perms = if (s == null) held else held.counted(s)
     // The times on the screen are relative, so they move while it is open.
     val now by produceState(System.currentTimeMillis(), s) {
         while (true) {
@@ -143,6 +143,7 @@ fun MainScreen(
             delay(DateUtils.MINUTE_IN_MILLIS)
         }
     }
+    val perms = if (s == null) held else held.counted(s)
     when {
         s == null -> Page {}
         // Without a Health Connect that can read in the background and the
@@ -296,14 +297,19 @@ fun PairingContent(
             }
         }
         HLCard {
-            Text(stringResource(R.string.pair_manual_title), style = MaterialTheme.typography.titleMedium, color = HL.colors.textPrimary)
+            CardTitle(stringResource(R.string.pair_manual_title))
             Field(
                 value = server,
                 onValueChange = onServer,
                 label = stringResource(R.string.pair_server),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             )
-            Field(value = code, onValueChange = onCode, label = stringResource(R.string.pair_code))
+            Field(
+                value = code,
+                onValueChange = onCode,
+                label = stringResource(R.string.pair_code),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
+            )
             problem?.let { PairProblem(it) }
             PrimaryButton(
                 stringResource(R.string.pair_button),
@@ -315,7 +321,7 @@ fun PairingContent(
 }
 
 @Composable
-private fun PairProblem(p: SyncApp.PairResult) {
+private fun PairProblem(p: SyncApp.PairResult) = Announced {
     when (p) {
         SyncApp.PairResult.Ok -> Unit
         SyncApp.PairResult.InvalidServer ->
@@ -630,7 +636,7 @@ internal fun ImportCard(rows: List<TypeProgress>, title: Int = R.string.import_t
         .sortedWith(compareBy(collator) { it.first })
     val done = stringResource(R.string.import_done)
     HLCard {
-        Text(stringResource(title), style = MaterialTheme.typography.titleMedium, color = HL.colors.textPrimary)
+        CardTitle(stringResource(title))
         Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             labelled.forEach { (label, row) ->
                 val stored = row.stored
@@ -700,7 +706,7 @@ private fun AccessCard(p: PermissionSummary, actions: MainActions, asked: Boolea
     val on = stringResource(R.string.on)
     val off = stringResource(R.string.off)
     HLCard {
-        Text(stringResource(R.string.access_title), style = MaterialTheme.typography.titleMedium, color = HL.colors.textPrimary)
+        CardTitle(stringResource(R.string.access_title))
         Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             ValueRow(
                 stringResource(R.string.access_types),

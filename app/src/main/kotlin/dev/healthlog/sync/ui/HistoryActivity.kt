@@ -10,12 +10,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.healthlog.sync.R
 import dev.healthlog.sync.Status
 import dev.healthlog.sync.SyncApp
@@ -45,8 +45,8 @@ class HistoryActivity : ComponentActivity() {
         val app = application as SyncApp
         setContent {
             HealthLogTheme {
-                val status by app.appState.status.collectAsState(initial = null)
-                val totals by app.importTotals.collectAsState(initial = emptyList())
+                val status by app.appState.status.collectAsStateWithLifecycle(initialValue = null)
+                val totals by app.importTotals.collectAsStateWithLifecycle(initialValue = emptyList())
                 status?.let { HistoryContent(it, totals) }
             }
         }
@@ -66,12 +66,12 @@ fun HistoryContent(s: Status, totals: List<TypeProgress>, now: Long = System.cur
 @Composable
 private fun SourcesCard(sources: Map<String, SourceSeen>, now: Long) {
     HLCard {
-        Text(stringResource(R.string.history_sources), style = MaterialTheme.typography.titleMedium, color = HL.colors.textPrimary)
+        CardTitle(stringResource(R.string.history_sources))
         Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             sources.entries.sortedByDescending { it.value.newest }.forEach { (pkg, seen) ->
                 ValueRow(
                     appLabel(pkg),
-                    DateUtils.getRelativeTimeSpanString(seen.newest, now, DateUtils.MINUTE_IN_MILLIS).toString(),
+                    relativeTime(seen.newest, now),
                 )
             }
         }
@@ -84,7 +84,7 @@ private fun RunsCard(runs: List<RunEntry>) {
     val numbers = remember(locale) { NumberFormat.getIntegerInstance(locale) }
     val context = LocalContext.current
     HLCard {
-        Text(stringResource(R.string.history_runs), style = MaterialTheme.typography.titleMedium, color = HL.colors.textPrimary)
+        CardTitle(stringResource(R.string.history_runs))
         if (runs.isEmpty()) {
             Text(stringResource(R.string.history_empty), style = MaterialTheme.typography.bodyLarge, color = HL.colors.textSecondary)
         }

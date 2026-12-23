@@ -52,6 +52,7 @@ class LinkCardTest {
                     work = flowOf(Work()),
                     net = flowOf(Net()),
                     importProgress = flowOf(emptyList()),
+                    openRoutes = flowOf(emptyList()),
                     pairingLink = link,
                     permissions = MutableStateFlow(PermissionSummary()),
                     pausedHours = MutableStateFlow(null),

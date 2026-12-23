@@ -7,6 +7,7 @@ import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.health.DataGroup
 import dev.healthlog.sync.health.RecordKinds
 import dev.healthlog.sync.sync.Notifier
+import dev.healthlog.sync.sync.startOver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -211,5 +212,17 @@ class StatusStateTest {
         state.savePairing("https://new.example.org/", "sealed too")
         assertFalse(state.claimMissingNotice(emptySet()))
         assertTrue(state.claimMissingNotice(leftOut))
+    }
+
+    @Test
+    fun `a stored file that no longer parses starts over instead of failing every read`() = runBlocking {
+        val file = File.createTempFile("spoiled", ".preferences_pb").apply { writeBytes(ByteArray(64) { 0x7f }) }
+        val scope = CoroutineScope(Job())
+        try {
+            assertTrue(PreferenceDataStoreFactory.create(startOver, scope = scope) { file }.data.first().asMap().isEmpty())
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
     }
 }

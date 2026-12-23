@@ -2,13 +2,17 @@ package dev.healthlog.sync.sync
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.healthlog.sync.api.WireJson
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 
@@ -116,8 +120,15 @@ class InMemorySyncStore : SyncStore {
     override suspend fun clear() = states.clear()
 }
 
-private val Context.syncDataStore by preferencesDataStore(name = "sync_state")
-private val Context.followDataStore by preferencesDataStore(name = "workout_follow")
+/**
+ * For a file that does not parse any more, after a full disk for instance.
+ * Without it every read of the file fails, and the app with it, until the user
+ * clears its data. Starting over costs an import, or connecting again.
+ */
+internal val startOver = ReplaceFileCorruptionHandler<Preferences> { emptyPreferences() }
+
+private val Context.syncDataStore by preferencesDataStore(name = "sync_state", corruptionHandler = startOver)
+private val Context.followDataStore by preferencesDataStore(name = "workout_follow", corruptionHandler = startOver)
 
 /**
  * DataStore-backed: one JSON value per type, written atomically. A DataStore
@@ -152,7 +163,8 @@ class DataStoreSyncStore(private val context: Context) : SyncStore {
             val name = k.name.removePrefix("type:")
             runCatching { name to WireJson.decodeFromString(TypeState.serializer(), v as String) }.getOrNull()
         }.toMap()
-    }
+        // Written many times a minute during an import, and the screen listens.
+    }.flowOn(Dispatchers.Default)
 
     override suspend fun clear() {
         context.syncDataStore.edit { it.clear() }

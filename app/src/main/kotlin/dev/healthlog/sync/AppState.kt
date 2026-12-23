@@ -19,6 +19,7 @@ import dev.healthlog.sync.sync.RunEntry
 import dev.healthlog.sync.sync.RunLog
 import dev.healthlog.sync.sync.SourceSeen
 import dev.healthlog.sync.sync.Tally
+import dev.healthlog.sync.sync.startOver
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -213,7 +214,7 @@ object SyncError {
     fun untold(missing: Set<String>, told: Set<String>): Set<String> = missing - told
 }
 
-private val Context.appDataStore by preferencesDataStore(name = "app")
+private val Context.appDataStore by preferencesDataStore(name = "app", corruptionHandler = startOver)
 
 /** Pairing, install id and the last run's outcome. */
 class AppState(private val context: Context) {

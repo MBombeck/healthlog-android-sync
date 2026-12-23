@@ -57,7 +57,7 @@ class SyncApp : Application() {
      * again on the next read. In memory only: a track lost with the process is
      * still on the list and can be given again.
      */
-    val sharedRoutes = ConcurrentHashMap<String, List<WireRoutePoint>>()
+    val sharedRoutes: MutableMap<String, List<WireRoutePoint>> = ConcurrentHashMap()
     val api by lazy { HealthLogApi() }
 
     sealed interface PairResult {

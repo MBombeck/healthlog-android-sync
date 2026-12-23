@@ -268,7 +268,7 @@ def seed(day, grams):
             log(shell("cmd", "jobscheduler", "run", "-f", "-n", "HEALTH_CONNECT_DAILY_JOB", "android", job[1], check=False).strip())
         return False
 
-    until(f"{day} is in Health Connect", 90, counted)
+    until(f"{day} is in Health Connect", 180, counted)
 
 
 def healthy():

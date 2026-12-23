@@ -47,7 +47,7 @@ object Notifier {
         m.notify(
             PROBLEM_ID,
             Notification.Builder(context, PROBLEMS)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(context.getString(errorTitle(code)))
                 .setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
@@ -69,7 +69,7 @@ object Notifier {
     fun progress(context: Context): Notification {
         channels(context)
         return Notification.Builder(context, PROGRESS)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(context.getString(R.string.notification_progress_title))
             .setContentIntent(openApp(context))
             .setOngoing(true)

@@ -96,7 +96,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val trigger = inputData.getString(KEY_TRIGGER) ?: TRIGGER_PERIODIC
         if (state.dropOrphanedPairing()) {
             cancelAll(applicationContext)
-            return fail(state, SyncError.RESTORED, Result.success())
+            return fail(state, null, SyncError.RESTORED, Result.success())
         }
         val pairing = state.pairing() ?: return Result.success()
         val server = pairing.server.toHttpUrl()
@@ -116,7 +116,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         // Missing, too old, or without background and history reads: no run
         // at all, rather than one that quietly brings over only part of the data.
         HealthConnectGate.errorCode(HealthConnectGate.check(applicationContext))?.let { code ->
-            return fail(state, code, Result.success())
+            return fail(state, pairing.id, code, Result.success())
         }
         val client = HealthConnectClient.getOrCreate(applicationContext)
 
@@ -124,13 +124,14 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val granted = client.permissionController.getGrantedPermissions()
             val backgroundOk = trigger == TRIGGER_MANUAL || RecordKinds.BACKGROUND in granted
             val screenTime = UsageStatsScreenTime(applicationContext) { state.screenTimeApps() }
-            val awaitsGrant = awaitsGrant(granted, state.status.first().lastSuccessAt)
+            val awaitsGrant = awaitsGrant(RecordKinds.anyAllowed(granted), state.status.first().lastSuccessAt)
             // Without background reading and without screen time there is
             // nothing to do, and no reason to ask the server.
             if (!backgroundOk && !screenTime.granted()) {
-                return stop(state, plan(kindsAllowed = false, backgroundOk = false, screenTime = false, awaitsGrant = awaitsGrant))
+                return stop(state, pairing.id, plan(kindsAllowed = false, backgroundOk = false, screenTime = false, awaitsGrant = awaitsGrant))
             }
             val serverState = app.api.state(server, pairing.token)
+            state.recordAnswer()
             val screenTimeWanted = WireAggregate.SCREEN_TIME in serverState.wantedAggregates
             state.recordScreenTimeWanted(screenTimeWanted)
             // Types the user has not allowed are left out; the rest syncs.
@@ -141,7 +142,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 screenTime = screenTimeWanted && screenTime.granted(),
                 awaitsGrant = awaitsGrant,
             )
-            if (plan.scope == RunScope.NOTHING) return stop(state, plan)
+            if (plan.scope == RunScope.NOTHING) return stop(state, pairing.id, plan)
             // Screen time alone: Health Connect is not read in this run.
             val kinds = if (plan.scope == RunScope.ALL) selection.kinds else emptyList()
 
@@ -196,7 +197,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             )
             if (state.pairingId() != pairing.id) return Result.success()
             // Screen time went out, but Health Connect could not be read.
-            plan.error?.let { return fail(state, it, Result.success()) }
+            plan.error?.let { return fail(state, pairing.id, it, Result.success()) }
             // Read before the success is written: a run that finished the
             // first import still counts as part of it in the history.
             val firstImport = state.status.first().backfillPending || result.backfillPending
@@ -222,31 +223,30 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         } catch (e: PairingChanged) {
             Result.success()
         } catch (e: ApiException.Unauthorized) {
-            cancelPeriodic(applicationContext)
-            fail(state, SyncError.UNAUTHORIZED, Result.failure())
+            // Pairing again with the same server ends the old token; the
+            // hourly run is the new pairing's by then.
+            if (state.pairingId() == pairing.id) cancelPeriodic(applicationContext)
+            fail(state, pairing.id, SyncError.UNAUTHORIZED, Result.failure())
         } catch (e: ApiException.RetryLater) {
-            state.recordError(SyncError.SERVER)
             val wait = e.retryAfterSeconds
             if (wait != null) {
                 enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = wait.coerceIn(1, 6 * 3600), wifiOnly = state.wifiOnly())
-                Result.success()
-            } else {
-                Result.retry()
             }
+            fail(state, pairing.id, SyncError.SERVER, if (wait != null) Result.success() else Result.retry())
         } catch (e: ApiException.Offline) {
-            fail(state, SyncError.forConnection(e.certificate, Connectivity.now(applicationContext).online), Result.retry())
+            fail(state, pairing.id, SyncError.forConnection(e.certificate, Connectivity.now(applicationContext).online), Result.retry())
         } catch (e: ApiException.Failed) {
             when (e.code) {
                 // The same batch is still being processed under its key.
                 409 -> Result.retry()
-                426 -> fail(state, SyncError.APP_TOO_OLD, Result.failure())
-                else -> { state.recordError(SyncError.SERVER_REFUSED); Result.failure() }
+                426 -> fail(state, pairing.id, SyncError.APP_TOO_OLD, Result.failure())
+                else -> fail(state, pairing.id, SyncError.SERVER_REFUSED, Result.failure())
             }
         } catch (e: SecurityException) {
             // A permission was revoked while running, or the app left the
             // foreground without background reading. Progress up to the last
             // accepted batch is stored; the next run reads what is still allowed.
-            fail(state, SyncError.forRefusedRead(backgroundGranted(client)), Result.success())
+            fail(state, pairing.id, SyncError.forRefusedRead(backgroundGranted(client)), Result.success())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -254,9 +254,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 HealthConnectFailure.RATE_LIMITED -> {
                     // Retrying at once only burns more quota. Progress is
                     // stored per page, so the next run picks up where this stopped.
-                    state.recordError(SyncError.RATE_LIMITED)
                     enqueue(applicationContext, TRIGGER_CONTINUE, delaySeconds = RATE_LIMIT_WAIT.seconds, wifiOnly = state.wifiOnly())
-                    Result.success()
+                    fail(state, pairing.id, SyncError.RATE_LIMITED, Result.success())
                 }
                 HealthConnectFailure.TRANSIENT -> Result.retry()
                 null -> throw e
@@ -264,17 +263,15 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
     }
 
-    /** Records [code] and notifies when [SyncError.shouldNotify] says so. */
-    private suspend fun fail(state: AppState, code: String, result: Result): Result {
-        val notify = state.claimNotification(code)
-        state.recordError(code)
-        if (notify) Notifier.problem(applicationContext, code)
+    /** The one way a run reports a problem: stored for the screen, and notified when it is time; see [AppState.recordError]. */
+    private suspend fun fail(state: AppState, pairingId: String?, code: String, result: Result): Result {
+        if (state.recordError(code, pairingId)) Notifier.problem(applicationContext, code)
         return result
     }
 
     /** Ends a run that has nothing to read, with the reason when there is one to tell. */
-    private suspend fun stop(state: AppState, plan: RunPlan): Result =
-        if (plan.error == null) Result.success() else fail(state, plan.error, Result.success())
+    private suspend fun stop(state: AppState, pairingId: String, plan: RunPlan): Result =
+        if (plan.error == null) Result.success() else fail(state, pairingId, plan.error, Result.success())
 
     /** Asked again after a refused read, because the grant may have changed during the run. */
     private suspend fun backgroundGranted(client: HealthConnectClient): Boolean = try {
@@ -421,8 +418,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
          * allowed and no run has ever succeeded. The screen asks for it then;
          * it is not a problem to report.
          */
-        fun awaitsGrant(granted: Set<String>, lastSuccessAt: Long?): Boolean =
-            lastSuccessAt == null && RecordKinds.all.none { it.readPermission in granted }
+        fun awaitsGrant(anyAllowed: Boolean, lastSuccessAt: Long?): Boolean = !anyAllowed && lastSuccessAt == null
 
         /**
          * Screen time needs neither a Health Connect type nor background

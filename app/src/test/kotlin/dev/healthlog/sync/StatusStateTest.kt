@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -18,11 +19,17 @@ import org.robolectric.annotation.Config
 class StatusStateTest {
     private val state = AppState(RuntimeEnvironment.getApplication())
 
+    /** The store outlives a test; a new pairing starts it over. */
+    @Before
+    fun pair() {
+        runBlocking { state.savePairing("https://healthlog.example.org/", "sealed") }
+    }
+
     @Test
     fun `an error from an earlier run goes when a run gets past its checks, and can notify again later`() = runBlocking {
-        state.recordError(SyncError.NO_PERMISSION)
-        assertTrue(state.claimNotification(SyncError.NO_PERMISSION))
-        assertFalse(state.claimNotification(SyncError.NO_PERMISSION))
+        val pairing = state.pairingId()
+        assertTrue(state.recordError(SyncError.NO_PERMISSION, pairing))
+        assertFalse(state.recordError(SyncError.NO_PERMISSION, pairing))
         assertEquals(SyncError.NO_PERMISSION, state.status.first().lastError)
 
         state.clearError()
@@ -32,25 +39,7 @@ class StatusStateTest {
         // Nothing else of the status moved: no run has succeeded yet.
         assertNull(state.status.first().lastSuccessAt)
         // The same problem coming back later is a new problem.
-        assertTrue(state.claimNotification(SyncError.NO_PERMISSION))
-    }
-
-    @Test
-    fun `a server that answers and then breaks off every upload is not said once per run`() = runBlocking {
-        val hour = 3_600_000L
-        state.recordSuccess(at = 0, sent = 1, backfillPending = false)
-        for (run in 1..72) {
-            // The server answers what the run asks first; the upload then fails.
-            state.clearError()
-            assertFalse("hour $run", state.claimNotification(SyncError.SERVER_UNREACHABLE, now = run * hour))
-            state.recordError(SyncError.SERVER_UNREACHABLE)
-        }
-    }
-
-    @Test
-    fun `a phone that was off for days says nothing at the first failed call`() = runBlocking {
-        state.recordSuccess(at = 0, sent = 1, backfillPending = false)
-        assertFalse(state.claimNotification(SyncError.SERVER_UNREACHABLE, now = 72 * 3_600_000L))
+        assertTrue(state.recordError(SyncError.NO_PERMISSION, pairing))
     }
 
     @Test

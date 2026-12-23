@@ -126,7 +126,7 @@ object Samples {
         ScreenSample("27-status-choose-data") {
             Paired(synced.copy(lastSuccessAt = null, backfillPending = true), p = nothingAllowed)
         },
-        ScreenSample("28-error-permissions-gone") { Paired(monthsAgo, p = nothingAllowed.copy(hibernates = true)) },
+        ScreenSample("28-error-permissions-gone") { Paired(monthsAgo, p = nothingAllowed.copy(hibernates = true), paused = 120 * 24) },
         ScreenSample("29-error-server-unreachable") { Paired(hoursAgo.copy(lastError = SyncError.SERVER_UNREACHABLE)) },
         ScreenSample("30-error-certificate") { Paired(hoursAgo.copy(lastError = SyncError.CERTIFICATE)) },
         ScreenSample("31-status-waits-for-wifi") {
@@ -141,33 +141,30 @@ object Samples {
 }
 
 @Composable
-private fun Show(i: Int) = HealthLogTheme { Samples.all[i].content() }
-
-@Composable
 private fun Show(name: String) = HealthLogTheme { Samples.all.single { it.name == name }.content() }
 
-@PreviewLightDark @Composable private fun PairScan() = Show(0)
-@PreviewLightDark @Composable private fun PairTyped() = Show(1)
-@PreviewLightDark @Composable private fun PairRestored() = Show(2)
-@PreviewLightDark @Composable private fun PairNotOffered() = Show(3)
-@PreviewLightDark @Composable private fun StatusSynced() = Show(4)
-@PreviewLightDark @Composable private fun StatusFirstImport() = Show(5)
-@PreviewLightDark @Composable private fun StatusOffline() = Show(6)
-@PreviewLightDark @Composable private fun StatusBattery() = Show(7)
-@PreviewLightDark @Composable private fun AccessPartial() = Show(8)
-@PreviewLightDark @Composable private fun AccessBackgroundHistoryOff() = Show(9)
-@PreviewLightDark @Composable private fun ErrorTokenRevoked() = Show(10)
-@PreviewLightDark @Composable private fun ErrorAppTooOld() = Show(11)
-@PreviewLightDark @Composable private fun ErrorHealthConnectMissing() = Show(12)
-@PreviewLightDark @Composable private fun DisconnectConfirm() = Show(13)
-@PreviewLightDark @Composable private fun Privacy() = Show(14)
-@PreviewLightDark @Composable private fun ErrorHealthConnectOutdated() = Show(15)
-@PreviewLightDark @Composable private fun ErrorHealthConnectUnsupported() = Show(16)
-@PreviewLightDark @Composable private fun StatusSyncing() = Show(17)
-@PreviewLightDark @Composable private fun StatusPausedSamsung() = Show(18)
-@PreviewLightDark @Composable private fun StatusRarelyStarted() = Show(19)
-@PreviewLightDark @Composable private fun ScreenTimeOff() = Show(20)
-@PreviewLightDark @Composable private fun ScreenTimeOn() = Show(21)
+@PreviewLightDark @Composable private fun PairScan() = Show("01-pair-scan")
+@PreviewLightDark @Composable private fun PairTyped() = Show("02-pair-typed")
+@PreviewLightDark @Composable private fun PairRestored() = Show("03-pair-restored")
+@PreviewLightDark @Composable private fun PairNotOffered() = Show("04-pair-not-offered")
+@PreviewLightDark @Composable private fun StatusSynced() = Show("05-status-synced")
+@PreviewLightDark @Composable private fun StatusFirstImport() = Show("06-status-first-import")
+@PreviewLightDark @Composable private fun StatusOffline() = Show("07-status-offline")
+@PreviewLightDark @Composable private fun StatusBattery() = Show("08-status-battery")
+@PreviewLightDark @Composable private fun AccessPartial() = Show("09-access-partial")
+@PreviewLightDark @Composable private fun AccessBackgroundHistoryOff() = Show("10-access-background-history-off")
+@PreviewLightDark @Composable private fun ErrorTokenRevoked() = Show("11-error-token-revoked")
+@PreviewLightDark @Composable private fun ErrorAppTooOld() = Show("12-error-app-too-old")
+@PreviewLightDark @Composable private fun ErrorHealthConnectMissing() = Show("13-error-health-connect-missing")
+@PreviewLightDark @Composable private fun DisconnectConfirm() = Show("14-disconnect-confirm")
+@PreviewLightDark @Composable private fun Privacy() = Show("15-privacy")
+@PreviewLightDark @Composable private fun ErrorHealthConnectOutdated() = Show("16-error-health-connect-outdated")
+@PreviewLightDark @Composable private fun ErrorHealthConnectUnsupported() = Show("17-error-health-connect-unsupported")
+@PreviewLightDark @Composable private fun StatusSyncing() = Show("18-status-syncing")
+@PreviewLightDark @Composable private fun StatusPausedSamsung() = Show("19-status-paused-samsung")
+@PreviewLightDark @Composable private fun StatusRarelyStarted() = Show("20-status-rarely-started")
+@PreviewLightDark @Composable private fun ScreenTimeOff() = Show("21-screen-time-off")
+@PreviewLightDark @Composable private fun ScreenTimeOn() = Show("22-screen-time-on")
 @PreviewLightDark @Composable private fun PairLink() = Show("24-pair-link")
 @PreviewLightDark @Composable private fun PairLinkCertificate() = Show("25-pair-link-certificate")
 @PreviewLightDark @Composable private fun PairLinkWhileConnected() = Show("26-pair-link-while-connected")

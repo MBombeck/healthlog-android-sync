@@ -141,6 +141,9 @@ object Background {
      * [putOff]: names of the holds the user has dealt with or put off. No app
      * can ask whether it is on Samsung's list, so a tap that led there counts
      * as done, but only until the app does pause: then every hold is back.
+     * [accessLost]: the Health Connect permissions are gone, which explains the
+     * pause. Hibernation is the one hold that takes them along, so on a phone
+     * where it can strike the card says that and nothing else.
      */
     fun card(
         exempt: Boolean,
@@ -151,7 +154,12 @@ object Background {
         vendor: Fix,
         hibernates: Boolean = false,
         putOff: Set<String> = emptySet(),
+        accessLost: Boolean = false,
     ): BackgroundCard? {
+        if (accessLost && pausedHours != null) {
+            if (hibernates) return BackgroundCard(Hold.UNUSED, pausedHours, Fix.APP_INFO, secondary = null)
+            return card(exempt, bucket, restricted, pausedHours = null, directDialog, vendor, hibernates = false, putOff)
+        }
         val ahead = listOfNotNull(
             Hold.MAKER.takeIf { vendor == Fix.NEVER_SLEEPING },
             Hold.UNUSED.takeIf { hibernates },
@@ -165,7 +173,8 @@ object Background {
             // Android lets the app run, so the maker's own limits are left.
             else -> vendor
         }
-        val card = BackgroundCard(hold, pausedHours, primary, vendor.takeIf { it != primary })
+        // On a Samsung phone Android's own pause may be the reason all the same.
+        val card = BackgroundCard(hold, pausedHours, primary, vendor.takeIf { it != primary } ?: Fix.APP_INFO.takeIf { hibernates })
         return if (card.canWait) card.copy(secondary = null) else card
     }
 }

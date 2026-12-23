@@ -102,6 +102,8 @@ class BackgroundReliabilityTest {
         val paused = card(exempt = true, paused = 30, vendor = Fix.NEVER_SLEEPING, hibernates = true, putOff = all)!!
         assertEquals(Hold.MAKER, paused.hold)
         assertFalse(paused.canWait)
+        // Samsung's list may not be the reason: Android's own pause is one tap away too.
+        assertEquals(Fix.APP_INFO, paused.secondary)
         // Putting off never reaches what Android does to the app right now.
         assertEquals(Hold.OPTIMISED, card(exempt = false, putOff = all)!!.hold)
         assertEquals(Hold.BLOCKED, card(exempt = false, restricted = true, putOff = all)!!.hold)

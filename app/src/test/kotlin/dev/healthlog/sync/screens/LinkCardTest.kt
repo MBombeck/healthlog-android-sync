@@ -15,7 +15,6 @@ import dev.healthlog.sync.ui.MainActions
 import dev.healthlog.sync.ui.MainScreen
 import dev.healthlog.sync.ui.PermissionSummary
 import dev.healthlog.sync.ui.theme.HealthLogTheme
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
@@ -35,8 +34,10 @@ class LinkCardTest {
 
     private val link = MutableStateFlow<PairingLink?>(null)
     private val asked = mutableListOf<Pair<String, String>>()
-    private var answer: SyncApp.PairResult = SyncApp.PairResult.CodeInvalid
-    private var exchange: suspend () -> SyncApp.PairResult = { answer }
+    private val attempt = MutableStateFlow<SyncApp.PairAttempt?>(null)
+
+    /** Null: the server takes its time. */
+    private var answer: SyncApp.PairResult? = SyncApp.PairResult.CodeInvalid
 
     private fun show(server: String, paired: Boolean = false) {
         link.value = PairingLink(server, "hcp_1")
@@ -54,7 +55,11 @@ class LinkCardTest {
                     pairingLink = link,
                     permissions = MutableStateFlow(PermissionSummary()),
                     pausedHours = MutableStateFlow(null),
-                    onPair = { s, c -> asked += s to c; exchange() },
+                    attempt = attempt,
+                    onPair = { s, c ->
+                        asked += s to c
+                        attempt.value = SyncApp.PairAttempt(s, c, answer)
+                    },
                     actions = MainActions(onDropLink = { link.value = null }),
                 )
             }
@@ -85,11 +90,25 @@ class LinkCardTest {
 
     @Test
     fun `Cancel is offered only while it can still keep the server out`() {
-        exchange = { awaitCancellation() }
+        answer = null
         show("https://health.example.org")
         compose.onNodeWithText("Connect").performClick()
         compose.onNodeWithText("Connect").assertIsNotEnabled()
         compose.onNodeWithText("Cancel").assertIsNotEnabled()
+        // Another link scanned meanwhile is shown, and waits for its turn.
+        link.value = PairingLink("https://other.example.org", "hcp_2")
+        compose.onNodeWithText("other.example.org").assertExists()
+        compose.onNodeWithText("Connect").assertIsNotEnabled()
+        attempt.value = SyncApp.PairAttempt("https://health.example.org", "hcp_1", SyncApp.PairResult.CodeInvalid)
+        compose.onNodeWithText("Connect").assertIsEnabled()
+        // That answer was about the first link.
+        compose.onNodeWithText("Code not valid").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a link of the server in use does not claim to replace it`() {
+        show("https://home.example.org/", paired = true)
+        compose.onNodeWithText("Your health data will go there.").assertExists()
     }
 
     @Test

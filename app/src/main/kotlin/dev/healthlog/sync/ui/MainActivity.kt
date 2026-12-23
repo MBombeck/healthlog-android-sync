@@ -20,7 +20,9 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import dev.healthlog.sync.health.HealthConnectGate
 import dev.healthlog.sync.health.Readiness
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.api.PairingLink
@@ -31,7 +33,6 @@ import dev.healthlog.sync.sync.Notifier
 import dev.healthlog.sync.sync.SyncWorker
 import dev.healthlog.sync.ui.theme.HealthLogTheme
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -68,8 +69,13 @@ class MainActivity : ComponentActivity() {
         }
         // The activity keeps the link until it is used or dropped. Its intent
         // comes again with every rebuild and must not bring a spent link back.
-        link.value = if (savedInstanceState == null) intent?.pairingLink() else savedInstanceState.pairingLink()
+        if (savedInstanceState == null) intent?.pairingLink()?.let(::ask) else link.value = savedInstanceState.pairingLink()
         storeOffered = savedInstanceState?.getBoolean(STORE_OFFERED) ?: false
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                app.attempt.collect { if (it?.result == SyncApp.PairResult.Ok) paired(it) }
+            }
+        }
 
         setContent {
             HealthLogTheme {
@@ -81,7 +87,8 @@ class MainActivity : ComponentActivity() {
                     pairingLink = link,
                     permissions = permissions,
                     pausedHours = pausedHours,
-                    onPair = ::pair,
+                    attempt = app.attempt,
+                    onPair = app::pair,
                     actions = MainActions(
                         onSyncNow = { lifecycleScope.launch { SyncWorker.syncNow(this@MainActivity) } },
                         // One contract for both: on Android 9 to 13 it opens the Play Store
@@ -112,36 +119,44 @@ class MainActivity : ComponentActivity() {
                         onHistory = { open(Intent(this, HistoryActivity::class.java)) },
                         onDisconnect = { lifecycleScope.launch { app.disconnect() } },
                         onLater = ::putOff,
-                        onDropLink = { link.value = null },
+                        onDropLink = ::dropLink,
                     ),
                 )
             }
         }
     }
 
+    /** A link came in: a new question, whatever became of the last one. */
+    private fun ask(incoming: PairingLink) {
+        app.forgetAttempt()
+        link.value = incoming
+    }
+
+    private fun dropLink() {
+        app.forgetAttempt()
+        link.value = null
+    }
+
     /**
-     * Pairs, and goes straight on to the next step, Health Connect's
-     * permissions, when they are still open. In the activity's scope, because
-     * the page that asked goes away as soon as the phone is paired.
+     * The phone is paired: goes straight on to the next step, Health Connect's
+     * permissions, when they are still open.
      */
-    private suspend fun pair(server: String, code: String): SyncApp.PairResult = lifecycleScope.async {
-        val result = app.pair(server, code)
-        if (result == SyncApp.PairResult.Ok) {
-            link.value = null
-            val granted = try {
-                HealthConnectClient.getOrCreate(this@MainActivity).permissionController.getGrantedPermissions()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Health Connect is busy; asking for what is there already does no harm.
-                emptySet()
-            }
-            if (RecordKinds.BACKGROUND !in granted || RecordKinds.all.none { it.readPermission in granted }) {
-                requestPermissions.launch(RecordKinds.permissions())
-            }
+    private suspend fun paired(attempt: SyncApp.PairAttempt) {
+        app.forgetAttempt()
+        // Another link that came in meanwhile is still a question.
+        if (link.value == PairingLink(attempt.server, attempt.code)) link.value = null
+        val granted = try {
+            HealthConnectClient.getOrCreate(this).permissionController.getGrantedPermissions()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Health Connect is busy; asking for what is there already does no harm.
+            emptySet()
         }
-        result
-    }.await()
+        if (RecordKinds.BACKGROUND !in granted || !RecordKinds.anyAllowed(granted)) {
+            requestPermissions.launch(RecordKinds.permissions())
+        }
+    }
 
     private fun putOff(hold: Hold) {
         lifecycleScope.launch { app.appState.putOff(hold.name) }
@@ -221,7 +236,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.pairingLink()?.let { link.value = it }
+        intent.pairingLink()?.let(::ask)
     }
 
     override fun onResume() {

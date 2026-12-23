@@ -109,19 +109,17 @@ class HealthLogApi(
         } catch (e: IOException) {
             throw ApiException.Offline(e)
         }
-        response.let {
-            when {
-                it.isSuccessful -> try {
-                    parse(text)
-                } catch (e: IllegalArgumentException) {
-                    // A login page of something in front of HealthLog, for instance.
-                    throw ApiException.Failed(it.code, "not an answer from HealthLog")
-                }
-                it.code == 401 -> throw ApiException.Unauthorized()
-                it.code == 429 || it.code >= 500 ->
-                    throw ApiException.RetryLater(it.code, retryAfterSeconds(it.header("Retry-After")))
-                else -> serverError(text).let { e -> throw ApiException.Failed(it.code, e?.message, e?.code) }
+        when {
+            response.isSuccessful -> try {
+                parse(text)
+            } catch (e: IllegalArgumentException) {
+                // A login page of something in front of HealthLog, for instance.
+                throw ApiException.Failed(response.code, "not an answer from HealthLog")
             }
+            response.code == 401 -> throw ApiException.Unauthorized()
+            response.code == 429 || response.code >= 500 ->
+                throw ApiException.RetryLater(response.code, retryAfterSeconds(response.header("Retry-After")))
+            else -> serverError(text).let { e -> throw ApiException.Failed(response.code, e?.message, e?.code) }
         }
     }
 

@@ -3,6 +3,7 @@ package dev.healthlog.sync.ui
 import dev.healthlog.sync.Status
 import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.sync.Net
+import dev.healthlog.sync.sync.SyncWorker
 import dev.healthlog.sync.sync.Work
 
 /**
@@ -21,7 +22,7 @@ sealed interface Standing {
     data object WaitsForNetwork : Standing
     data object WaitsForWifi : Standing
 
-    /** The network was gone and is back; the failed run is tried again at [at]. */
+    /** The network was gone and is back; the run that failed for it is tried again at [at]. */
     data class Retries(val at: Long?) : Standing
 
     /** Nothing to do until the next hourly run. */
@@ -30,6 +31,9 @@ sealed interface Standing {
     /** Nothing is in the way of the sync. */
     val calm: Boolean get() = this == Idle || this == Running || this == Starting
 
+    /** The permissions were there and are gone. */
+    val accessLost: Boolean get() = this == Problem(SyncError.NO_PERMISSION)
+
     /** The user has to open Health Connect's permissions; the card has the button for it. */
     val asksForAccess: Boolean get() = this == ChooseData || (this is Problem && wayOut(code) == Way.PERMISSIONS)
 
@@ -37,10 +41,12 @@ sealed interface Standing {
         fun of(s: Status, perms: PermissionSummary, work: Work, net: Net): Standing {
             val code = s.lastError
             val nothingAllowed = perms.checked && perms.grantedTypes == 0 && !(perms.usageAccess && s.screenTimeWanted)
+            val needsUser = code in SyncError.needsUser
             return when {
-                // Never allowed anything since pairing is a step to take; taken back later is a problem.
-                nothingAllowed && s.lastSuccessAt == null && (code == null || code == SyncError.NO_PERMISSION) -> ChooseData
-                code in SyncError.needsUser -> Problem(code!!)
+                // Never allowed anything since pairing is a step to take; taken back later is a
+                // problem. What the first run met on its way to the server comes after that step.
+                SyncWorker.awaitsGrant(!nothingAllowed, s.lastSuccessAt) && (!needsUser || wayOut(code!!) == Way.PERMISSIONS) -> ChooseData
+                needsUser -> Problem(code!!)
                 nothingAllowed -> Problem(SyncError.NO_PERMISSION)
                 work.running -> Running
                 work.queued && !net.online -> WaitsForNetwork
@@ -48,7 +54,6 @@ sealed interface Standing {
                 work.startsNow -> Starting
                 code == SyncError.OFFLINE -> if (net.online) Retries(work.retryAt) else WaitsForNetwork
                 code != null -> Problem(code)
-                work.retryAt != null -> Retries(work.retryAt)
                 else -> Idle
             }
         }

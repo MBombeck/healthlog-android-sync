@@ -107,7 +107,7 @@ Some makers stop background apps hard, Samsung and Xiaomi in particular. The app
 
 From Android 12 on, the system also hibernates apps nobody has opened for a few months: no background work, and their permissions are taken back. An app that syncs by itself is exactly the kind you never open, so the app shows a card for it until you switch it off in its App info ("Pause app activity if unused"; the wording differs between versions) or put it off. When Android has taken the permissions back, the app says "No data allowed" as soon as you open it and leads to Health Connect.
 
-When something only you can fix happens (the server revoked the token, a permission was taken away, background reading is off, Health Connect needs an update), you get one notification for it, not one per hour. Two problems on the server's side are said as well: a certificate the phone doesn't accept, once a second run has met it, and a server that has not answered for a day. Everything else the app can retry on its own (no network, a busy server, Health Connect asking it to slow down) stays out of your notifications and shows in the app.
+When something only you can fix happens (the server revoked the token, a permission was taken away, background reading is off, Health Connect needs an update), you get one notification for it, not one per hour. Two problems on the server's side are said as well: a certificate the phone doesn't accept, once that has lasted an hour, and a server that has not answered a single call for a day. A phone that was off or without a network does not count that time. Everything else the app can retry on its own (no network, a busy server, Health Connect asking it to slow down) stays out of your notifications and shows in the app.
 
 ## Privacy
 

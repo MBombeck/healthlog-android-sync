@@ -218,12 +218,12 @@ class BackgroundHardeningTest {
     @Test
     fun `before anything is allowed after pairing, no run reports a problem`() {
         val worker = dev.healthlog.sync.sync.SyncWorker
-        val weight = dev.healthlog.sync.health.RecordKinds.byName("WeightRecord")!!.readPermission
-        val background = dev.healthlog.sync.health.RecordKinds.BACKGROUND
-        assertTrue(worker.awaitsGrant(emptySet(), lastSuccessAt = null))
-        assertTrue(worker.awaitsGrant(setOf(background), lastSuccessAt = null))
-        assertFalse(worker.awaitsGrant(setOf(weight), lastSuccessAt = null))
-        assertFalse(worker.awaitsGrant(emptySet(), lastSuccessAt = 1L))
+        val kinds = dev.healthlog.sync.health.RecordKinds
+        assertFalse(kinds.anyAllowed(setOf(kinds.BACKGROUND, kinds.HISTORY)))
+        assertTrue(kinds.anyAllowed(setOf(kinds.byName("WeightRecord")!!.readPermission)))
+        assertTrue(worker.awaitsGrant(anyAllowed = false, lastSuccessAt = null))
+        assertFalse(worker.awaitsGrant(anyAllowed = true, lastSuccessAt = null))
+        assertFalse(worker.awaitsGrant(anyAllowed = false, lastSuccessAt = 1L))
         // The run the app starts, and the hourly one, which has no background access either.
         for (backgroundOk in listOf(true, false)) {
             val plan = worker.plan(kindsAllowed = false, backgroundOk = backgroundOk, screenTime = false, awaitsGrant = true)

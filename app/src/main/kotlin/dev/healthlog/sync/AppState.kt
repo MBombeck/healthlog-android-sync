@@ -103,26 +103,42 @@ object SyncError {
         APP_TOO_OLD, RESTORED,
     )
 
-    /** A server that does not answer is said after a day; most outages are over by then. */
+    /** The server gave the app no answer. How long that lasts decides about a notification. */
+    val noAnswer = setOf(SERVER_UNREACHABLE, CERTIFICATE)
+
+    /** A certificate does not mend itself, but a hotel's Wi-Fi can fake a bad one for a while. */
+    private const val CERTIFICATE_AFTER_MS = 3_600_000L
+
+    /** Most outages are over within a day. */
     private const val UNREACHABLE_AFTER_MS = 24 * 3_600_000L
 
     /**
      * Whether [code] deserves a notification, given the code the last one was
      * about. One per problem: a run that hits the same problem again stays quiet,
-     * and a successful run resets it. A certificate has to fail two runs in a row
-     * ([previous] is what the last one met), because a hotel's Wi-Fi can fake
-     * one. An unreachable server counts from [lastSuccessAt].
+     * and a run that gets past it resets it. A server that gives no answer is
+     * said once it has been silent for long enough, [silentSince] the first run
+     * that met it; see [silence].
      */
-    fun shouldNotify(
-        code: String,
-        lastNotified: String?,
-        previous: String? = null,
-        lastSuccessAt: Long? = null,
-        now: Long = 0,
-    ): Boolean = code != lastNotified && when (code) {
-        CERTIFICATE -> previous == CERTIFICATE
-        SERVER_UNREACHABLE -> lastSuccessAt != null && now - lastSuccessAt >= UNREACHABLE_AFTER_MS
-        else -> code in needsUser
+    fun shouldNotify(code: String, lastNotified: String?, silentSince: Long? = null, now: Long = 0): Boolean {
+        val silent = if (silentSince == null) 0L else now - silentSince
+        return code != lastNotified && when (code) {
+            CERTIFICATE -> silent >= CERTIFICATE_AFTER_MS
+            SERVER_UNREACHABLE -> silent >= UNREACHABLE_AFTER_MS
+            else -> code in needsUser
+        }
+    }
+
+    /**
+     * Since when the server has been silent, after a run that ended with
+     * [code]. Counted from the first run without an answer and not from the
+     * last sync, because a phone that was off for a week knows nothing about
+     * the server. Without a network the phone learns nothing new; every other
+     * outcome ends the silence.
+     */
+    fun silence(code: String, since: Long?, now: Long): Long? = when (code) {
+        in noAnswer -> since ?: now
+        OFFLINE -> since
+        else -> null
     }
 
     /** The code for a call that got no whole answer. Decided when it fails: later the network may be another one. */
@@ -181,6 +197,7 @@ class AppState(private val context: Context) {
         val backfillTotal = intPreferencesKey("backfill_total")
         val pairingId = stringPreferencesKey("pairing_id")
         val lastNotified = stringPreferencesKey("last_notified")
+        val silentSince = longPreferencesKey("silent_since")
         val askedNotifications = intPreferencesKey("asked_notifications")
         val toldMissing = stringSetPreferencesKey("told_missing")
         val importTypes = stringSetPreferencesKey("import_types")
@@ -278,13 +295,17 @@ class AppState(private val context: Context) {
             return false
         }
         clear()
-        recordError(SyncError.RESTORED)
+        // For the screen; a run that meets it also notifies.
+        context.appDataStore.edit { it[Keys.lastError] = SyncError.RESTORED }
         return true
     }
 
-    /** @return the id of the new pairing, which scopes its sync progress. */
-    suspend fun savePairing(server: String, token: String): String {
-        val sealed = TokenVault.encrypt(token)
+    /**
+     * [sealedToken] comes from [TokenVault.encrypt].
+     *
+     * @return the id of the new pairing, which scopes its sync progress.
+     */
+    suspend fun savePairing(server: String, sealedToken: String): String {
         val id = UUID.randomUUID().toString()
         context.appDataStore.edit {
             // What the last pairing reached says nothing about this one; the
@@ -294,7 +315,7 @@ class AppState(private val context: Context) {
                 Keys.standbyBucket, Keys.putOff,
             )
             it[Keys.server] = server
-            it[Keys.sealedToken] = sealed
+            it[Keys.sealedToken] = sealedToken
             it[Keys.pairingId] = id
         }
         return id
@@ -327,23 +348,8 @@ class AppState(private val context: Context) {
             it[Keys.lastSent] = sent
             it[Keys.backfillPending] = if (backfillPending) 1 else 0
             it[Keys.lastDropped] = dropped
-            it.remove(Keys.lastError)
-            it.remove(Keys.lastNotified)
+            it.settle()
         }
-    }
-
-    /**
-     * Marks [code] as notified; false when it was already or is too fresh, so
-     * no notification goes out. Asked before [recordError] stores the code,
-     * because the one stored before it counts.
-     */
-    suspend fun claimNotification(code: String, now: Long = System.currentTimeMillis()): Boolean {
-        var claim = false
-        context.appDataStore.edit {
-            claim = SyncError.shouldNotify(code, it[Keys.lastNotified], it[Keys.lastError], it[Keys.lastSuccessAt], now)
-            if (claim) it[Keys.lastNotified] = code
-        }
-        return claim
     }
 
     /**
@@ -370,8 +376,28 @@ class AppState(private val context: Context) {
         return first
     }
 
-    suspend fun recordError(code: String) {
-        context.appDataStore.edit { it[Keys.lastError] = code }
+    /**
+     * Stores what a run of the pairing [pairingId] ended with. A run that ends
+     * after the phone was paired again says nothing about the new pairing.
+     *
+     * @return whether to notify; see [SyncError.shouldNotify].
+     */
+    suspend fun recordError(code: String, pairingId: String?, now: Long = System.currentTimeMillis()): Boolean {
+        var notify = false
+        context.appDataStore.edit {
+            if (it[Keys.pairingId] != pairingId) return@edit
+            val since = SyncError.silence(code, it[Keys.silentSince], now)
+            if (since == null) it.remove(Keys.silentSince) else it[Keys.silentSince] = since
+            notify = SyncError.shouldNotify(code, it[Keys.lastNotified], since, now)
+            if (notify) it[Keys.lastNotified] = code
+            it[Keys.lastError] = code
+        }
+        return notify
+    }
+
+    /** The server answered: what earlier runs met on the way to it is over. */
+    suspend fun recordAnswer() {
+        context.appDataStore.edit { if (it[Keys.lastError] in SyncError.transient) it.settle() }
     }
 
     suspend fun lastError(): String? = context.appDataStore.data.first()[Keys.lastError]
@@ -382,10 +408,13 @@ class AppState(private val context: Context) {
      * and the status would show a problem that is already solved all that time.
      */
     suspend fun clearError() {
-        context.appDataStore.edit {
-            it.remove(Keys.lastError)
-            it.remove(Keys.lastNotified)
-        }
+        context.appDataStore.edit { it.settle() }
+    }
+
+    private fun MutablePreferences.settle() {
+        remove(Keys.lastError)
+        remove(Keys.lastNotified)
+        remove(Keys.silentSince)
     }
 
     /** How far the first import is, written while it runs. */

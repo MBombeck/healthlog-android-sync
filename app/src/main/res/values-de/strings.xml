@@ -77,7 +77,7 @@
     <string name="hold_rare_title">Selten gestartet</string>
     <string name="hold_rare">Android startet die App nur etwa einmal am Tag.</string>
     <string name="hold_samsung_title">Schlafende Apps</string>
-    <string name="hold_samsung">Samsung stoppt Apps, die du länger nicht öffnest, außer sie stehen auf dieser Liste.</string>
+    <string name="hold_samsung">Samsung stoppt Apps, die du länger nicht öffnest, außer sie stehen auf der Liste „Nie schlafende Apps“.</string>
     <string name="hold_unused_title">Ungenutzte Apps</string>
     <string name="hold_unused">Android pausiert Apps, die du monatelang nicht öffnest. Der Schalter dafür ist in der App-Info.</string>
     <string name="vendor_xiaomi">Xiaomi startet die App nur mit Autostart.</string>

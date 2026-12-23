@@ -6,19 +6,23 @@ import dev.healthlog.sync.api.ApiException
 import dev.healthlog.sync.api.HealthLogApi
 import dev.healthlog.sync.api.VersionInfo
 import dev.healthlog.sync.api.PairRequest
+import dev.healthlog.sync.auth.TokenVault
 import dev.healthlog.sync.sync.Connectivity
 import dev.healthlog.sync.sync.DataStoreSyncStore
 import dev.healthlog.sync.sync.ImportProgress
+import dev.healthlog.sync.sync.Notifier
 import dev.healthlog.sync.sync.ScopedSyncStore
 import dev.healthlog.sync.sync.TypeProgress
 import dev.healthlog.sync.sync.SyncStore
 import dev.healthlog.sync.sync.SyncWorker
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 /** The few shared objects, created once. No DI framework needed at this size. */
 class SyncApp : Application() {
@@ -63,8 +67,38 @@ class SyncApp : Application() {
         data object Failed : PairResult
     }
 
+    /** A pairing the user asked for: at work while [result] is null, afterwards kept until the screen has dealt with the answer. */
+    data class PairAttempt(val server: String, val code: String, val result: PairResult? = null) {
+        val atWork: Boolean get() = result == null
+
+        /** What went wrong with this address and code, if they are the ones that were tried. */
+        fun problem(server: String, code: String): PairResult? =
+            result.takeIf { it != PairResult.Ok && server == this.server && code == this.code }
+    }
+
+    private val scope = MainScope()
+    private val attempts = MutableStateFlow<PairAttempt?>(null)
+    val attempt: StateFlow<PairAttempt?> = attempts.asStateFlow()
+
+    /**
+     * Pairs with a server, one at a time. This belongs to the app and not to
+     * the screen: a code works once, and pairing again with the same server
+     * ends the old token at once, so an answer that finds the screen rotated
+     * away must still be stored.
+     */
+    fun pair(server: String, code: String) {
+        if (attempts.value?.atWork == true) return
+        attempts.value = PairAttempt(server, code)
+        scope.launch { attempts.value = PairAttempt(server, code, exchange(server, code)) }
+    }
+
+    /** The screen has dealt with the last answer. An attempt at work stays. */
+    fun forgetAttempt() {
+        if (attempts.value?.atWork == false) attempts.value = null
+    }
+
     /** Exchanges the one-time code for a token and starts syncing. */
-    suspend fun pair(serverInput: String, code: String): PairResult {
+    internal suspend fun exchange(serverInput: String, code: String): PairResult {
         val server = HealthLogApi.parseServer(serverInput, allowHttp = BuildConfig.DEBUG)
             ?: return PairResult.InvalidServer
         return try {
@@ -83,21 +117,19 @@ class SyncApp : Application() {
                 if (e.code != 409) throw e
                 api.pair(server, request(appState.renewInstallId()))
             }
-            // The code is spent, so this goes through even when the screen is gone by now.
-            withContext(NonCancellable) {
-                // A run of the previous pairing must not carry on under the new one.
-                SyncWorker.cancelAll(this@SyncApp)
-                syncStore.clear()
-                appState.savePairing(server.toString(), response.token)
-                SyncWorker.schedulePeriodic(this@SyncApp)
-                // Expedited, so the first import gets going even if the user
-                // leaves the app right after connecting. When nothing is allowed
-                // in Health Connect yet, the run ends at once and says nothing.
-                SyncWorker.syncNow(this@SyncApp, expedited = true)
-            }
+            // First, because the keystore can fail: until here the old connection is untouched.
+            val sealed = TokenVault.encrypt(response.token)
+            // A run of the previous pairing must not carry on under the new one.
+            SyncWorker.cancelAll(this)
+            syncStore.clear()
+            appState.savePairing(server.toString(), sealed)
+            Notifier.clearProblem(this)
+            SyncWorker.schedulePeriodic(this)
+            // Expedited, so the first import gets going even if the user
+            // leaves the app right after connecting. When nothing is allowed
+            // in Health Connect yet, the run ends at once and says nothing.
+            SyncWorker.syncNow(this, expedited = true)
             PairResult.Ok
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: ApiException.Unauthorized) {
             PairResult.CodeInvalid
         } catch (e: ApiException.Failed) {

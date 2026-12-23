@@ -159,12 +159,12 @@ fun ButtonPair(
     onSecondary: () -> Unit,
     primary: String,
     onPrimary: () -> Unit,
-    primaryEnabled: Boolean = true,
+    enabled: Boolean = true,
 ) {
     Layout(
         content = {
-            SecondaryButton(secondary, onSecondary)
-            PrimaryButton(primary, onPrimary, enabled = primaryEnabled)
+            SecondaryButton(secondary, onSecondary, enabled = enabled)
+            PrimaryButton(primary, onPrimary, enabled = enabled)
         },
         modifier = Modifier.fillMaxWidth(),
     ) { buttons, constraints ->

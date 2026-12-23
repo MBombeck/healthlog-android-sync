@@ -18,7 +18,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,7 +69,6 @@ import dev.healthlog.sync.ui.theme.Tone
 import dev.healthlog.sync.ui.theme.ValueRow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.text.Collator
 import java.text.NumberFormat
@@ -106,7 +104,8 @@ fun MainScreen(
     pairingLink: StateFlow<PairingLink?>,
     permissions: StateFlow<PermissionSummary>,
     pausedHours: StateFlow<Int?>,
-    onPair: suspend (String, String) -> SyncApp.PairResult,
+    attempt: StateFlow<SyncApp.PairAttempt?>,
+    onPair: (String, String) -> Unit,
     actions: MainActions,
 ) {
     val current by status.collectAsState(initial = null)
@@ -116,6 +115,7 @@ fun MainScreen(
     val link by pairingLink.collectAsState()
     val importRows by importProgress.collectAsState(initial = emptyList())
     val paused by pausedHours.collectAsState()
+    val pairing by attempt.collectAsState()
     val s = current
     when {
         s == null -> Page {}
@@ -125,9 +125,9 @@ fun MainScreen(
         s.paired -> StatusContent(
             s, perms, actions,
             work = runs, net = network, importRows = importRows, pausedHours = paused,
-            top = { link?.let { LinkRoute(it, replaces = s.server, onPair, actions.onDropLink) } },
+            top = { link?.let { LinkRoute(it, replaces = s.server, pairing, onPair, actions.onDropLink) } },
         )
-        else -> PairingRoute(s.lastError, link, onPair, actions)
+        else -> PairingRoute(s.lastError, link, pairing, onPair, actions)
     }
 }
 
@@ -135,35 +135,26 @@ fun MainScreen(
 private fun PairingRoute(
     notice: String?,
     link: PairingLink?,
-    onPair: suspend (String, String) -> SyncApp.PairResult,
+    attempt: SyncApp.PairAttempt?,
+    onPair: (String, String) -> Unit,
     actions: MainActions,
 ) {
     if (link != null) {
-        PairingPage(notice, actions.onPrivacy) { LinkRoute(link, replaces = null, onPair, actions.onDropLink) }
+        PairingPage(notice, actions.onPrivacy) { LinkRoute(link, replaces = null, attempt, onPair, actions.onDropLink) }
         return
     }
     var server by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<SyncApp.PairResult?>(null) }
-    val scope = rememberCoroutineScope()
 
     PairingContent(
         server = server,
         code = code,
         onServer = { server = it },
         onCode = { code = it },
-        busy = busy,
-        problem = problem,
+        busy = attempt?.atWork == true,
+        problem = attempt?.problem(server, code),
         notice = notice,
-        onConnect = {
-            busy = true
-            problem = null
-            scope.launch {
-                problem = onPair(server, code).takeUnless { it == SyncApp.PairResult.Ok }
-                busy = false
-            }
-        },
+        onConnect = { onPair(server, code) },
         onPrivacy = actions.onPrivacy,
     )
 }
@@ -171,34 +162,25 @@ private fun PairingRoute(
 /**
  * A pairing link came in. Any web page can open one, so nothing happens until
  * the user has seen which server it names; [replaces] is the one the phone is
- * connected to now, which stays until the new one has accepted.
+ * connected to now, which stays until the new one has accepted. While an
+ * [attempt] is at work, of this link or another, the card can only wait: the
+ * server may have accepted already.
  */
 @Composable
 private fun LinkRoute(
     link: PairingLink,
     replaces: String?,
-    onPair: suspend (String, String) -> SyncApp.PairResult,
+    attempt: SyncApp.PairAttempt?,
+    onPair: (String, String) -> Unit,
     onDrop: () -> Unit,
-) {
-    var busy by remember(link) { mutableStateOf(false) }
-    var problem by remember(link) { mutableStateOf<SyncApp.PairResult?>(null) }
-    val scope = rememberCoroutineScope()
-    LinkCard(
-        server = link.server,
-        replaces = replaces,
-        busy = busy,
-        problem = problem,
-        onConnect = {
-            busy = true
-            problem = null
-            scope.launch {
-                problem = onPair(link.server, link.code).takeUnless { it == SyncApp.PairResult.Ok }
-                busy = false
-            }
-        },
-        onDrop = onDrop,
-    )
-}
+) = LinkCard(
+    server = link.server,
+    replaces = replaces,
+    busy = attempt?.atWork == true,
+    problem = attempt?.problem(link.server, link.code),
+    onConnect = { onPair(link.server, link.code) },
+    onDrop = onDrop,
+)
 
 /** Names the server a link leads to, as the app reads the address and not as it is written. */
 @Composable
@@ -221,7 +203,8 @@ fun LinkCard(
             Text(
                 listOfNotNull(
                     stringResource(R.string.pair_link_text),
-                    replaces?.let { stringResource(R.string.pair_link_replaces, hostOf(it)) },
+                    // Connecting again to the same server replaces nothing the user would miss.
+                    replaces?.let(::hostOf)?.takeIf { it != host }?.let { stringResource(R.string.pair_link_replaces, it) },
                 ).joinToString(" "),
                 style = MaterialTheme.typography.bodyLarge,
                 color = HL.colors.textSecondary,
@@ -232,7 +215,7 @@ fun LinkCard(
                 onSecondary = onDrop,
                 primary = stringResource(R.string.pair_button),
                 onPrimary = onConnect,
-                primaryEnabled = !busy,
+                enabled = !busy,
             )
         }
     }
@@ -385,12 +368,13 @@ fun StatusContent(
         exempt = perms.batteryUnrestricted,
         bucket = s.standbyBucket,
         restricted = perms.backgroundRestricted,
-        // A pause the status already explains needs no second reason.
-        pausedHours = pausedHours.takeIf { standing.calm },
+        // A pause the status already explains needs no second reason, only lost permissions do.
+        pausedHours = pausedHours.takeIf { standing.calm || standing.accessLost },
         directDialog = BatteryExemption.DIRECT_DIALOG,
         vendor = perms.vendorFix,
         hibernates = perms.hibernates,
         putOff = s.putOff,
+        accessLost = standing.accessLost,
     )
     Page {
         PageHeader(stringResource(R.string.app_name), s.server?.let(::hostOf))
@@ -692,7 +676,6 @@ private fun AccessCard(p: PermissionSummary, actions: MainActions, asked: Boolea
         if (complete) {
             SecondaryButton(stringResource(R.string.permissions_change), actions.onHealthConnectSettings)
         } else {
-            // Stacked: side by side, both labels are cut off.
             if (!asked) PrimaryButton(stringResource(R.string.permissions_open), actions.onPermissions)
             SecondaryButton(stringResource(R.string.hc_settings), actions.onHealthConnectSettings)
         }

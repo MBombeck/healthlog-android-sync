@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLPeerUnverifiedException
 
 /** Why a call to the server did not succeed, in the terms the worker acts on. */
-sealed class ApiException(message: String) : Exception(message) {
+sealed class ApiException(message: String, cause: Throwable? = null) : Exception(message, cause) {
     /** 401: token revoked or expired. The user has to pair again. */
     class Unauthorized : ApiException("unauthorized")
 
@@ -32,7 +32,7 @@ sealed class ApiException(message: String) : Exception(message) {
     class RetryLater(val code: Int, val retryAfterSeconds: Long?) : ApiException("retry later ($code)")
 
     /** No whole answer: no network, no server at the address, or a [certificate] this phone does not accept. */
-    class Offline(cause: IOException) : ApiException(cause.message ?: "offline") {
+    class Offline(cause: IOException) : ApiException(cause.message ?: "offline", cause) {
         val certificate: Boolean = isCertificateProblem(cause)
     }
 

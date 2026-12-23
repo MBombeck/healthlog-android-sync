@@ -49,7 +49,8 @@ abstract class ButtonLabelTest {
                 labels++
                 val layout = layoutOf(node)
                 val text = layout.layoutInput.text.text
-                if (layout.hasVisualOverflow) broken += "$sample: '$text' is cut off"
+                // Not hasVisualOverflow: rounding to whole pixels already sets it.
+                if (layout.multiParagraph.didExceedMaxLines) broken += "$sample: '$text' is cut off"
                 for (line in 0 until layout.lineCount - 1) {
                     val next = layout.getLineEnd(line)
                     if (next < text.length && text[next - 1].isLetterOrDigit() && text[next].isLetterOrDigit()) {

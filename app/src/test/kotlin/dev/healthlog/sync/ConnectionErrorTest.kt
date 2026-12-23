@@ -53,6 +53,8 @@ class ConnectionErrorTest {
     private suspend fun failure(url: HttpUrl, client: OkHttpClient = HealthLogApi.defaultClient()): ApiException.Offline =
         runCatching { HealthLogApi(client).version(url) }.exceptionOrNull() as ApiException.Offline
 
+    private fun assertCertificate(e: ApiException.Offline) = assertTrue(e.stackTraceToString(), e.certificate)
+
     private fun serving(certificate: HeldCertificate, block: suspend (MockWebServer) -> Unit) = runTest {
         MockWebServer().use { server ->
             server.useHttps(HandshakeCertificates.Builder().heldCertificate(certificate).build().sslSocketFactory(), false)
@@ -63,7 +65,7 @@ class ConnectionErrorTest {
 
     @Test
     fun `a self-signed certificate`() = serving(HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()) {
-        assertTrue(failure(it.url("/")).certificate)
+        assertCertificate(failure(it.url("/")))
     }
 
     @Test
@@ -74,9 +76,9 @@ class ConnectionErrorTest {
         val day = TimeUnit.DAYS.toMillis(1)
         val expired = HeldCertificate.Builder().signedBy(authority).addSubjectAlternativeName("localhost")
             .validityInterval(System.currentTimeMillis() - 9 * day, System.currentTimeMillis() - day).build()
-        serving(expired) { assertTrue(failure(it.url("/"), client).certificate) }
+        serving(expired) { assertCertificate(failure(it.url("/"), client)) }
         val elsewhere = HeldCertificate.Builder().signedBy(authority).addSubjectAlternativeName("other.example").build()
-        serving(elsewhere) { assertTrue(failure(it.url("/"), client).certificate) }
+        serving(elsewhere) { assertCertificate(failure(it.url("/"), client)) }
     }
 
     @Test

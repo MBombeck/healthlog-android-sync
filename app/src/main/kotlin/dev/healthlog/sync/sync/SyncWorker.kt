@@ -2,6 +2,7 @@ package dev.healthlog.sync.sync
 
 import android.app.ActivityManager
 import android.app.usage.UsageStatsManager
+import android.util.Log
 import android.content.Context
 import android.net.ConnectivityManager
 import android.content.pm.ServiceInfo
@@ -245,6 +246,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 backfillTotal = kinds.size,
             )
             Notifier.clearProblem(applicationContext)
+            // Everything else went out, but the screen must not call that all.
+            if (result.unreadable.isNotEmpty()) fail(state, pairing.id, SyncError.HEALTH_CONNECT_BUSY, Result.success())
             // Said once per type, for instance when the server starts taking
             // hydration and the user had not allowed it; never again after that.
             if (state.claimMissingNotice(selection.missing)) {
@@ -274,7 +277,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             if (setback != null) {
                 waitOut(state, pairing.id, trigger, setback)
             } else {
-                fail(state, pairing.id, problem(e, online) ?: throw e, Result.failure())
+                Log.w("SyncWorker", "The run ended", e)
+                fail(state, pairing.id, reported(e, online), Result.failure())
             }
         }
     }
@@ -393,6 +397,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             e is ApiException.Failed -> SyncError.SERVER_REFUSED
             else -> null
         }
+
+        /**
+         * What a run that ended with [e] reports. The calls to the server all
+         * have a code of their own, so whatever is left comes from the phone.
+         * Unsaid, the screen would go on showing the last success.
+         */
+        fun reported(e: Exception, online: Boolean): String = problem(e, online) ?: SyncError.HEALTH_CONNECT_BUSY
 
         /**
          * Whether a run that failed for now asks WorkManager for a retry.

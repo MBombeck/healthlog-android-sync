@@ -49,22 +49,30 @@ class SyncEngineTest {
         var tokens = 0
         var expire = mutableSetOf<String>()
 
+        /** What goes wrong with a call, by its line in [calls]. */
+        var fail: (String) -> Exception? = { null }
+
+        private fun note(call: String) {
+            calls += call
+            fail(call)?.let { throw it }
+        }
+
         /** Health Connect without the history permission: a read that starts before this is refused. */
         var readFloor: Instant? = null
 
         override suspend fun changesToken(kind: RecordKind): String {
-            calls += "token:${kind.name}"
+            note("token:${kind.name}")
             return "t${++tokens}"
         }
 
         override suspend fun changes(kind: RecordKind, token: String): ChangesPage {
-            calls += "changes:${kind.name}:$token"
+            note("changes:${kind.name}:$token")
             if (token in expire) return ChangesPage(emptyList(), emptyList(), token, hasMore = false, expired = true)
             return changes[kind.name]?.removeFirstOrNull() ?: ChangesPage(emptyList(), emptyList(), token, hasMore = false)
         }
 
         override suspend fun read(kind: RecordKind, start: Instant, end: Instant, pageToken: String?): RecordsPage {
-            calls += "read:${kind.name}:$start:$end:$pageToken"
+            note("read:${kind.name}:$start:$end:$pageToken")
             readFloor?.let { if (start < it) throw SecurityException("history not granted") }
             val inWindow = records[kind.name].orEmpty()
                 .filter { val t = Instant.parse(it.wire.time); t >= start && t < end }
@@ -79,14 +87,14 @@ class SyncEngineTest {
             records[kind.name]?.minOfOrNull { Instant.parse(it.wire.time) }
 
         override suspend fun dailyTotals(kind: RecordKind, from: LocalDate, to: LocalDate): List<WireAggregate> {
-            calls += "daily:${kind.name}:$from:$to"
+            note("daily:${kind.name}:$from:$to")
             readFloor?.let { if (from.atStartOfDay().toInstant(ZoneOffset.UTC) < it) throw SecurityException("history not granted") }
             return generateSequence(from) { it.plusDays(1) }.takeWhile { it <= to }
                 .map { WireAggregate.dayTotal(WireAggregate.STEPS, it, 1000.0, null) }.toList()
         }
 
         override suspend fun hourlyHeartRate(start: Instant, end: Instant): List<WireAggregate> {
-            calls += "hourly:$start:$end"
+            note("hourly:$start:$end")
             return listOf(WireAggregate.hourlyHeartRate(start.atOffset(ZoneOffset.UTC).toLocalDateTime(), 0, 60.0, 50.0, 70.0))
         }
     }
@@ -596,6 +604,54 @@ class SyncEngineTest {
         engine(FakeSource().apply { records["WeightRecord"] = mutableListOf(withDetail("a")) }, InMemorySyncStore(), new)
             .run(listOf(weight), StateResponse(capabilities = listOf("record-origin", "record-detail")), far)
         assertEquals(3, new.batches.flatMap { it.records }.single().recordingMethod)
+    }
+
+    // ------------------------------------------------------------ one type that fails
+
+    private fun change(id: String, kind: RecordKind, token: String, hasMore: Boolean = false) =
+        ChangesPage(listOf(rec(id, now, kind)), emptyList(), token, hasMore)
+
+    @Test
+    fun `a type Health Connect cannot read holds none of the others up`() = runTest {
+        for (broken in listOf("changes:WeightRecord", "read:WeightRecord")) {
+            val source = twoTypesWithHistory()
+            // What the client throws over a record that breaks its own rules.
+            source.fail = { if (it.startsWith(broken)) IllegalArgumentException("weight must not be negative") else null }
+            source.changes["HeartRateRecord"] = ArrayDeque(listOf(change("h-live", heartRate, "h1")))
+            val store = InMemorySyncStore()
+            val server = Server()
+            val result = engine(source, store, server).run(listOf(weight, heartRate, steps), StateResponse(), far)
+
+            assertEquals(broken, setOf("WeightRecord"), result.unreadable)
+            assertEquals(broken, listOf("h-live", "h-new", "h-old"), server.recordIds)
+            assertTrue(broken, store.load("HeartRateRecord").backfillDone && store.load("StepsRecord").backfillDone)
+            // Not done, so the next run tries again, but not at once: that would never end.
+            assertFalse(broken, store.load("WeightRecord").backfillDone)
+            assertFalse(broken, result.pending)
+
+            source.fail = { null }
+            assertTrue(engine(source, store, server).run(listOf(weight, heartRate, steps), StateResponse(), far).unreadable.isEmpty())
+            assertEquals(broken, listOf("w-new", "w-old"), server.recordIds.filter { it.startsWith("w") })
+        }
+    }
+
+    @Test
+    fun `when Health Connect stops answering, what was read before still goes out and counts`() = runTest {
+        val spent = IllegalStateException("API call quota exceeded")
+        val source = twoTypesWithHistory()
+        source.changes["WeightRecord"] = ArrayDeque(listOf(change("w-live", weight, "w1")))
+        source.fail = { if (it.startsWith("changes:HeartRateRecord")) spent else null }
+        val store = InMemorySyncStore()
+        val server = Server()
+        assertEquals(spent, runCatching { engine(source, store, server).run(listOf(weight, heartRate), StateResponse(), far) }.exceptionOrNull())
+        assertEquals(listOf("w-live"), server.recordIds)
+        assertEquals("w1", store.load("WeightRecord").changesToken)
+
+        // In the history the same: the week before the stop is not read again.
+        source.fail = { if (it.startsWith("read:HeartRateRecord")) spent else null }
+        runCatching { engine(source, store, server).run(listOf(weight, heartRate), StateResponse(), far) }
+        assertEquals(listOf("w-live", "w-new"), server.recordIds)
+        assertEquals(1L, store.load("WeightRecord").backfillSent)
     }
 
     // ------------------------------------------------------------ change log edge cases

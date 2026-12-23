@@ -7,6 +7,7 @@ import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.api.WireRecord
 import dev.healthlog.sync.api.WireRoutePoint
+import dev.healthlog.sync.health.HealthConnectErrors
 import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.HealthSource
 import dev.healthlog.sync.health.RecordKind
@@ -22,6 +23,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.IdentityHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -41,6 +43,8 @@ data class RunResult(
     val sources: Map<String, Long> = emptyMap(),
     /** Health Connect is handing out GPS tracks and there are more to fetch. */
     val routesPending: Boolean = false,
+    /** Types Health Connect could not read for a reason of their own; the run went on without them. */
+    val unreadable: Set<String> = emptySet(),
 ) {
     /** Work is left that a follow-up run should pick up soon. */
     val pending: Boolean get() = backfillPending || changesPending || routesPending
@@ -64,6 +68,10 @@ data class RunResult(
  *    stored once the server has accepted the batch that carried its records,
  *    page by page, so a run that stops resumes where it was and a failed
  *    batch moves no type past what it held.
+ *
+ * A type Health Connect cannot read (one broken record is enough) is left out
+ * of the run and named in [RunResult.unreadable]; the others go on. When Health
+ * Connect stops answering altogether, what was read before still goes out.
  *
  * Summed types go out as day totals. Heart rate older than the server's raw
  * window goes out as hourly means. A deletion comes without its day, so the
@@ -101,7 +109,7 @@ data class RunResult(
  * parts counts once.
  */
 class SyncEngine(
-    private val source: HealthSource,
+    source: HealthSource,
     private val store: SyncStore,
     private val send: suspend (Batch) -> BatchResponse?,
     private val clock: () -> Instant = Instant::now,
@@ -110,6 +118,7 @@ class SyncEngine(
     private val screenTime: ScreenTimeSource? = null,
     private val sharedRoutes: MutableMap<String, List<WireRoutePoint>> = mutableMapOf(),
 ) {
+    private val source: HealthSource = MarkedSource(source)
     private var sentRecords = 0
     private var sentAggregates = 0
     private var sentDeletes = 0
@@ -133,6 +142,9 @@ class SyncEngine(
     /** The run's answers and newest record per app, for [RunResult.answered] and [RunResult.sources]. */
     private var runAnswered = Tally()
     private val runSources = mutableMapOf<String, Long>()
+
+    /** See [RunResult.unreadable]. */
+    private val unreadable = mutableSetOf<String>()
 
     /** What the store holds under [WORKOUT_FOLLOW_STATE], and the sessions of the batch being filled. */
     private var followed = TypeState()
@@ -159,6 +171,7 @@ class SyncEngine(
         runAnswered = Tally()
         runSources.clear()
         sentSessions.clear()
+        unreadable.clear()
         forgetUnlisted(server)
         settleHistories()
         healNutrition(server)
@@ -189,20 +202,38 @@ class SyncEngine(
         })
         val batcher = Batcher(server.limits, brake::send)
         val ctx = Ctx(batcher, skip, server, deadline, history, brake::send)
+        val (changesPending, backfillPending, routesPending) = try {
+            read(kinds, ctx, started)
+        } catch (e: SourceFailed) {
+            // What was read before is good, and so is the progress that goes with it.
+            ctx.batcher.flush()
+            throw e.error
+        }
+        return RunResult(
+            sentRecords, sentAggregates, sentDeletes, backfillPending, brake.dropped, changesPending,
+            runAnswered, runSources.toMap(), routesPending, unreadable.toSet(),
+        )
+    }
+
+    /** @return what is left over: changes, history, GPS tracks. */
+    private suspend fun read(kinds: List<RecordKind>, ctx: Ctx, started: Instant): Triple<Boolean, Boolean, Boolean> {
         // Change logs first for every type, so recent data is never stuck
         // behind a long backfill.
         var changesPending = false
         for (kind in kinds) {
-            ensureToken(kind)
-            if (!drainChanges(kind, ctx)) {
+            val whole = apart(kind.name) {
+                ensureToken(kind)
+                drainChanges(kind, ctx)
+            }
+            if (whole == false) {
                 changesPending = true
                 break
             }
         }
         ctx.batcher.flush()
-        if (!changesPending) sendLateDetail(kinds, ctx, started)
+        if (!changesPending) apart(RecordEncoder.EXERCISE) { sendLateDetail(readable(kinds), ctx, started) }
         sendScreenTime(ctx)
-        extendHistory(kinds, history)
+        extendHistory(kinds, ctx.history)
         ctx.batcher.phase = Phase.BACKFILL
         // Out of time in the change logs: the types behind have no token yet,
         // and history is never read before the token is taken.
@@ -211,11 +242,25 @@ class SyncEngine(
         } else {
             backfill(kinds, ctx)
         }
-        val routesPending = !changesPending && !backfillPending && sendOpenRoutes(kinds, ctx)
-        return RunResult(
-            sentRecords, sentAggregates, sentDeletes, backfillPending, brake.dropped, changesPending,
-            runAnswered, runSources.toMap(), routesPending,
-        )
+        val routesPending = !changesPending && !backfillPending && apart(RecordEncoder.EXERCISE) { sendOpenRoutes(readable(kinds), ctx) } == true
+        return Triple(changesPending, backfillPending, routesPending)
+    }
+
+    private fun readable(kinds: List<RecordKind>) = kinds.filter { it.name !in unreadable }
+
+    /**
+     * Runs [block], which reads [type]. When Health Connect cannot read just
+     * this type, for instance because a record in it breaks its own rules, the
+     * type is left out for this run and null comes back. A refused permission,
+     * a spent quota or a Health Connect that does not answer concerns every
+     * type and ends the run.
+     */
+    private suspend fun <T> apart(type: String, block: suspend () -> T): T? = try {
+        block()
+    } catch (e: SourceFailed) {
+        if (e.error is SecurityException || HealthConnectErrors.classify(e.error) != null) throw e
+        unreadable += type
+        null
     }
 
     /** When a record ends, or was taken; null for a time that does not parse. */
@@ -589,12 +634,12 @@ class SyncEngine(
      * @return true when some backfill is left.
      */
     private suspend fun backfill(kinds: List<RecordKind>, ctx: Ctx): Boolean {
-        var open = kinds.filter { !store.load(it.name).backfillDone }
+        var open = readable(kinds).filter { !store.load(it.name).backfillDone }
         while (open.isNotEmpty()) {
             val next = mutableListOf<RecordKind>()
             for (kind in open) {
-                when (backfillWindow(kind, ctx)) {
-                    Step.DONE -> Unit
+                when (apart(kind.name) { backfillWindow(kind, ctx) }) {
+                    Step.DONE, null -> Unit
                     Step.MORE -> next += kind
                     Step.OUT_OF_TIME -> {
                         ctx.batcher.flush()
@@ -605,7 +650,7 @@ class SyncEngine(
             // One partial batch per pass at most, and the stored progress
             // catches up with the pass before the status screen hears of it.
             ctx.batcher.flush()
-            onBackfillPass(kinds.size - next.size, kinds.size)
+            onBackfillPass(kinds.size - next.size - unreadable.size, kinds.size)
             open = next
         }
         return false
@@ -981,4 +1026,27 @@ class SyncEngine(
             return runs
         }
     }
+}
+
+/** Health Connect could not do what a run asked of it, for the reason in [error]. */
+private class SourceFailed(val error: Exception) : Exception(error)
+
+/** [source], with every failure of its own marked, so it is told apart from one of the server or of the run. */
+private class MarkedSource(private val source: HealthSource) : HealthSource {
+    private suspend fun <T> marked(block: suspend () -> T): T = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        throw SourceFailed(e)
+    }
+
+    override suspend fun changesToken(kind: RecordKind) = marked { source.changesToken(kind) }
+    override suspend fun changes(kind: RecordKind, token: String) = marked { source.changes(kind, token) }
+    override suspend fun read(kind: RecordKind, start: Instant, end: Instant, pageToken: String?) =
+        marked { source.read(kind, start, end, pageToken) }
+    override suspend fun earliest(kind: RecordKind) = marked { source.earliest(kind) }
+    override suspend fun dailyTotals(kind: RecordKind, from: LocalDate, to: LocalDate) = marked { source.dailyTotals(kind, from, to) }
+    override suspend fun hourlyHeartRate(start: Instant, end: Instant) = marked { source.hourlyHeartRate(start, end) }
+    override suspend fun workoutDetail(session: SourceRecord) = marked { source.workoutDetail(session) }
 }

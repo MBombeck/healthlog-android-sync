@@ -356,3 +356,5 @@ Aus dem ersten Bericht von einem echten Gerät (Android 13, Samsung Health als Q
 **Nur Typen mit Zweck.** Leistung, Geschwindigkeit, Gesamtenergie und die beiden Frequenzen sind aus Katalog und Manifest heraus, weil sie niemand las. Kommt eines davon später mit Zweck zurück, braucht es eine neue Freigabe durch den Nutzer und eine neue Erklärung bei Google.
 
 **Zwei Varianten.** `github` ist die APK mit Bildschirmzeit und direktem Akku-Dialog, `play` das Bundle ohne beides. Die Unterschiede liegen in `src/github` und `src/play` unter denselben Namen. Begründungen je Berechtigung stehen in `play/permissions.md`, die Store-Texte daneben, die Datenschutzerklärung in `docs/privacy.md`; Tests vergleichen alle drei mit dem Code.
+
+**Kein Lauf wartet auf einen anderen.** Bisher stand der stündliche Lauf hinter dem Erstimport an, und für Android lief er in dieser Zeit. Aufträge ab zehn Minuten zählt Android als Zeitüberschreitung, und nach mehr als zehn davon in 24 Stunden kommt die App in die strengste Stufe. Jetzt endet ein Lauf sofort, wenn schon einer arbeitet. Hat der Nutzer etwas geändert, holt der laufende es am Ende nach.

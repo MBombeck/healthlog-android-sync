@@ -39,8 +39,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.time.Duration
 import java.time.Instant
@@ -96,7 +94,13 @@ data class Setback(val error: String, val waitSeconds: Long? = null)
 
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
-    override suspend fun doWork(): Result = runLock.withLock { sync() }
+    override suspend fun doWork(): Result = turn.take(
+        // Asked for by the user, or because something has changed. The
+        // others leave nothing undone: the run at work does it for them.
+        ask = inputData.getString(KEY_TRIGGER) == TRIGGER_MANUAL,
+        again = { syncAfterChange(applicationContext) },
+        work = ::sync,
+    ) ?: Result.success()
 
     /** Expedited work runs as a foreground service before Android 12 and needs this. */
     override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo()
@@ -357,8 +361,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         /** Health Connect publishes no quota numbers; half an hour lets a background quota refill. */
         private val RATE_LIMIT_WAIT: Duration = Duration.ofMinutes(30)
 
-        /** One run at a time, whichever request started it. */
-        private val runLock = Mutex()
+        private val turn = Turn()
 
         /** "Only Wi-Fi" means any unmetered network, as WorkManager defines it. */
         fun networkType(wifiOnly: Boolean): NetworkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED

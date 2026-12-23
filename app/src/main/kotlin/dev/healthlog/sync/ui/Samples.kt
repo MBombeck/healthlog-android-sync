@@ -109,7 +109,7 @@ object Samples {
             )
         },
         ScreenSample("19-status-paused-samsung") {
-            Paired(synced.copy(lastSuccessAt = NOW - 31 * 3_600_000L), p = granted.copy(vendorFix = Fix.NEVER_SLEEPING), paused = 31)
+            Paired(synced.copy(lastSuccessAt = NOW - 31 * 3_600_000L), p = granted.copy(vendorFix = Fix.NEVER_SLEEPING, hibernates = true), paused = 31)
         },
         ScreenSample("20-status-rarely-started") {
             Paired(synced.copy(standbyBucket = Background.BUCKET_RARE), p = granted.copy(batteryUnrestricted = false))

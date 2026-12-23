@@ -132,6 +132,15 @@ class HealthConnectPlatformTest {
         assertEquals(context.packageName, intent.getStringExtra("callerId"))
     }
 
+    /** The store has nothing for a Health Connect that is part of the system, so nobody is sent there, least of all by itself. */
+    @Test
+    fun anUpdateIsLookedForWhereHealthConnectComesFrom() {
+        val targets = HealthConnectGate.updateIntents(context)
+        assertEquals(playStoreApp, targets.any { it.data?.scheme == "market" })
+        assertEquals(playStoreApp, HealthConnectGate.storeCanFix(Readiness.FEATURES_MISSING))
+        if (!playStoreApp) assertTrue(targets.none { it.data != null })
+    }
+
     @Test
     fun withoutHealthConnectAnAndroid13PhoneIsSentToTheStore() {
         assumeTrue(playStoreApp)

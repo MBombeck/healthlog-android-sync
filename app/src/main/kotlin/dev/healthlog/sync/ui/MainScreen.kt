@@ -84,6 +84,8 @@ data class MainActions(
     /** Opens the system's usage access list. */
     val onUsageAccess: () -> Unit = {},
     val onScreenTimeApps: (Boolean) -> Unit = {},
+    /** Opens Health Connect's dialog for the GPS tracks of workouts. */
+    val onRoutes: () -> Unit = {},
     val onInstallHealthConnect: () -> Unit = {},
     val onHealthConnectSettings: () -> Unit = {},
     val onPrivacy: () -> Unit = {},
@@ -101,6 +103,7 @@ fun MainScreen(
     work: Flow<Work>,
     net: Flow<Net>,
     importProgress: Flow<List<TypeProgress>>,
+    openRoutes: Flow<List<String>>,
     pairingLink: StateFlow<PairingLink?>,
     permissions: StateFlow<PermissionSummary>,
     pausedHours: StateFlow<Int?>,
@@ -114,6 +117,7 @@ fun MainScreen(
     val network by net.collectAsState(initial = Net())
     val link by pairingLink.collectAsState()
     val importRows by importProgress.collectAsState(initial = emptyList())
+    val routes by openRoutes.collectAsState(initial = emptyList())
     val paused by pausedHours.collectAsState()
     val pairing by attempt.collectAsState()
     val s = current
@@ -124,7 +128,7 @@ fun MainScreen(
         perms.readiness != Readiness.READY -> HealthConnectGateContent(perms.readiness, s.paired, actions)
         s.paired -> StatusContent(
             s, perms, actions,
-            work = runs, net = network, importRows = importRows, pausedHours = paused,
+            work = runs, net = network, importRows = importRows, openRoutes = routes.size, pausedHours = paused,
             top = { link?.let { LinkRoute(it, replaces = s.server, pairing, onPair, actions.onDropLink) } },
         )
         else -> PairingRoute(s.lastError, link, pairing, onPair, actions)
@@ -343,11 +347,12 @@ fun HealthConnectGateContent(
 /**
  * The paired phone: how the sync stands, what it may read, and the settings.
  * [work] and [net] are what the sync is doing and what it has to do it with,
- * see [Standing]. [importRows] is the per-type list
- * of the first import, see [ImportProgress]. [pausedHours] is how long the
- * app had not synced when it was opened, see [Background.pausedHours]. [top]
- * comes before the status, for a question that is open. [now] and
- * [confirmDisconnect] are there for previews and screenshots.
+ * see [Standing]. [importRows] is the per-type list of the first import, see
+ * [ImportProgress]. [openRoutes] is how many workouts have a GPS track Health
+ * Connect still holds back. [pausedHours] is how long the app had not synced
+ * when it was opened, see [Background.pausedHours]. [top] comes before the
+ * status, for a question that is open. [now] and [confirmDisconnect] are there
+ * for previews and screenshots.
  */
 @Composable
 fun StatusContent(
@@ -357,6 +362,7 @@ fun StatusContent(
     work: Work = Work(),
     net: Net = Net(),
     importRows: List<TypeProgress> = emptyList(),
+    openRoutes: Int = 0,
     pausedHours: Int? = null,
     now: Long = System.currentTimeMillis(),
     confirmDisconnect: Boolean = false,
@@ -384,6 +390,9 @@ fun StatusContent(
         // Only while the first import runs; once every type is in, the list is empty.
         if (s.backfillPending && importRows.isNotEmpty()) ImportCard(importRows)
         AccessCard(perms, actions, asked = standing.asksForAccess)
+        // Once allowed, a run with the app open brings them all; while one is at
+        // work nothing says yet that a track is held back.
+        if (s.routesWanted && openRoutes > 0 && !perms.routes && !work.running) RoutesCard(openRoutes, actions)
         if (s.screenTimeWanted) ScreenTimeCard(perms.usageAccess, s.screenTimeApps, actions)
         RowGroup(
             { SwitchRow(stringResource(R.string.wifi_only), s.wifiOnly, actions.onWifiOnly) },
@@ -679,6 +688,15 @@ private fun AccessCard(p: PermissionSummary, actions: MainActions, asked: Boolea
             if (!asked) PrimaryButton(stringResource(R.string.permissions_open), actions.onPermissions)
             SecondaryButton(stringResource(R.string.hc_settings), actions.onHealthConnectSettings)
         }
+    }
+}
+
+/** Health Connect hands a GPS track over only with the user's consent, given in its own dialog. */
+@Composable
+private fun RoutesCard(open: Int, actions: MainActions) {
+    HLCard {
+        CardTitle(stringResource(R.string.routes_title), pluralStringResource(R.plurals.routes_open, open, open))
+        PrimaryButton(stringResource(R.string.fix_allow), actions.onRoutes)
     }
 }
 

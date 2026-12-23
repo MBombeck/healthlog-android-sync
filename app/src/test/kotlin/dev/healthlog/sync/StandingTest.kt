@@ -85,7 +85,7 @@ class StandingTest {
     @Test
     fun `a retry says nothing about the network when no run met a problem with it`() {
         // After an outage the hourly run keeps its retry although a later run has
-        // synced; a run Android stopped, or one Health Connect held up, waits like this too.
+        // synced; a run Android stopped waits like this too.
         for (work in listOf(Work(retryAt = 7_000), backoff)) assertEquals("$work", Standing.Idle, standing(work = work))
     }
 

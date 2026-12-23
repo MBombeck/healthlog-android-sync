@@ -72,10 +72,11 @@ object Samples {
         net: Net = Net(),
         rows: List<TypeProgress> = emptyList(),
         paused: Int? = null,
+        routes: Int = 0,
         top: @Composable () -> Unit = {},
     ) = StatusContent(
         s, p, MainActions(),
-        work = work, net = net, importRows = rows, pausedHours = paused, now = NOW, confirmDisconnect = confirm, top = top,
+        work = work, net = net, importRows = rows, openRoutes = routes, pausedHours = paused, now = NOW, confirmDisconnect = confirm, top = top,
     )
 
     @Composable
@@ -118,6 +119,7 @@ object Samples {
         ScreenSample("22-screen-time-on") {
             Paired(synced.copy(screenTimeWanted = true, screenTimeApps = true), p = granted.copy(usageAccess = true))
         },
+        ScreenSample("23-routes-to-allow") { Paired(synced.copy(routesWanted = true), routes = 12) },
         ScreenSample("24-pair-link") { PairingPage(notice = null, onPrivacy = {}) { Link() } },
         ScreenSample("25-pair-link-certificate") {
             PairingPage(notice = null, onPrivacy = {}) { Link(problem = SyncApp.PairResult.NoConnection(SyncError.CERTIFICATE)) }
@@ -165,6 +167,7 @@ private fun Show(name: String) = HealthLogTheme { Samples.all.single { it.name =
 @PreviewLightDark @Composable private fun StatusRarelyStarted() = Show("20-status-rarely-started")
 @PreviewLightDark @Composable private fun ScreenTimeOff() = Show("21-screen-time-off")
 @PreviewLightDark @Composable private fun ScreenTimeOn() = Show("22-screen-time-on")
+@PreviewLightDark @Composable private fun RoutesToAllow() = Show("23-routes-to-allow")
 @PreviewLightDark @Composable private fun PairLink() = Show("24-pair-link")
 @PreviewLightDark @Composable private fun PairLinkCertificate() = Show("25-pair-link-certificate")
 @PreviewLightDark @Composable private fun PairLinkWhileConnected() = Show("26-pair-link-while-connected")

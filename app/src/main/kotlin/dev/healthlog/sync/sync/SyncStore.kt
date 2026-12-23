@@ -1,6 +1,8 @@
 package dev.healthlog.sync.sync
 
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -23,6 +25,15 @@ import kotlinx.serialization.Serializable
  * items: held (new, updated or unchanged), or not stored with its reason.
  * [counted] says they cover the type's whole backfill; an import begun by an
  * app version that did not count yet has only part of it.
+ *
+ * A history can be read a second time, from the top or from further down
+ * ([again]); the change token stays, so no change or deletion is missed
+ * meanwhile. [modifiedSince] is set when that is because the change token
+ * expired: only records written since then go out, and the counts stay those
+ * of the first import. [missingBelow] is set when a window was read without
+ * the history permission: from there down the history may have gaps.
+ * [ownFrom] is where this phone's history starts ([ownStart]), kept when a
+ * second read ends elsewhere.
  */
 @Serializable
 data class TypeState(
@@ -43,7 +54,36 @@ data class TypeState(
      */
     val completeThrough: String? = null,
     val appLevel: Boolean = false,
+    val modifiedSince: Long? = null,
+    val missingBelow: Long? = null,
+    val ownFrom: Long? = null,
+    /** Workouts only ([SyncEngine.WORKOUT_FOLLOW_STATE]): the sessions sent lately, by id. */
+    val sessions: Map<String, SentSession> = emptyMap(),
+    /** Workouts only: the sessions whose GPS track is still to come, by id, with their start. */
+    val openRoutes: Map<String, Long> = emptyMap(),
 ) {
+    /**
+     * Where this phone's own history of the type starts; what the server holds
+     * from before came from elsewhere. A type that was empty when the phone was
+     * paired had no start in released versions, and one whose import has not
+     * begun has none yet: for both it is the cursor, the day after pairing.
+     */
+    val ownStart: Long? get() = ownFrom ?: backfillFloor ?: backfillCursor
+
+    /** This state with the history from [cursor] down to be read once more. */
+    fun again(cursor: Long): TypeState = copy(
+        backfillCursor = cursor,
+        backfillFloor = null,
+        backfillPageToken = null,
+        backfillWindowStart = null,
+        backfillDone = false,
+        modifiedSince = null,
+        ownFrom = ownStart,
+    )
+
+    /** This state with its counts at zero, for a history read again as a whole. */
+    fun uncounted(): TypeState = copy(backfillSent = 0, counted = false, stored = 0, skipped = emptyMap())
+
     /** This state with [added] counted on top; unchanged without it. */
     fun counting(added: Tally?): TypeState {
         if (added == null) return this
@@ -51,6 +91,10 @@ data class TypeState(
         return copy(stored = sum.stored, skipped = sum.skipped)
     }
 }
+
+/** A workout the server has: a hash of the detail it went with, and when that was last compared with Health Connect. */
+@Serializable
+data class SentSession(val hash: Int, val checkedAt: Long)
 
 interface SyncStore {
     suspend fun load(type: String): TypeState
@@ -68,24 +112,37 @@ class InMemorySyncStore : SyncStore {
 }
 
 private val Context.syncDataStore by preferencesDataStore(name = "sync_state")
+private val Context.followDataStore by preferencesDataStore(name = "workout_follow")
 
-/** DataStore-backed: one JSON value per type, written atomically. */
+/**
+ * DataStore-backed: one JSON value per type, written atomically. A DataStore
+ * writes its whole file on every change, and the list of open GPS tracks can
+ * hold years of workouts, so it has a file of its own.
+ */
 class DataStoreSyncStore(private val context: Context) : SyncStore {
     private fun key(type: String) = stringPreferencesKey("type:$type")
 
+    private fun file(type: String) =
+        if (type.substringAfterLast('/') == SyncEngine.WORKOUT_FOLLOW_STATE) context.followDataStore else context.syncDataStore
+
     override suspend fun load(type: String): TypeState {
-        val raw = context.syncDataStore.data.first()[key(type)] ?: return TypeState()
+        val raw = file(type).data.first()[key(type)] ?: return TypeState()
         return runCatching { WireJson.decodeFromString(TypeState.serializer(), raw) }.getOrDefault(TypeState())
     }
 
     override suspend fun save(type: String, state: TypeState) {
-        context.syncDataStore.edit { it[key(type)] = WireJson.encodeToString(TypeState.serializer(), state) }
+        file(type).edit { it[key(type)] = WireJson.encodeToString(TypeState.serializer(), state) }
     }
 
-    override suspend fun all(): Map<String, TypeState> = states().first()
+    override suspend fun all(): Map<String, TypeState> = states().first() + followed().first()
 
-    /** What [all] returns, as it changes. */
-    fun states(): Flow<Map<String, TypeState>> = context.syncDataStore.data.map { p ->
+    /** The progress of every type, as it changes. */
+    fun states(): Flow<Map<String, TypeState>> = states(context.syncDataStore)
+
+    /** The workouts sent lately and those with an open GPS track, as they change. */
+    fun followed(): Flow<Map<String, TypeState>> = states(context.followDataStore)
+
+    private fun states(file: DataStore<Preferences>): Flow<Map<String, TypeState>> = file.data.map { p ->
         p.asMap().mapNotNull { (k, v) ->
             val name = k.name.removePrefix("type:")
             runCatching { name to WireJson.decodeFromString(TypeState.serializer(), v as String) }.getOrNull()
@@ -94,6 +151,7 @@ class DataStoreSyncStore(private val context: Context) : SyncStore {
 
     override suspend fun clear() {
         context.syncDataStore.edit { it.clear() }
+        context.followDataStore.edit { it.clear() }
     }
 }
 

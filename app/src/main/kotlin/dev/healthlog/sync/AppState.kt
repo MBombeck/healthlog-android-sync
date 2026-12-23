@@ -45,6 +45,8 @@ data class Status(
     val screenTimeWanted: Boolean = false,
     /** App names go with the screen time. Off until the user switches it on. */
     val screenTimeApps: Boolean = false,
+    /** The server takes GPS tracks of workouts. Written by every run. */
+    val routesWanted: Boolean = false,
     /** When a run last sent something; [lastSuccessAt] is when one last checked. */
     val lastDataAt: Long? = null,
     /** Runs that sent something, newest first; see [RunLog]. */
@@ -86,6 +88,9 @@ object SyncError {
     const val HEALTH_CONNECT_UNSUPPORTED = "health_connect_unsupported"
     const val APP_TOO_OLD = "app_too_old"
     const val RATE_LIMITED = "rate_limited"
+
+    /** Health Connect did not answer: it is starting, migrating or busy. */
+    const val HEALTH_CONNECT_BUSY = "health_connect_busy"
 
     /** The phone was restored from a backup: the pairing came along, its key did not. */
     const val RESTORED = "restored"
@@ -132,12 +137,12 @@ object SyncError {
      * Since when the server has been silent, after a run that ended with
      * [code]. Counted from the first run without an answer and not from the
      * last sync, because a phone that was off for a week knows nothing about
-     * the server. Without a network the phone learns nothing new; every other
-     * outcome ends the silence.
+     * the server. A run that had no network, or stopped at Health Connect,
+     * learns nothing new about it; every other outcome ends the silence.
      */
     fun silence(code: String, since: Long?, now: Long): Long? = when (code) {
         in noAnswer -> since ?: now
-        OFFLINE -> since
+        OFFLINE, HEALTH_CONNECT_BUSY, RATE_LIMITED -> since
         else -> null
     }
 
@@ -157,7 +162,7 @@ object SyncError {
         sealedToken != null && keyPresent == false
 
     /** Problems the app keeps trying to get past; a later run may, without anything changing on this phone. */
-    val transient = setOf(OFFLINE, SERVER, RATE_LIMITED, SERVER_UNREACHABLE, SERVER_REFUSED, CERTIFICATE)
+    val transient = setOf(OFFLINE, SERVER, RATE_LIMITED, HEALTH_CONNECT_BUSY, SERVER_UNREACHABLE, SERVER_REFUSED, CERTIFICATE)
 
     /**
      * The code for a read Health Connect refused in the middle of a run. With
@@ -205,6 +210,7 @@ class AppState(private val context: Context) {
         val standbyBucket = intPreferencesKey("standby_bucket")
         val screenTimeWanted = intPreferencesKey("screen_time_wanted")
         val screenTimeApps = intPreferencesKey("screen_time_apps")
+        val routesWanted = intPreferencesKey("routes_wanted")
         val lastDataAt = longPreferencesKey("last_data_at")
         val runs = stringPreferencesKey("runs")
         val sources = stringPreferencesKey("sources")
@@ -238,6 +244,7 @@ class AppState(private val context: Context) {
         standbyBucket = p[Keys.standbyBucket],
         screenTimeWanted = p[Keys.screenTimeWanted] == 1,
         screenTimeApps = p[Keys.screenTimeApps] == 1,
+        routesWanted = p[Keys.routesWanted] == 1,
         lastDataAt = p[Keys.lastDataAt],
         runs = runs(p),
         sources = sources(p),
@@ -452,6 +459,10 @@ class AppState(private val context: Context) {
 
     suspend fun recordScreenTimeWanted(wanted: Boolean) {
         context.appDataStore.edit { it[Keys.screenTimeWanted] = if (wanted) 1 else 0 }
+    }
+
+    suspend fun recordRoutesWanted(wanted: Boolean) {
+        context.appDataStore.edit { it[Keys.routesWanted] = if (wanted) 1 else 0 }
     }
 
     /** The types a run reads, written when it starts; see [importScope]. */

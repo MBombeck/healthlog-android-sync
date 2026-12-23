@@ -38,7 +38,7 @@
     <uses-permission android:name="android.permission.health.READ_DISTANCE" />
     <uses-permission android:name="android.permission.health.READ_ELEVATION_GAINED" />
     <uses-permission android:name="android.permission.health.READ_EXERCISE" />
-    <!-- A session's GPS track, when the user lets this app read routes in Health Connect. Never asked for in the app. -->
+    <!-- A session's GPS track, once the user allows it in Health Connect's dialog or settings. A plain permission request for it is ignored. -->
     <uses-permission android:name="android.permission.health.READ_EXERCISE_ROUTES" />
     <uses-permission android:name="android.permission.health.READ_FLOORS_CLIMBED" />
     <uses-permission android:name="android.permission.health.READ_HEART_RATE" />

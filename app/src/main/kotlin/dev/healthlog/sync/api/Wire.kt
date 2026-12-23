@@ -103,6 +103,12 @@ data class StateResponse(
      * capability is listed here.
      */
     val capabilities: List<String> = emptyList(),
+    /**
+     * Whether the account keeps the GPS tracks of its workouts. A server that
+     * does not say (null) drops them without a word while route storage is
+     * off, which is how it starts out.
+     */
+    val storesRoutes: Boolean? = null,
 ) {
     /** Records may carry `device`. */
     val takesOrigin: Boolean get() = RECORD_ORIGIN in capabilities
@@ -118,6 +124,9 @@ data class StateResponse(
 
     /** An exercise session may carry `totals`, `samples` and `route`. */
     val takesWorkoutDetail: Boolean get() = WORKOUT_DETAIL in capabilities
+
+    /** GPS tracks sent are kept, so they are worth fetching, and worth asking the user for. */
+    val takesRoutes: Boolean get() = takesWorkoutDetail && storesRoutes == true
 
     companion object {
         const val RECORD_ORIGIN = "record-origin"

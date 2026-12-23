@@ -59,10 +59,16 @@ import kotlin.reflect.KClass
  * Health Connect knows the user's app priority and does not count phone and
  * watch twice.
  *
- * [clearsEmptyDays] is for a summed type whose day total the server stores as
- * one figure per day (hydration): when the change log touches a day that has
- * no data left, the app sends 0 for it, so a deletion clears the day on the
- * server too. The history backfill never sends those zeros.
+ * [clearsEmptyDays] is for a summed type whose total of 0 the server reads as
+ * "nothing left on this day" (hydration): when a change emptied a day, the app
+ * sends 0 for it. For the other summed types a 0 would be stored as a reading,
+ * so an emptied day keeps its last total there. The first import never clears
+ * a day.
+ *
+ * [totalWithoutRecords] is for a summed type Health Connect has a total of for
+ * any day, with records or without (resting energy, which Android 14 and later
+ * work out from weight and height, or from an average person when they know
+ * neither). Its days count only from its first record on.
  *
  * [feature] is the Health Connect feature a type depends on, checked at
  * runtime; null means every Health Connect the app accepts has it.
@@ -73,6 +79,7 @@ data class RecordKind(
     val summed: Boolean = false,
     val feature: Int? = null,
     val clearsEmptyDays: Boolean = false,
+    val totalWithoutRecords: Boolean = false,
 ) {
     val readPermission: String get() = HealthPermission.getReadPermission(type)
     val isHeartRate: Boolean get() = type == HeartRateRecord::class
@@ -85,7 +92,7 @@ object RecordKinds {
     val all: List<RecordKind> = listOf(
         RecordKind("ActiveCaloriesBurnedRecord", ActiveCaloriesBurnedRecord::class, summed = true),
         RecordKind("BasalBodyTemperatureRecord", BasalBodyTemperatureRecord::class),
-        RecordKind("BasalMetabolicRateRecord", BasalMetabolicRateRecord::class, summed = true),
+        RecordKind("BasalMetabolicRateRecord", BasalMetabolicRateRecord::class, summed = true, totalWithoutRecords = true),
         RecordKind("BloodGlucoseRecord", BloodGlucoseRecord::class),
         RecordKind("BloodPressureRecord", BloodPressureRecord::class),
         RecordKind("BodyFatRecord", BodyFatRecord::class),
@@ -182,6 +189,14 @@ object RecordKinds {
 
     const val BACKGROUND = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
     const val HISTORY = HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY
+
+    /**
+     * Reading every GPS track while the app is open. Not part of [permissions]:
+     * Health Connect ignores a request for it and grants it only in its
+     * settings or in the dialog for one workout's track. The client library
+     * has no constant for it.
+     */
+    const val ROUTES = "android.permission.health.READ_EXERCISE_ROUTES"
 
     /** Everything the app asks for in one Health Connect dialog. */
     fun permissions(kinds: List<RecordKind> = all): Set<String> =

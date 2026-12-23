@@ -6,6 +6,7 @@ import dev.healthlog.sync.api.Phase
 import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.api.WireRecord
+import dev.healthlog.sync.api.WireRoutePoint
 import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.HealthSource
 import dev.healthlog.sync.health.RecordKind
@@ -38,9 +39,11 @@ data class RunResult(
     val answered: Tally = Tally(),
     /** Per app that wrote to Health Connect, the newest record the run sent from it, in epoch milliseconds. */
     val sources: Map<String, Long> = emptyMap(),
+    /** Health Connect is handing out GPS tracks and there are more to fetch. */
+    val routesPending: Boolean = false,
 ) {
     /** Work is left that a follow-up run should pick up soon. */
-    val pending: Boolean get() = backfillPending || changesPending
+    val pending: Boolean get() = backfillPending || changesPending || routesPending
 }
 
 /**
@@ -50,7 +53,8 @@ data class RunResult(
  *    so nothing written during the backfill is missed.
  * 2. The change log is drained page by page. The new token is stored only
  *    after the server accepted the batch. An expired token (unused for 30
- *    days) leads to a full read since the last good sync, then a fresh token.
+ *    days) is replaced by a fresh one, and the history is read again as in
+ *    step 3, sending what was written since the last good sync.
  * 3. The history is read newest first in windows of the server's
  *    `backfillWindowDays` (a week) down to the oldest record (or the server's
  *    history limit), taking turns: every pass gives each unfinished type one
@@ -62,8 +66,19 @@ data class RunResult(
  *    batch moves no type past what it held.
  *
  * Summed types go out as day totals. Heart rate older than the server's raw
- * window goes out as hourly means. A day the change log emptied of hydration
- * goes out as 0 ([RecordKind.clearsEmptyDays]).
+ * window goes out as hourly means. A deletion comes without its day, so the
+ * last thirty days are counted again ([recountFrom]); a day without water is
+ * cleared on the server ([dayTotals]). Neither these nor a history read a
+ * second time touch what this phone does not know whole ([secondFloor]).
+ *
+ * A history read without the history permission is read further back once the
+ * permission is there ([extendHistory]).
+ *
+ * A workout is looked at again for two days, because its heart rate, energy
+ * and distance often reach Health Connect after it ([sendLateDetail]), and
+ * its GPS track goes out when Health Connect hands it over ([sendOpenRoutes]).
+ * [sharedRoutes] are the tracks the user gave for a single workout, by id;
+ * one is taken out once the server has it.
  *
  * A type the server no longer lists starts over: its progress is forgotten,
  * so once the server lists it again its history is read from the beginning
@@ -93,6 +108,7 @@ class SyncEngine(
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val onBackfillPass: suspend (done: Int, total: Int) -> Unit = { _, _ -> },
     private val screenTime: ScreenTimeSource? = null,
+    private val sharedRoutes: MutableMap<String, List<WireRoutePoint>> = mutableMapOf(),
 ) {
     private var sentRecords = 0
     private var sentAggregates = 0
@@ -118,9 +134,14 @@ class SyncEngine(
     private var runAnswered = Tally()
     private val runSources = mutableMapOf<String, Long>()
 
+    /** What the store holds under [WORKOUT_FOLLOW_STATE], and the sessions of the batch being filled. */
+    private var followed = TypeState()
+    private val sentSessions = mutableListOf<SourceRecord>()
+
     /**
      * [history] says whether the user allowed reading further back than 30
-     * days; without it a read that reaches further is refused by Health Connect.
+     * days; without it Health Connect refuses a read that reaches further, or
+     * leaves the older records out without saying so.
      */
     suspend fun run(kinds: List<RecordKind>, server: StateResponse, deadline: Instant, history: Boolean = true): RunResult {
         sentRecords = 0; sentAggregates = 0; sentDeletes = 0
@@ -130,9 +151,13 @@ class SyncEngine(
         counted.clear()
         runAnswered = Tally()
         runSources.clear()
+        sentSessions.clear()
         forgetUnlisted(server)
+        settleHistories()
         healNutrition(server)
         rereadWorkouts(server)
+        followed = store.load(WORKOUT_FOLLOW_STATE)
+        val started = clock()
         val skip = server.skipPackages.toSet()
         val brake = RefusalBrake({ batch ->
             // The one place that decides whether maker and model, and how a
@@ -168,7 +193,9 @@ class SyncEngine(
             }
         }
         ctx.batcher.flush()
+        if (!changesPending) sendLateDetail(kinds, ctx, started)
         sendScreenTime(ctx)
+        extendHistory(kinds, history)
         ctx.batcher.phase = Phase.BACKFILL
         // Out of time in the change logs: the types behind have no token yet,
         // and history is never read before the token is taken.
@@ -177,15 +204,19 @@ class SyncEngine(
         } else {
             backfill(kinds, ctx)
         }
+        val routesPending = !changesPending && !backfillPending && sendOpenRoutes(kinds, ctx)
         return RunResult(
             sentRecords, sentAggregates, sentDeletes, backfillPending, brake.dropped, changesPending,
-            runAnswered, runSources.toMap(),
+            runAnswered, runSources.toMap(), routesPending,
         )
     }
 
     /** When a record ends, or was taken; null for a time that does not parse. */
     private fun newestTime(record: WireRecord): Long? =
-        (record.endTime ?: record.time ?: record.startTime)?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+        millis(record.endTime ?: record.time ?: record.startTime)
+
+    /** [iso] in epoch milliseconds; null for a time that does not parse. */
+    private fun millis(iso: String?): Long? = iso?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
 
     private class Ctx(
         val batcher: Batcher,
@@ -218,6 +249,9 @@ class SyncEngine(
         if (WireAggregate.SCREEN_TIME !in server.wantedAggregates && store.load(SCREEN_TIME_STATE) != TypeState()) {
             store.save(SCREEN_TIME_STATE, TypeState())
         }
+        if (RecordEncoder.EXERCISE !in server.wantedTypes && store.load(WORKOUT_FOLLOW_STATE) != TypeState()) {
+            store.save(WORKOUT_FOLLOW_STATE, TypeState())
+        }
     }
 
     /**
@@ -249,7 +283,7 @@ class SyncEngine(
             val unknown = !st.counted && st.backfillDone && !mark.backfillDone
             val again = mark.lastSyncedAt?.let { now - it >= NUTRITION_HEAL_AGAIN.toMillis() } ?: true
             if (unknown || (refused && again)) {
-                store.save(name, TypeState())
+                store.save(name, st.again(dayAfter(clock())).uncounted())
                 healed = true
             }
         }
@@ -267,14 +301,154 @@ class SyncEngine(
      * Sessions sent before went out bare, and Health Connect hands a session
      * over again only when it changes, so without this they would keep only
      * their sport and times. The server finds each stored session by its id
-     * and fills in the detail. [WORKOUT_DETAIL_STATE] remembers that it ran.
+     * and fills in the detail. It also finds the sessions whose GPS track is
+     * still to come. [WORKOUT_DETAIL_STATE] remembers that it ran.
      */
     private suspend fun rereadWorkouts(server: StateResponse) {
         if (!server.takesWorkoutDetail) return
         if (store.load(WORKOUT_DETAIL_STATE).backfillDone) return
-        if (store.load(RecordEncoder.EXERCISE) != TypeState()) store.save(RecordEncoder.EXERCISE, TypeState())
+        val st = store.load(RecordEncoder.EXERCISE)
+        if (st != TypeState()) store.save(RecordEncoder.EXERCISE, st.again(dayAfter(clock())).uncounted())
         store.save(WORKOUT_DETAIL_STATE, TypeState(backfillDone = true))
     }
+
+    /**
+     * A history read before the app kept [TypeState.missingBelow] is taken as
+     * read without the history permission, once: [extendHistory] then looks
+     * for the oldest record and reads one day again. [HISTORY_STATE] remembers
+     * that this was settled.
+     */
+    private suspend fun settleHistories() {
+        if (store.load(HISTORY_STATE).backfillDone) return
+        for (kind in RecordKinds.all) {
+            val st = store.load(kind.name)
+            // Not started yet: the backfill itself will keep track.
+            if (st.missingBelow != null || (st.backfillFloor == null && !st.backfillDone)) continue
+            // The oldest day was cut off at the hour the permission starts.
+            val below = st.backfillFloor?.let { dayAfter(Instant.ofEpochMilli(it)) } ?: st.backfillCursor ?: continue
+            store.save(kind.name, st.copy(missingBelow = below))
+        }
+        store.save(HISTORY_STATE, TypeState(backfillDone = true))
+    }
+
+    /**
+     * Opens the history of every type that was read without the history
+     * permission again once the permission is there, from where it may have
+     * gaps ([TypeState.missingBelow]) down to the oldest record. A read after
+     * an expired token that is still open covers that itself: it goes on where
+     * it is, down to the oldest record there is now, and in full from there on.
+     */
+    private suspend fun extendHistory(kinds: List<RecordKind>, history: Boolean) {
+        if (!history) return
+        for (kind in kinds) {
+            val st = store.load(kind.name)
+            val below = st.missingBelow ?: continue
+            store.save(
+                kind.name,
+                if (st.modifiedSince != null) {
+                    st.copy(backfillFloor = null)
+                } else {
+                    st.again(maxOf(below, st.backfillCursor ?: below)).copy(missingBelow = null)
+                },
+            )
+        }
+    }
+
+    /**
+     * Compares the workouts sent in the last [FOLLOW_FOR] with Health Connect
+     * and sends those again whose sums or heart-rate curve have changed since.
+     * Watches and the apps that pass their data on often write a session first
+     * and what belongs to it later, which leaves the session itself unchanged
+     * in the change log. At most [FOLLOW_PER_RUN] a run, the one not looked at
+     * for longest first.
+     */
+    private suspend fun sendLateDetail(kinds: List<RecordKind>, ctx: Ctx, started: Instant) {
+        val kind = kinds.firstOrNull { it.name == RecordEncoder.EXERCISE } ?: return
+        if (!ctx.server.takesWorkoutDetail || followed.sessions.isEmpty()) return
+        val now = clock()
+        val recent = mutableMapOf<String, SourceRecord>()
+        var pageToken: String? = null
+        do {
+            val page = source.read(kind, now.minus(FOLLOW_FOR), now, pageToken)
+            page.records.filter { it.wire.dataOrigin !in ctx.skip }.forEach { recent[it.wire.id] = it }
+            pageToken = page.nextPageToken
+        } while (pageToken != null)
+
+        // A session no longer there was deleted, or its two days are over.
+        val sessions = followed.sessions.filterKeys { it in recent }.toMutableMap()
+        val changed = mutableListOf<SourceRecord>()
+        val due = sessions.entries.filter { it.value.checkedAt < started.toEpochMilli() }
+            .sortedBy { it.value.checkedAt }.take(FOLLOW_PER_RUN).map { it.key to it.value.hash }
+        for ((id, hash) in due) {
+            if (clock() >= ctx.deadline) break
+            val session = source.workoutDetail(recent.getValue(id))
+            if (detailHash(session) == hash) {
+                sessions[id] = SentSession(hash, now.toEpochMilli())
+            } else {
+                // A track held back went out before, or waits already: neither is news here.
+                changed += if (session.routeWithheld) session.copy(routeWithheld = id in followed.openRoutes) else session
+            }
+        }
+        follow(followed.copy(sessions = sessions))
+        changed.forEach { addSession(it, ctx) }
+        ctx.batcher.flush()
+    }
+
+    /**
+     * Sends the workouts whose GPS track Health Connect held back when they
+     * were read ([RecordEncoder.routeWithheld]), newest first and those the
+     * user gave the track for before all others. The answer to the first one
+     * says how it stands for the rest: while the app is not open, or tracks
+     * are not allowed, it is held back again and the list waits. A session
+     * leaves the list once the server has it with its track, when it turns
+     * out to have none, or when it is gone from Health Connect.
+     *
+     * @return true when this run got every track it asked for and more are left.
+     */
+    private suspend fun sendOpenRoutes(kinds: List<RecordKind>, ctx: Ctx): Boolean {
+        val kind = kinds.firstOrNull { it.name == RecordEncoder.EXERCISE } ?: return false
+        if (!ctx.server.takesRoutes) return false
+        var waits = false
+        val gone = mutableSetOf<String>()
+        val open = followed.openRoutes.entries.map { it.key to Instant.ofEpochMilli(it.value) }
+            .sortedWith(compareBy<Pair<String, Instant>> { it.first !in sharedRoutes }.thenByDescending { it.second })
+        for ((id, start) in open.take(ROUTES_PER_RUN)) {
+            if (clock() >= ctx.deadline) break
+            // Without the history permission an old session may only look gone.
+            val old = !ctx.history && start < clock().minus(REACH_WITHOUT_HISTORY)
+            val session = try {
+                source.read(kind, start, start.plus(Duration.ofDays(1)), null).records.firstOrNull { it.wire.id == id }
+            } catch (e: SecurityException) {
+                if (old) null else throw e
+            }
+            when {
+                session == null && old -> {
+                    waits = true
+                    // One given by the user stands before newer ones; behind any other all are older still.
+                    if (id !in sharedRoutes) break
+                }
+                session == null || session.wire.dataOrigin in ctx.skip -> gone += id
+                session.routeWithheld && id !in sharedRoutes -> {
+                    waits = true
+                    break
+                }
+                else -> add(session, ctx)
+            }
+        }
+        ctx.batcher.flush()
+        follow(followed.copy(openRoutes = followed.openRoutes - gone))
+        return !waits && followed.openRoutes.isNotEmpty()
+    }
+
+    /** Stores what is known about the workouts sent, when it changed. */
+    private suspend fun follow(st: TypeState) {
+        if (st == followed) return
+        followed = st
+        store.save(WORKOUT_FOLLOW_STATE, st)
+    }
+
+    /** What a session went with, apart from its track, which comes and goes with where it was read. */
+    private fun detailHash(session: SourceRecord): Int = session.wire.copy(route = null).hashCode()
 
     /**
      * Days of phone use: every day since the last one the server has whole,
@@ -326,7 +500,7 @@ class SyncEngine(
             st.copy(
                 changesToken = token,
                 lastSyncedAt = now.toEpochMilli(),
-                backfillCursor = st.backfillCursor ?: startOfDay(now.plus(Duration.ofDays(1))).toEpochMilli(),
+                backfillCursor = st.backfillCursor ?: dayAfter(now),
             ),
         )
     }
@@ -339,36 +513,41 @@ class SyncEngine(
             val page = source.changes(kind, token)
             val now = clock()
             if (page.expired) {
-                val fresh = source.changesToken(kind)
-                var since = Instant.ofEpochMilli(st.lastSyncedAt ?: now.toEpochMilli()).minus(Duration.ofHours(1))
-                // Without the history permission Health Connect refuses a read
-                // that reaches further back than 30 days. The fresh token would
-                // then never be stored and the type would stay stuck for good.
-                if (!ctx.history) {
-                    val reach = now.minus(REACH_WITHOUT_HISTORY)
-                    // Day totals are asked from the start of a local day, so
-                    // they begin with the first day that lies inside the reach.
-                    if (since < reach) since = if (kind.summed) startOfDay(reach.plus(Duration.ofDays(1))) else reach
+                // What changed in the gap can carry any measuring time, so the
+                // history is read again, with the backfill's windows, stored
+                // position and deadline. The fresh token is taken first and
+                // stored together with the open history: a run that ends in
+                // between loses neither. A first import that was not done yet
+                // starts over, because its position says nothing about the gap.
+                val since = if (st.backfillDone) {
+                    (st.lastSyncedAt ?: now.toEpochMilli()) - Duration.ofHours(1).toMillis()
+                } else {
+                    st.modifiedSince
                 }
-                readRange(kind, ctx, since, now)
-                ctx.batcher.flush()
-                store.save(kind.name, st.copy(changesToken = fresh, lastSyncedAt = now.toEpochMilli()))
+                val open = st.again(dayAfter(now)).copy(
+                    changesToken = source.changesToken(kind),
+                    lastSyncedAt = now.toEpochMilli(),
+                    modifiedSince = since,
+                )
+                store.save(kind.name, if (since == null) open.uncounted() else open)
                 return true
             }
             if (kind.summed) {
                 val days = page.upserts.flatMap { localDays(it.wire, zone) }.toMutableSet()
-                // A deletion carries only the id, so the day it touched is
-                // unknown; recount the last week, which covers nearly all edits.
+                // A deletion carries only the id, so the day it touched is unknown.
                 if (page.deletions.isNotEmpty()) {
-                    val today = now.atZone(zone).toLocalDate()
-                    (0L..6L).forEach { days += today.minusDays(it) }
+                    recountFrom(kind, st, now)?.let { first ->
+                        days += generateSequence(first) { it.plusDays(1) }.takeWhile { it <= dayOf(now) }
+                    }
                 }
                 for (run in contiguousRuns(days)) {
-                    dayTotals(kind, run.first(), run.last(), clearEmpty = true).forEach { ctx.batcher.add(it) }
+                    dayTotals(kind, ctx, run.first(), run.last(), clearFrom = run.first()).forEach { ctx.batcher.add(it) }
                 }
             } else {
-                page.upserts.filter { it.wire.dataOrigin !in ctx.skip }.forEach { ctx.batcher.add(detailed(it, ctx)) }
+                // Deletions first: a record that replaces another at the same
+                // time must not meet the old one when a page fills two batches.
                 page.deletions.forEach { ctx.batcher.delete(it) }
+                page.upserts.filter { it.wire.dataOrigin !in ctx.skip }.forEach { add(it, ctx) }
             }
             ctx.batcher.flush()
             st = st.copy(
@@ -424,26 +603,66 @@ class SyncEngine(
     /**
      * Moves [kind]'s position to [st] now, and in the store once the server
      * has every record read before it, counting the answers to the records
-     * handed since the last position and no others.
+     * handed since the last position and no others. What is read again after an
+     * expired token stands in for the change log and is not [count]ed either.
      */
-    private suspend fun advance(kind: RecordKind, ctx: Ctx, st: TypeState) {
+    private suspend fun advance(kind: RecordKind, ctx: Ctx, st: TypeState, count: Boolean = true) {
         working[kind.name] = st
         val records = handed.remove(kind.name).orEmpty()
         ctx.batcher.afterSent {
-            val sum = records.mapNotNull { parts -> Tally.once(parts.mapNotNull { answered.remove(it) }) }
-                .fold(counted[kind.name] ?: Tally(), Tally::plus)
-            counted[kind.name] = sum
-            store.save(kind.name, st.counting(sum))
+            val answers = records.mapNotNull { parts -> Tally.once(parts.mapNotNull { answered.remove(it) }) }
+            if (count) counted[kind.name] = answers.fold(counted[kind.name] ?: Tally(), Tally::plus)
+            store.save(kind.name, st.counting(counted[kind.name]))
         }
     }
 
-    /** An exercise session with its sums and heart-rate curve, for a server that takes them; anything else as it is. */
-    private suspend fun detailed(record: SourceRecord, ctx: Ctx): SourceRecord =
-        if (record.wire.type == RecordEncoder.EXERCISE && ctx.server.takesWorkoutDetail) source.workoutDetail(record) else record
+    /** Every record goes to the batcher here: an exercise session with its sums and heart-rate curve, for a server that takes them. */
+    private suspend fun add(record: SourceRecord, ctx: Ctx): List<WireRecord> =
+        if (record.wire.type == RecordEncoder.EXERCISE && ctx.server.takesWorkoutDetail) {
+            addSession(source.workoutDetail(record), ctx)
+        } else {
+            ctx.batcher.add(record)
+        }
+
+    /**
+     * Hands a session with its detail to the batcher. Once the server has it,
+     * [noteSent] remembers what it went with and whether its track is still to
+     * come. While the account keeps no tracks, the track stays on the phone. A
+     * server that does not say whether it does gets the track a read happens to
+     * bring, and the workout stays on the list.
+     */
+    private suspend fun addSession(full: SourceRecord, ctx: Ctx): List<WireRecord> {
+        val shared = sharedRoutes[full.wire.id]
+        val session = when {
+            full.wire.route != null && ctx.server.storesRoutes == false -> full.withRoute(null)
+            full.routeWithheld && shared != null && ctx.server.takesRoutes -> full.withRoute(shared)
+            else -> full
+        }
+        val parts = ctx.batcher.add(session)
+        if (sentSessions.isEmpty()) ctx.batcher.afterSent { noteSent(ctx.server.takesRoutes) }
+        sentSessions += session
+        return parts
+    }
+
+    private suspend fun noteSent(keepsRoutes: Boolean) {
+        val now = clock()
+        val sessions = followed.sessions.toMutableMap()
+        val routes = followed.openRoutes.toMutableMap()
+        for (session in sentSessions) {
+            val id = session.wire.id
+            val start = session.wire.startTime?.let(Instant::parse) ?: continue
+            if (start >= now.minus(FOLLOW_FOR)) sessions[id] = SentSession(detailHash(session), now.toEpochMilli())
+            val track = session.wire.route != null
+            if (session.routeWithheld || (track && !keepsRoutes)) routes[id] = start.toEpochMilli() else routes -= id
+            if (track && keepsRoutes) sharedRoutes.remove(id)
+        }
+        sentSessions.clear()
+        follow(followed.copy(sessions = sessions, openRoutes = routes))
+    }
 
     /** Hands [record] to the batcher; in the backfill, its parts are kept for [advance] to count. */
     private suspend fun hand(kind: RecordKind, ctx: Ctx, record: SourceRecord) {
-        val parts = ctx.batcher.add(detailed(record, ctx))
+        val parts = add(record, ctx)
         if (ctx.batcher.phase == Phase.BACKFILL) handed.getOrPut(kind.name) { mutableListOf() }.add(parts)
     }
 
@@ -458,26 +677,50 @@ class SyncEngine(
         if (st.backfillDone) return Step.DONE
         if (clock() >= ctx.deadline) return Step.OUT_OF_TIME
         val now = clock()
+        val cursor = Instant.ofEpochMilli(st.backfillCursor ?: dayAfter(now))
+        if (!ctx.history) {
+            // Health Connect leaves older records out without a word.
+            val whole = minOf(cursor, firstWholeDay(now).atStartOfDay(zone).toInstant()).toEpochMilli()
+            st = st.copy(missingBelow = maxOf(whole, st.missingBelow ?: whole))
+        }
+
+        val again = st.modifiedSince
+        // As far back from the gap as a deletion is followed in the change log.
+        val clearFrom = if (again != null && kind.clearsEmptyDays) firstWholeDay(Instant.ofEpochMilli(again)) else null
 
         if (st.backfillFloor == null) {
-            val earliest = source.earliest(kind)
+            val earliest = source.earliest(kind).let { if (kind.summed) secondFloor(st, it, clearFrom, now) else it }
+            // A backfill that starts here counts from here.
+            st = st.copy(counted = st.counted || st.backfillSent == 0L)
             if (earliest == null) {
-                advance(kind, ctx, st.copy(backfillDone = true, backfillPageToken = null, counted = true))
+                advance(
+                    kind, ctx,
+                    st.copy(backfillDone = true, backfillFloor = startOfDay(now).toEpochMilli(), backfillPageToken = null, modifiedSince = null),
+                )
                 return Step.DONE
             }
             val limit = ctx.server.historyFrom?.let(Instant::parse)
-            val floor = startOfDay(listOfNotNull(earliest, limit).max())
-            // The backfill starts here, so its counts start here too.
-            st = st.copy(backfillFloor = floor.toEpochMilli(), counted = true)
+            val floor = startOfDay(listOfNotNull(earliest, limit).max()).toEpochMilli()
+            // A whole read that ends further back starts this phone's history there.
+            st = st.copy(backfillFloor = floor, ownFrom = st.ownFrom?.takeIf { again != null || it <= floor })
             advance(kind, ctx, st)
         }
+        // From here down the first read may have left gaps, so everything goes out, not only what is new.
+        val missing = st.missingBelow?.takeIf { again != null && ctx.history }?.let(Instant::ofEpochMilli)
+        val since = again?.takeIf { missing == null || cursor > missing }
 
-        val floor = Instant.ofEpochMilli(st.backfillFloor!!)
+        // A second read without the history permission stops where Health
+        // Connect may refuse it, and at a whole day for totals: half of one
+        // would replace the whole total the server has.
+        val reach = when {
+            ctx.history || again == null -> Instant.MIN
+            kind.summed -> firstWholeDay(now).atStartOfDay(zone).toInstant()
+            else -> now.minus(REACH_WITHOUT_HISTORY)
+        }
+        val floor = maxOf(Instant.ofEpochMilli(st.backfillFloor!!), reach)
         val rawHeartRateFrom = ctx.server.rawHeartRateFrom?.let(Instant::parse)
             ?: now.minus(Duration.ofDays(ctx.server.rawHeartRateDays.toLong()))
         val windowDays = ctx.server.limits.backfillWindowDays.coerceIn(1, 31).toLong()
-        val cursor = Instant.ofEpochMilli(st.backfillCursor ?: startOfDay(now.plus(Duration.ofDays(1))).toEpochMilli())
-
         // Oxygen saturation before this goes out as hourly means, as heart rate does.
         val rawOxygenFrom = if (kind.isOxygen) ctx.server.hourlyOxygenBefore?.let(Instant::parse) else null
         val rawFrom = if (kind.isHeartRate) rawHeartRateFrom else rawOxygenFrom
@@ -485,12 +728,13 @@ class SyncEngine(
         if (cursor > floor) {
             var start = maxOf(cursor.atZone(zone).minusDays(windowDays).toInstant(), floor)
             if (rawFrom != null && cursor > rawFrom && start < rawFrom) start = rawFrom
+            if (missing != null && cursor > missing && start < missing) start = missing
             // A half-read window resumes with the bounds its page token belongs to.
             if (st.backfillPageToken != null) st.backfillWindowStart?.let { start = Instant.ofEpochMilli(it) }
 
             // Raw pages count as they go; totals and hourly means with the window.
             val windowSent = when {
-                kind.summed -> sendDays(kind, ctx, start, cursor)
+                kind.summed -> sendDays(kind, ctx, start, cursor, clearFrom)
                 kind.isHeartRate && cursor <= rawHeartRateFrom ->
                     source.hourlyHeartRate(start, cursor).onEach { hand(kind, ctx, it) }.size
                 rawOxygenFrom != null && cursor <= rawOxygenFrom ->
@@ -499,15 +743,15 @@ class SyncEngine(
                     var pageToken = st.backfillPageToken
                     do {
                         val page = source.read(kind, start, cursor, pageToken)
-                        val records = page.records.filter { it.wire.dataOrigin !in ctx.skip }
+                        val records = page.records.filter { it.wire.dataOrigin !in ctx.skip && writtenSince(it, since) }
                         records.forEach { hand(kind, ctx, it) }
                         pageToken = page.nextPageToken
                         st = st.copy(
                             backfillPageToken = pageToken,
                             backfillWindowStart = start.toEpochMilli(),
-                            backfillSent = st.backfillSent + records.size,
+                            backfillSent = st.backfillSent + if (since == null) records.size else 0,
                         )
-                        advance(kind, ctx, st)
+                        advance(kind, ctx, st, count = since == null)
                         if (pageToken != null && clock() >= ctx.deadline) return Step.OUT_OF_TIME
                     } while (pageToken != null)
                     0
@@ -517,13 +761,25 @@ class SyncEngine(
                 backfillCursor = start.toEpochMilli(),
                 backfillPageToken = null,
                 backfillWindowStart = null,
-                backfillSent = st.backfillSent + windowSent,
+                backfillSent = st.backfillSent + if (since == null) windowSent else 0,
             )
-            advance(kind, ctx, st)
+            advance(kind, ctx, st, count = since == null)
             if (start > floor) return Step.MORE
         }
-        advance(kind, ctx, st.copy(backfillDone = true, backfillPageToken = null))
+        advance(
+            kind, ctx,
+            st.copy(
+                backfillDone = true, backfillPageToken = null, modifiedSince = null,
+                missingBelow = st.missingBelow.takeIf { missing == null },
+            ),
+        )
         return Step.DONE
+    }
+
+    /** Whether Health Connect took [record] in, new or changed, at or after [since]. A record that does not say counts. */
+    private fun writtenSince(record: SourceRecord, since: Long?): Boolean {
+        val at = millis(record.wire.lastModified)
+        return since == null || at == null || at <= 0 || at >= since
     }
 
     /**
@@ -552,52 +808,108 @@ class SyncEngine(
         return hours.values.map { WireAggregate.hourlyOxygen(it.local, it.offset, it.sum / it.n, it.min, it.max) }
     }
 
-    /** Everything of one type in [start, end), used after a token expired. */
-    private suspend fun readRange(kind: RecordKind, ctx: Ctx, start: Instant, end: Instant) {
-        if (kind.summed) {
-            sendDays(kind, ctx, start, end, clearEmpty = true)
-            return
-        }
-        var pageToken: String? = null
-        do {
-            val page = source.read(kind, start, end, pageToken)
-            page.records.filter { it.wire.dataOrigin !in ctx.skip }.forEach { ctx.batcher.add(detailed(it, ctx)) }
-            pageToken = page.nextPageToken
-        } while (pageToken != null)
-    }
-
     /** @return how many day totals went to the batcher. */
-    private suspend fun sendDays(kind: RecordKind, ctx: Ctx, start: Instant, end: Instant, clearEmpty: Boolean = false): Int {
+    private suspend fun sendDays(kind: RecordKind, ctx: Ctx, start: Instant, end: Instant, clearFrom: LocalDate?): Int {
         val from = start.atZone(zone).toLocalDate()
         val to = end.minusMillis(1).atZone(zone).toLocalDate()
         if (to < from) return 0
-        return dayTotals(kind, from, to, clearEmpty).onEach { hand(kind, ctx, it) }.size
+        return dayTotals(kind, ctx, from, to, clearFrom).onEach { hand(kind, ctx, it) }.size
     }
 
     /**
-     * Health Connect's day totals for [from, to]. With [clearEmpty], a type that
-     * [clears empty days][RecordKind.clearsEmptyDays] also gets a 0 for every
-     * day in the range that has no total, because a change emptied it.
+     * The first day counted again after a deletion, whose own day is not known:
+     * thirty days back, which is what the app may read without the history
+     * permission, but no day from before this phone's history, nor one that
+     * has a total without having a record. Null when there is none.
      */
-    private suspend fun dayTotals(kind: RecordKind, from: LocalDate, to: LocalDate, clearEmpty: Boolean): List<WireAggregate> {
-        val totals = source.dailyTotals(kind, from, to)
-        if (!clearEmpty || !kind.clearsEmptyDays) return totals
-        val metric = HealthConnectSource.dailyMetric(kind)?.first ?: return totals
-        return withEmptyDays(totals, metric, from, to, clock().toString())
+    private suspend fun recountFrom(kind: RecordKind, st: TypeState, now: Instant): LocalDate? {
+        val own = dayOf(Instant.ofEpochMilli(st.ownStart ?: return null))
+        val first = if (kind.totalWithoutRecords) dayOf(source.earliest(kind) ?: return null) else own
+        return maxOf(firstWholeDay(now), own, first)
     }
 
-    private fun startOfDay(instant: Instant): Instant =
-        instant.atZone(zone).toLocalDate().atStartOfDay(zone).toInstant()
+    /**
+     * How far down a summed type is read, with [earliest] the oldest record
+     * there is now: the first time to there, a second time with care. Null
+     * when there is nothing to read.
+     *
+     * Health Connect can delete by age ([KEPT_FOR]), at an hour in the middle of
+     * a day. When this phone's history once started before [earliest] and that
+     * lies so far back, its day may be cut in half: the total the server has is
+     * the better one, so reading ends with the day after. What is gone from
+     * before was not deleted by the user, so it is not cleared either.
+     *
+     * With [clearFrom], the days without a record down to there are read too,
+     * within the same limits.
+     */
+    private fun secondFloor(st: TypeState, earliest: Instant?, clearFrom: LocalDate?, now: Instant): Instant? {
+        val own = dayOf(Instant.ofEpochMilli(st.ownFrom ?: return earliest))
+        val kept = dayOf(now.minus(KEPT_FOR)).plusDays(1)
+        val first = earliest?.let(::dayOf)
+        val lost = first == null || first > own
+        val whole = if (first != null && lost && first < kept) first.plusDays(1) else first
+        val emptied = clearFrom?.let { listOfNotNull(it, own, if (lost) minOf(whole ?: kept, kept) else null).max() }
+        return listOfNotNull(whole, emptied).minOrNull()?.atStartOfDay(zone)?.toInstant()
+    }
+
+    /**
+     * Health Connect's day totals for [from, to]. For a type that
+     * [RecordKind.clearsEmptyDays], every day of them from [clearFrom] on that
+     * has no total goes out as 0, because a change emptied it. A day the app
+     * may not read only looks empty and is never cleared, nor is one from
+     * before this phone's history: that total came from another phone.
+     */
+    private suspend fun dayTotals(kind: RecordKind, ctx: Ctx, from: LocalDate, to: LocalDate, clearFrom: LocalDate?): List<WireAggregate> {
+        val totals = source.dailyTotals(kind, from, to)
+        if (clearFrom == null || !kind.clearsEmptyDays) return totals
+        val metric = HealthConnectSource.dailyMetric(kind)?.first ?: return totals
+        val own = dayOf(Instant.ofEpochMilli(current(kind).ownStart ?: return totals))
+        val readable = if (ctx.history) null else firstWholeDay(clock())
+        val first = listOfNotNull(from, clearFrom, own, readable).max()
+        return withEmptyDays(totals, metric, first, to, clock().toString())
+    }
+
+    private fun dayOf(instant: Instant): LocalDate = instant.atZone(zone).toLocalDate()
+
+    private fun startOfDay(instant: Instant): Instant = dayOf(instant).atStartOfDay(zone).toInstant()
+
+    /** The start of the local day after [instant]'s, in epoch milliseconds. */
+    private fun dayAfter(instant: Instant): Long =
+        dayOf(instant).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+
+    /** The first local day that is readable as a whole without the history permission: thirty days back. */
+    private fun firstWholeDay(now: Instant): LocalDate = dayOf(now.minus(REACH_WITHOUT_HISTORY)).plusDays(1)
 
     companion object {
         /** How far back Health Connect lets the app read without the history permission. */
         val REACH_WITHOUT_HISTORY: Duration = Duration.ofDays(30)
 
+        /** The shortest time after which Health Connect's own clean-up deletes records, when the user switched it on. */
+        val KEPT_FOR: Duration = Duration.ofDays(90)
+
         /** Where the store keeps the screen-time position, next to the record types. */
         const val SCREEN_TIME_STATE = "ScreenTime"
 
-        /** Where the store keeps that the workout history was read again for `workout-detail` ([rereadWorkouts]). */
-        const val WORKOUT_DETAIL_STATE = "WorkoutDetail"
+        /**
+         * Where the store keeps that the workout history was read again for
+         * `workout-detail` ([rereadWorkouts]). Named anew when the app began to
+         * keep a list of open GPS tracks, so a history read before that is read
+         * once more to fill it.
+         */
+        const val WORKOUT_DETAIL_STATE = "WorkoutRoutes"
+
+        /** Where the store keeps the workouts sent lately and those whose GPS track is still to come. */
+        const val WORKOUT_FOLLOW_STATE = "WorkoutFollow"
+
+        /** Where the store keeps that histories read by an earlier app version were settled ([extendHistory]). */
+        const val HISTORY_STATE = "History"
+
+        /** How long after its start a workout is compared with Health Connect, and how many a run. */
+        val FOLLOW_FOR: Duration = Duration.ofHours(48)
+        const val FOLLOW_PER_RUN = 5
+
+        /** Open GPS tracks a run fetches; each costs about eight of Health Connect's metered reads. */
+        const val ROUTES_PER_RUN = 50
 
         /** Where the store keeps whether, and when, meals and water were last read again ([healNutrition]). */
         const val NUTRITION_HEAL_STATE = "NutritionHeal"

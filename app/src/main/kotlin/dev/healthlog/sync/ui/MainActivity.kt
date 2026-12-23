@@ -18,6 +18,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
+import androidx.health.connect.client.contracts.ExerciseRouteRequestContract
 import dev.healthlog.sync.health.HealthConnectGate
 import dev.healthlog.sync.health.Readiness
 import androidx.lifecycle.Lifecycle
@@ -26,6 +27,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.api.PairingLink
+import dev.healthlog.sync.health.RecordEncoder
 import dev.healthlog.sync.health.RecordKinds
 import dev.healthlog.sync.screen.UsageAccess
 import dev.healthlog.sync.sync.Connectivity
@@ -51,6 +53,16 @@ class MainActivity : ComponentActivity() {
     private var askedAt = 0L
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
+    /** Health Connect's dialog for one workout's GPS track, which also offers to allow them all. */
+    private val requestRoute = registerForActivityResult(ExerciseRouteRequestContract()) { route ->
+        val id = askedRoute ?: return@registerForActivityResult
+        askedRoute = null
+        val points = route?.let { RecordEncoder.route(it) } ?: return@registerForActivityResult
+        app.sharedRoutes[id] = points
+        lifecycleScope.launch { SyncWorker.syncAfterChange(this@MainActivity) }
+    }
+    private var askedRoute: String? = null
+
     /** The Play Store opens by itself once per start when Health Connect needs it, after that only on a tap. */
     private var storeOffered = false
 
@@ -71,6 +83,7 @@ class MainActivity : ComponentActivity() {
         // comes again with every rebuild and must not bring a spent link back.
         if (savedInstanceState == null) intent?.pairingLink()?.let(::ask) else link.value = savedInstanceState.pairingLink()
         storeOffered = savedInstanceState?.getBoolean(STORE_OFFERED) ?: false
+        askedRoute = savedInstanceState?.getString(ASKED_ROUTE)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 app.attempt.collect { if (it?.result == SyncApp.PairResult.Ok) paired(it) }
@@ -84,6 +97,7 @@ class MainActivity : ComponentActivity() {
                     work = SyncWorker.work(this),
                     net = Connectivity.watch(this),
                     importProgress = app.importProgress,
+                    openRoutes = app.openRoutes,
                     pairingLink = link,
                     permissions = permissions,
                     pausedHours = pausedHours,
@@ -114,6 +128,7 @@ class MainActivity : ComponentActivity() {
                                 SyncWorker.syncAfterChange(this@MainActivity)
                             }
                         },
+                        onRoutes = ::askForRoutes,
                         onInstallHealthConnect = ::openHealthConnectInStore,
                         onPrivacy = { open(Intent(this, PrivacyActivity::class.java)) },
                         onHistory = { open(Intent(this, HistoryActivity::class.java)) },
@@ -167,6 +182,19 @@ class MainActivity : ComponentActivity() {
             startActivity(intent)
         } catch (e: ActivityNotFoundException) {
             // Nothing on this phone handles it; the screen stays as it is.
+        }
+    }
+
+    private fun askForRoutes() {
+        lifecycleScope.launch {
+            // One given already waits for its run, and asking for it again would change nothing.
+            val id = app.openRoutes.first().firstOrNull { it !in app.sharedRoutes } ?: return@launch
+            askedRoute = id
+            try {
+                requestRoute.launch(id)
+            } catch (e: ActivityNotFoundException) {
+                open(HealthConnectGate.settingsIntent())
+            }
         }
     }
 
@@ -231,6 +259,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STORE_OFFERED, storeOffered)
+        outState.putString(ASKED_ROUTE, askedRoute)
         link.value?.let(outState::putPairingLink)
     }
 
@@ -309,6 +338,7 @@ class MainActivity : ComponentActivity() {
                 totalTypes = kinds.size,
                 background = RecordKinds.BACKGROUND in granted,
                 history = RecordKinds.HISTORY in granted,
+                routes = RecordKinds.ROUTES in granted,
                 usageAccess = usageAccess,
                 batteryUnrestricted = unrestricted,
                 backgroundRestricted = restricted,
@@ -329,6 +359,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private const val STORE_OFFERED = "store_offered"
+private const val ASKED_ROUTE = "asked_route"
 private const val LINK_SERVER = "link_server"
 private const val LINK_CODE = "link_code"
 
@@ -355,6 +386,8 @@ data class PermissionSummary(
     val totalTypes: Int = RecordKinds.all.size,
     val background: Boolean = false,
     val history: Boolean = false,
+    /** GPS tracks of workouts are allowed as a whole. Health Connect as an app (Android 9 to 13) does not say. */
+    val routes: Boolean = false,
     val batteryUnrestricted: Boolean = false,
     /** The user set the app's battery use to "Restricted". */
     val backgroundRestricted: Boolean = false,

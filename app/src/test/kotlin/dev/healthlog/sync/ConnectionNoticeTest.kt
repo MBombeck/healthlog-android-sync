@@ -35,9 +35,12 @@ class ConnectionNoticeTest {
         assertTrue(fails(SyncError.SERVER_UNREACHABLE, 25))
         // A phone without a network learns nothing new about the server.
         assertFalse(fails(SyncError.OFFLINE, 26))
+        // Nor does a run that stopped at Health Connect, before it asked the server.
+        assertFalse(fails(SyncError.HEALTH_CONNECT_BUSY, 26))
         assertFalse(fails(SyncError.SERVER_UNREACHABLE, 27))
         state.recordSuccess(at = 28 * hour, sent = 1, backfillPending = false)
         assertFalse(fails(SyncError.SERVER_UNREACHABLE, 29))
+        assertFalse(fails(SyncError.HEALTH_CONNECT_BUSY, 40))
         assertTrue(fails(SyncError.SERVER_UNREACHABLE, 53))
     }
 

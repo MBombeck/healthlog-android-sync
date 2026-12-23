@@ -34,7 +34,7 @@
     <string name="status_retry">Das Netz war weg</string>
     <string name="status_retry_at">Nächster Versuch: %1$s</string>
     <string name="status_choose_data">Daten auswählen</string>
-    <string name="status_backfill">Erstimport läuft</string>
+    <string name="status_backfill">Import läuft</string>
     <string name="status_backfill_text">Frühere Daten kommen im Hintergrund nach.</string>
     <string name="status_backfill_progress">%1$d von %2$d Datentypen fertig</string>
     <plurals name="dropped">
@@ -125,13 +125,20 @@
     <string name="error_app_too_old">Diese Version ist für deinen Server zu alt. Bitte aktualisiere sie.</string>
     <string name="error_rate_limited_title">Kurze Pause</string>
     <string name="error_rate_limited">Health Connect bremst die App, sie macht in einer halben Stunde weiter.</string>
+    <string name="error_health_connect_busy_title">Health Connect ausgelastet</string>
     <string name="error_restored_title">Neu verbinden</string>
     <string name="error_restored">Die Verbindung ist nicht mit auf dieses Handy gekommen. Bitte verbinde dich neu.</string>
 
     <string name="channel_problems">Probleme, die dich brauchen</string>
     <string name="channel_progress">Übertragung läuft</string>
     <string name="notification_progress_title">Deine früheren Daten werden übertragen</string>
-    <string name="notification_progress_text">Das passiert einmal nach dem Verbinden.</string>
+
+    <!-- GPS-Routen der Trainings, die Health Connect erst nach einer Erlaubnis herausgibt -->
+    <string name="routes_title">Trainingsrouten</string>
+    <plurals name="routes_open">
+        <item quantity="one">%1$d Training wartet auf seine Route.</item>
+        <item quantity="other">%1$d Trainings warten auf ihre Route.</item>
+    </plurals>
 
     <!-- Bildschirmzeit, aus dem Nutzungszugriff von Android -->
     <string name="screen_time_title">Bildschirmzeit</string>
@@ -157,8 +164,8 @@
     <string name="privacy_disconnect">Löscht Schlüssel und Sync-Stand auf dem Handy; Daten auf dem Server verwaltest du in HealthLog.</string>
     <string name="privacy_source_title">Offener Quellcode</string>
 
-    <!-- Erstimport je Datentyp -->
-    <string name="import_title">Erstimport</string>
+    <!-- Import des Verlaufs je Datentyp: der erste und jedes spätere Nachlesen -->
+    <string name="import_title">Import</string>
     <string name="import_done">fertig</string>
     <plurals name="import_sent">
         <item quantity="one">%1$s Eintrag bisher</item>

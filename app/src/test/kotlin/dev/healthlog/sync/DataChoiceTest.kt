@@ -52,6 +52,10 @@ class DataChoiceTest {
         assertTrue(elevation in asked(detail))
         assertFalse(elevation in asked(detail.copy(wantedTypes = listOf("WeightRecord"))))
         assertFalse(elevation in asked(detail, off = setOf(DataGroup.ACTIVITY)))
+        // Left out in Health Connect, it is named once like any other, although no run reads it for itself.
+        val s = RecordKinds.select(asked(detail) - elevation, detail)
+        assertEquals(setOf("ElevationGainedRecord"), s.missing)
+        assertTrue(RecordKinds.select(asked(detail), detail).kinds.none { it.name == "ElevationGainedRecord" })
     }
 
     @Test

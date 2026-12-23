@@ -3,6 +3,7 @@ package dev.healthlog.sync
 import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.health.DataGroup
+import dev.healthlog.sync.health.RecordKinds
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -77,7 +78,7 @@ class StatusStateTest {
         // As an update finds it: health data was read, and nothing about agreeing is stored.
         state.recordImportTypes(setOf("WeightRecord"))
         assertTrue(state.status.first().agreed)
-        assertTrue(state.status.first().groupsOff.isEmpty())
+        assertEquals(setOf(DataGroup.CYCLE), state.status.first().groupsOff)
     }
 
     @Test
@@ -88,6 +89,38 @@ class StatusStateTest {
         assertEquals(setOf(DataGroup.BODY, DataGroup.CYCLE), state.status.first().groupsOff)
         state.agree(offered = setOf(DataGroup.BODY, DataGroup.CYCLE), on = setOf(DataGroup.BODY, DataGroup.CYCLE))
         assertTrue(state.status.first().groupsOff.isEmpty())
+    }
+
+    @Test
+    fun `the cycle stays off for a connection until the user has switched it on there`() = runBlocking {
+        val everything = RecordKinds.permissions(RecordKinds.all)
+        val offer = StateResponse(wantedTypes = listOf("WeightRecord", "MenstruationFlowRecord", "SexualActivityRecord"))
+        suspend fun read() = state.status.first().let { s -> RecordKinds.select(everything, offer) { it.group !in s.groupsOff }.kinds.map { it.name } }
+
+        // Not offered when the user chose; the server lists it later, and the last connection left the permissions.
+        state.agree(offered = setOf(DataGroup.BODY), on = setOf(DataGroup.BODY))
+        assertEquals(listOf("WeightRecord"), read())
+        val offered = RecordKinds.chosen(RecordKinds.useful(offer), emptySet())
+        assertEquals(setOf(DataGroup.BODY), RecordKinds.preset(offered, state.status.first().groupsOff, everything))
+
+        val both = setOf(DataGroup.BODY, DataGroup.CYCLE)
+        state.agree(offered = both, on = both)
+        assertEquals(3, read().size)
+        // Not offered for a while, it keeps what was chosen; a new connection asks again.
+        state.agree(offered = setOf(DataGroup.BODY), on = setOf(DataGroup.BODY))
+        assertEquals(3, read().size)
+        state.savePairing("https://new.example.org/", "sealed too")
+        assertEquals(listOf("WeightRecord"), read())
+    }
+
+    @Test
+    fun `screen time that goes out before the user chose leaves the first import to come`() = runBlocking {
+        state.recordSuccess(at = 1_000, sent = 1, backfillPending = false)
+        // Nothing is being imported yet, and the screen does not say so.
+        assertFalse(state.status.first().backfillPending)
+        state.agree(offered = setOf(DataGroup.BODY), on = setOf(DataGroup.BODY))
+        state.recordImportTypes(setOf("WeightRecord"))
+        assertTrue(state.status.first().backfillPending)
     }
 
     @Test

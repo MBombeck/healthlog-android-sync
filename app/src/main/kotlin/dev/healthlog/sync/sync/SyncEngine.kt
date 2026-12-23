@@ -60,12 +60,14 @@ data class RunResult(
  *    it. An expired token (unused for 30 days) is replaced by a fresh one, and
  *    the history is read again as in step 3, sending what was written since
  *    the last good sync.
- * 3. The history is read newest first in windows of the server's
- *    `backfillWindowDays` (a week) down to the oldest record (or the server's
+ * 3. The history is read newest first in windows, the first one the server's
+ *    `backfillWindowDays` (a week), down to the oldest record (or the server's
  *    history limit), taking turns: every pass gives each unfinished type one
  *    window, so the latest week of every type is on the server before any
- *    type goes further back. The types share batches, so a type with a few
- *    records a week does not cost a request of its own. A type's progress is
+ *    type goes further back. After a window that fit into one page the next
+ *    is twice as long ([stretch]), because Health Connect meters reads and
+ *    not records. The types share batches, so a type with a few records a
+ *    week does not cost a request of its own. A type's progress is
  *    stored once the server has accepted the batch that carried its records,
  *    page by page, so a run that stops resumes where it was and a failed
  *    batch moves no type past what it held.
@@ -144,6 +146,9 @@ class SyncEngine(
     private var runAnswered = Tally()
     private val runSources = mutableMapOf<String, Long>()
 
+    /** Per type, how many of the server's windows its next one spans: doubled after each that fit into one page. */
+    private val stretch = mutableMapOf<String, Int>()
+
     /** See [RunResult.unreadable]. */
     private val unreadable = mutableSetOf<String>()
 
@@ -172,6 +177,7 @@ class SyncEngine(
         runAnswered = Tally()
         runSources.clear()
         sentSessions.clear()
+        stretch.clear()
         unreadable.clear()
         forgetUnlisted(server)
         settleHistories()
@@ -807,12 +813,16 @@ class SyncEngine(
         val rawFrom = if (kind.isHeartRate) rawHeartRateFrom else rawOxygenFrom
 
         if (cursor > floor) {
-            var start = maxOf(cursor.atZone(zone).minusDays(windowDays).toInstant(), floor)
+            val hourly = rawFrom != null && cursor <= rawFrom
+            val wide = stretch[kind.name] ?: 1
+            var start = maxOf(cursor.atZone(zone).minusDays(minOf(windowDays * wide, longest(kind, hourly))).toInstant(), floor)
             if (rawFrom != null && cursor > rawFrom && start < rawFrom) start = rawFrom
             if (missing != null && cursor > missing && start < missing) start = missing
             // A half-read window resumes with the bounds its page token belongs to.
-            if (st.backfillPageToken != null) st.backfillWindowStart?.let { start = Instant.ofEpochMilli(it) }
+            val resumed = st.backfillPageToken != null
+            if (resumed) st.backfillWindowStart?.let { start = Instant.ofEpochMilli(it) }
 
+            var pages = 1
             // Raw pages count as they go; totals and hourly means with the window.
             val windowSent = when {
                 kind.summed -> sendDays(kind, ctx, start, cursor, clearFrom)
@@ -833,11 +843,18 @@ class SyncEngine(
                             backfillSent = st.backfillSent + if (since == null) records.size else 0,
                         )
                         advance(kind, ctx, st, count = since == null)
-                        if (pageToken != null && clock() >= ctx.deadline) return Step.OUT_OF_TIME
+                        if (pageToken != null) {
+                            pages++
+                            if (clock() >= ctx.deadline) return Step.OUT_OF_TIME
+                            // Longer than the server asked for and full after all:
+                            // the other types get their turn between the pages.
+                            if (wide > 1) return Step.MORE
+                        }
                     } while (pageToken != null)
                     0
                 }
             }
+            stretch[kind.name] = if (resumed || pages > 1) 1 else minOf(wide * 2, MAX_STRETCH)
             st = st.copy(
                 backfillCursor = start.toEpochMilli(),
                 backfillPageToken = null,
@@ -855,6 +872,17 @@ class SyncEngine(
             ),
         )
         return Step.DONE
+    }
+
+    /**
+     * The longest window of [kind] in days. Hourly means are read in one go, with
+     * no stop in between: half a year of heart rate is as many hours as Health
+     * Connect sums up in one answer, and oxygen comes reading by reading.
+     */
+    private fun longest(kind: RecordKind, hourly: Boolean): Long = when {
+        !hourly -> 364
+        kind.isHeartRate -> 182
+        else -> 31
     }
 
     /** Whether Health Connect took [record] in, new or changed, at or after [since]. A record that does not say counts. */
@@ -984,6 +1012,9 @@ class SyncEngine(
 
         /** Where the store keeps that histories read by an earlier app version were settled ([extendHistory]). */
         const val HISTORY_STATE = "History"
+
+        /** A window grows to at most this many of the server's; what [longest] allows ends it before. */
+        private const val MAX_STRETCH = 64
 
         /** How long after its start a workout is compared with Health Connect, and how many a run. */
         val FOLLOW_FOR: Duration = Duration.ofHours(48)

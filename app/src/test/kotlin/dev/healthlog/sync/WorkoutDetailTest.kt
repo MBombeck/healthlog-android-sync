@@ -1,12 +1,15 @@
 package dev.healthlog.sync
 
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.aggregate.AggregationResult
 import androidx.health.connect.client.records.ExerciseRoute
 import androidx.health.connect.client.records.ExerciseRouteResult
 import androidx.health.connect.client.records.ExerciseSegment
 import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
+import androidx.health.connect.client.response.ReadRecordsResponse
 import androidx.health.connect.client.units.Length
 import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireAggregate
@@ -79,17 +82,31 @@ class WorkoutDetailTest {
     fun `a workout is not read for a type of a group the user switched off`() = runTest {
         val session = SourceRecord(RecordEncoder.encode(exercise, run())!!)
         assertEquals(session, HealthConnectSource(refusing).workoutDetail(session))
-        assertEquals(5, asked.count { it == "aggregate" })
+        // All at once, and after a refusal each for itself.
+        assertEquals(6, asked.count { it == "aggregate" })
         assertEquals(1, asked.count { it == "readRecords" })
 
         asked.clear()
         val body = RecordKinds.all.filter { it.group == DataGroup.BODY }.map { it.type }.toSet()
         HealthConnectSource(refusing, leftOut = body).workoutDetail(session)
-        assertEquals(listOf("aggregate", "aggregate", "aggregate", "aggregate"), asked)
+        assertEquals(List(1 + 4) { "aggregate" }, asked)
 
         asked.clear()
         HealthConnectSource(refusing, leftOut = RecordKinds.all.filter { it.inWorkouts }.map { it.type }.toSet()).workoutDetail(session)
         assertEquals(emptyList<String>(), asked)
+    }
+
+    @Test
+    fun `a workout costs two of Health Connect's metered reads`() = runTest {
+        val nothing = AggregationResult::class.java.constructors.first { it.parameterCount == 3 }
+            .newInstance(emptyMap<String, Long>(), emptyMap<String, Double>(), emptySet<Any>())
+        val empty = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(HealthConnectClient::class.java)) { _, method, _ ->
+            asked += method.name
+            if (method.name == "aggregate") nothing else ReadRecordsResponse(emptyList<HeartRateRecord>(), null)
+        } as HealthConnectClient
+        val session = SourceRecord(RecordEncoder.encode(exercise, run())!!)
+        assertEquals(session, HealthConnectSource(empty).workoutDetail(session))
+        assertEquals(listOf("aggregate", "readRecords"), asked)
     }
 
     @Test

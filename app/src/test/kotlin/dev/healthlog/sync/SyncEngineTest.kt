@@ -144,7 +144,7 @@ class SyncEngineTest {
     }
 
     @Test
-    fun `backfill walks back in weekly windows to the oldest record and finishes`() = runTest {
+    fun `backfill walks back to the oldest record in windows that grow while little is in them`() = runTest {
         val source = FakeSource()
         source.records["WeightRecord"] = mutableListOf(
             rec("new", now.minus(Duration.ofDays(1))),
@@ -160,12 +160,57 @@ class SyncEngineTest {
         val st = store.load("WeightRecord")
         assertTrue(st.backfillDone)
         assertNull(st.backfillPageToken)
-        // Windows are at most seven days.
+        // A week first, then twice as far each time, down to the oldest day.
+        assertEquals(listOf(7L, 14L, 20L), windows(source))
+    }
+
+    /** The days each read of the history spanned, in order. */
+    private fun windows(source: FakeSource): List<Long> {
         val window = Regex("""read:\w+:(\S+?Z):(\S+?Z):""")
-        source.calls.mapNotNull { window.find(it) }.forEach {
+        return source.calls.mapNotNull { window.find(it) }.map {
             val (start, end) = it.destructured
-            assertTrue(Duration.between(Instant.parse(start), Instant.parse(end)) <= Duration.ofDays(7))
+            Duration.between(Instant.parse(start), Instant.parse(end)).toDays()
         }
+    }
+
+    @Test
+    fun `ten years with next to nothing in them cost a few reads, not one a week`() = runTest {
+        val source = FakeSource()
+        source.records["WeightRecord"] = mutableListOf(rec("today", now), rec("ten years ago", now.minus(Duration.ofDays(3650))))
+        val server = Server()
+        engine(source, InMemorySyncStore(), server).run(listOf(weight), StateResponse(), far)
+        assertEquals(listOf("today", "ten years ago"), server.recordIds)
+        assertTrue(windows(source).toString(), windows(source).size <= 20 && windows(source).max() <= 364)
+    }
+
+    @Test
+    fun `a full stretch behind a long gap is read whole, page by page and in turns with the other types`() = runTest {
+        val source = FakeSource(pageSize = 2)
+        source.records["WeightRecord"] = mutableListOf(rec("w0", now))
+        source.records["WeightRecord"]!! += (1..7).map { rec("w$it", now.minus(Duration.ofDays(300)).minus(Duration.ofHours(it.toLong()))) }
+        source.records["HeartRateRecord"] = (0..5).map { rec("h$it", now.minus(Duration.ofDays(60L * it)), kind = heartRate) }.toMutableList()
+        val server = Server()
+        val store = InMemorySyncStore()
+        engine(source, store, server).run(listOf(weight, heartRate), StateResponse(rawHeartRateDays = 1000), far)
+
+        assertEquals((0..7).map { "w$it" }, server.recordIds.filter { it.startsWith("w") })
+        assertEquals((0..5).map { "h$it" }, server.recordIds.filter { it.startsWith("h") })
+        // The last page of the one is not waited for by the other.
+        assertTrue(server.recordIds.indexOf("h5") < server.recordIds.indexOf("w7"))
+        assertTrue(store.load("WeightRecord").backfillDone)
+        assertEquals(8L, store.load("WeightRecord").backfillSent)
+    }
+
+    @Test
+    fun `hourly means never ask for more hours than Health Connect sums up at once`() = runTest {
+        val source = FakeSource()
+        source.records["HeartRateRecord"] = mutableListOf(rec("first", now.minus(Duration.ofDays(3000)), kind = heartRate))
+        engine(source, InMemorySyncStore(), Server()).run(listOf(heartRate), StateResponse(), far)
+        val hours = source.calls.filter { it.startsWith("hourly:") }.map {
+            val (start, end) = Regex("""hourly:(\S+?Z):(\S+?Z)""").find(it)!!.destructured
+            Duration.between(Instant.parse(start), Instant.parse(end)).toHours()
+        }
+        assertTrue(hours.toString(), hours.max() in 1000..5000)
     }
 
     @Test

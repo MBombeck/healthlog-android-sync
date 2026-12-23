@@ -199,7 +199,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val store = ScopedSyncStore(app.syncStore, pairing.id)
             val off = status.groupsOff
             val engine = SyncEngine(
-                source = HealthConnectSource(client, leftOut = RecordKinds.all.filter { it.group in off }.map { it.type }.toSet()),
+                source = HealthConnectSource(
+                    client,
+                    leftOut = RecordKinds.all.filter { it.group in off || it.readPermission !in granted }.map { it.type }.toSet(),
+                ),
                 store = store,
                 send = { batch ->
                     // Data read for one pairing never goes out under another,

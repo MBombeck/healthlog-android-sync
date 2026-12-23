@@ -44,10 +44,13 @@ sealed class ApiException(message: String, cause: Throwable? = null) : Exception
 /**
  * Whether [e] is about the certificate itself (expired, unknown authority,
  * another host name). A handshake that merely broke off is an SSLException
- * too, so the exception types above it do not decide.
+ * too, so the exception types above it do not decide. A server with several
+ * addresses is tried on each, and OkHttp keeps the failures of the others as
+ * suppressed ones: IPv4 may refuse the certificate and IPv6 the connection.
  */
-private fun isCertificateProblem(e: Throwable): Boolean = generateSequence(e) { it.cause }.take(10)
-    .any { it is CertificateException || it is CertPathValidatorException || it is SSLPeerUnverifiedException }
+private fun isCertificateProblem(e: Throwable, depth: Int = 0): Boolean =
+    e is CertificateException || e is CertPathValidatorException || e is SSLPeerUnverifiedException ||
+        (depth < 10 && (listOfNotNull(e.cause) + e.suppressed).any { isCertificateProblem(it, depth + 1) })
 
 /** The server as the user should recognise it: the host in its ASCII form, and the port when it is not the usual one. */
 fun HttpUrl.hostLabel(): String = if (port == HttpUrl.defaultPort(scheme)) host else "$host:$port"

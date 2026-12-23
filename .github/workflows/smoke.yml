@@ -42,18 +42,21 @@ jobs:
           path: ${{ runner.temp }}/apks
 
       - name: Start the emulator
-        timeout-minutes: 10
+        timeout-minutes: 8
         run: |
           sudo chmod a+rw /dev/kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir "$ANDROID_AVD_HOME"
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           (yes || true) | "$tools/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
           echo no | "$tools/avdmanager" create avd --name smoke --package "$IMAGE" --device pixel_6
           nohup "$ANDROID_HOME/emulator/emulator" -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot \
             -no-metrics -gpu swiftshader_indirect -memory 4096 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          adb="$ANDROID_HOME/platform-tools/adb"
-          "$adb" wait-for-device
-          until [ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do sleep 2; done
+          until [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; do
+            kill -0 $! || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+            sleep 2
+          done
 
       - name: Walk through the app
         run: |

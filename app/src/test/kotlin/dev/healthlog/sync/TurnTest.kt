@@ -75,4 +75,21 @@ class TurnTest {
         // Nothing at work, nothing to stop.
         turn.stop()
     }
+
+    /** Opening the app during an hourly run asks for one more; pausing takes that back. */
+    @Test
+    fun `stopping also drops what was asked for meanwhile`() = runTest {
+        val run = launch {
+            try {
+                take(ask = false) { awaitCancellation() }
+            } catch (e: CancellationException) {
+                assertTrue(coroutineContext[Job]!!.isActive)
+            }
+        }
+        runCurrent()
+        assertNull(take(ask = true) { "the app was opened" })
+        turn.stop()
+        run.join()
+        assertEquals(0, again)
+    }
 }

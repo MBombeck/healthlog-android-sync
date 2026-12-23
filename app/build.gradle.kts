@@ -133,6 +133,7 @@ dependencies {
     testImplementation(libs.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.okhttp.tls)
+    testImplementation(libs.work.testing)
 
     // Screenshots of every screen (see app/src/test/.../screens).
     debugImplementation(libs.compose.ui.tooling)

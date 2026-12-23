@@ -47,8 +47,13 @@ class Turn {
         }
     }
 
-    /** Ends the work of the run at work, which gets a [kotlinx.coroutines.CancellationException] without being cancelled itself. */
+    /**
+     * Ends the work of the run at work, which gets a [kotlinx.coroutines.CancellationException]
+     * without being cancelled itself. What was asked of it meanwhile is dropped,
+     * or the end of this run would start the next.
+     */
     fun stop() {
+        asked.set(false)
         atWork?.cancel()
     }
 }

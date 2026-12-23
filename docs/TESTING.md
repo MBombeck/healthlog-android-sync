@@ -64,7 +64,7 @@ Run it on a real phone on Android 13 or older (or an emulator with a Google Play
 ### The first import in one piece
 
 18. Pair with a server that holds a long history back for more than 45 minutes (a slow one, or several years of data), start the import, close the app. Expected: one notification stays until the import is done or, from Android 15 on, for six hours. Take a reading meanwhile. Expected: it is on the server within about 45 minutes, not only at the end.
-19. During the import, tap "Pause" in the notification. Expected: the notification goes at once and does not come back on its own, not even with the battery exemption. The next hourly run carries the import on without one. Open the app. Expected: the notification is back.
+19. During the import, tap "Pause" in the notification. Expected: the notification goes at once and does not come back on its own, not even with the battery exemption. `adb shell dumpsys jobscheduler dev.healthlog.sync` lists only the hourly job. The next hourly run carries the import on without a notification, for about seven minutes, and nothing follows it before the next hour. Open the app. Expected: the notification is back.
 20. After an import of more than an hour, look at `adb shell dumpsys jobscheduler dev.healthlog.sync`. Expected: no pile of hourly jobs that timed out, and the app is not in the restricted bucket (`adb shell am get-standby-bucket dev.healthlog.sync` is not 45).
 21. With the app paired and not opened since, install a newer build with `adb install -r`. Expected: `dumpsys jobscheduler` lists the hourly job without the app having been opened.
 

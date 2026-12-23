@@ -2,6 +2,7 @@ package dev.healthlog.sync
 
 import android.app.Application
 import android.os.Build
+import androidx.health.connect.client.HealthConnectClient
 import dev.healthlog.sync.api.ApiException
 import dev.healthlog.sync.api.HealthLogApi
 import dev.healthlog.sync.api.VersionInfo
@@ -72,6 +73,9 @@ class SyncApp : Application() {
      */
     val sharedRoutes: MutableMap<String, List<WireRoutePoint>> = ConcurrentHashMap()
     val api by lazy { HealthLogApi() }
+
+    /** What a run reads from. A test puts its own in here. */
+    internal var healthConnect: () -> HealthConnectClient = { HealthConnectClient.getOrCreate(this) }
 
     sealed interface PairResult {
         data object Ok : PairResult

@@ -7,7 +7,9 @@ import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.SyncError
 import dev.healthlog.sync.health.Readiness
 import dev.healthlog.sync.health.RecordKinds
+import dev.healthlog.sync.sync.Net
 import dev.healthlog.sync.sync.TypeProgress
+import dev.healthlog.sync.sync.Work
 import dev.healthlog.sync.ui.theme.HealthLogTheme
 
 /**
@@ -43,6 +45,10 @@ object Samples {
         batteryUnrestricted = true,
     )
 
+    private val nothingAllowed = granted.copy(grantedTypes = 0, background = false, history = false, checked = true)
+    private val hoursAgo = synced.copy(lastSuccessAt = NOW - 3 * 3_600_000L)
+    private val monthsAgo = synced.copy(lastSuccessAt = NOW - 120 * 24 * 3_600_000L)
+
     /** A first import part way through: some types in, the rest counting. */
     private val importing = listOf(
         TypeProgress("BloodPressureRecord", done = true, sent = 1_284, stored = 1_284),
@@ -62,13 +68,19 @@ object Samples {
         s: Status = synced,
         p: PermissionSummary = granted,
         confirm: Boolean = false,
-        online: Boolean = true,
+        work: Work = Work(),
+        net: Net = Net(),
         rows: List<TypeProgress> = emptyList(),
         paused: Int? = null,
+        top: @Composable () -> Unit = {},
     ) = StatusContent(
         s, p, MainActions(),
-        online = online, importRows = rows, pausedHours = paused, now = NOW, confirmDisconnect = confirm,
+        work = work, net = net, importRows = rows, pausedHours = paused, now = NOW, confirmDisconnect = confirm, top = top,
     )
+
+    @Composable
+    private fun Link(replaces: String? = null, problem: SyncApp.PairResult? = null) =
+        LinkCard(SERVER, replaces, busy = false, problem = problem, onConnect = {}, onDrop = {})
 
     val all = listOf(
         ScreenSample("01-pair-scan") { Pairing() },
@@ -79,7 +91,7 @@ object Samples {
         ScreenSample("06-status-first-import") {
             Paired(synced.copy(backfillPending = true, backfillDone = 3, backfillTotal = importing.size), rows = importing)
         },
-        ScreenSample("07-status-offline") { Paired(synced.copy(lastError = SyncError.OFFLINE), online = false) },
+        ScreenSample("07-status-offline") { Paired(synced.copy(lastError = SyncError.OFFLINE), net = Net(online = false)) },
         ScreenSample("08-status-battery") { Paired(p = granted.copy(batteryUnrestricted = false)) },
         ScreenSample("09-access-partial") { Paired(p = granted.copy(grantedTypes = total * 2 / 3)) },
         ScreenSample("10-access-background-history-off") { Paired(p = granted.copy(background = false, history = false)) },
@@ -93,11 +105,11 @@ object Samples {
         ScreenSample("18-status-syncing") {
             StatusContent(
                 synced.copy(lastSuccessAt = null, backfillPending = true, backfillDone = 3, backfillTotal = importing.size),
-                granted, MainActions(), running = true, importRows = importing, now = NOW,
+                granted, MainActions(), work = Work(running = true), importRows = importing, now = NOW,
             )
         },
         ScreenSample("19-status-paused-samsung") {
-            Paired(synced.copy(lastSuccessAt = NOW - 31 * 3_600_000L), p = granted.copy(vendorFix = Fix.DEVICE_CARE), paused = 31)
+            Paired(synced.copy(lastSuccessAt = NOW - 31 * 3_600_000L), p = granted.copy(vendorFix = Fix.NEVER_SLEEPING), paused = 31)
         },
         ScreenSample("20-status-rarely-started") {
             Paired(synced.copy(standbyBucket = Background.BUCKET_RARE), p = granted.copy(batteryUnrestricted = false))
@@ -106,11 +118,33 @@ object Samples {
         ScreenSample("22-screen-time-on") {
             Paired(synced.copy(screenTimeWanted = true, screenTimeApps = true), p = granted.copy(usageAccess = true))
         },
+        ScreenSample("24-pair-link") { PairingPage(notice = null, onPrivacy = {}) { Link() } },
+        ScreenSample("25-pair-link-certificate") {
+            PairingPage(notice = null, onPrivacy = {}) { Link(problem = SyncApp.PairResult.NoConnection(SyncError.CERTIFICATE)) }
+        },
+        ScreenSample("26-pair-link-while-connected") { Paired(top = { Link(replaces = "https://old.example.org") }) },
+        ScreenSample("27-status-choose-data") {
+            Paired(synced.copy(lastSuccessAt = null, backfillPending = true), p = nothingAllowed)
+        },
+        ScreenSample("28-error-permissions-gone") { Paired(monthsAgo, p = nothingAllowed.copy(hibernates = true)) },
+        ScreenSample("29-error-server-unreachable") { Paired(hoursAgo.copy(lastError = SyncError.SERVER_UNREACHABLE)) },
+        ScreenSample("30-error-certificate") { Paired(hoursAgo.copy(lastError = SyncError.CERTIFICATE)) },
+        ScreenSample("31-status-waits-for-wifi") {
+            Paired(hoursAgo.copy(wifiOnly = true), work = Work(queued = true, startsNow = true), net = Net(metered = true))
+        },
+        ScreenSample("32-status-next-try") {
+            Paired(hoursAgo.copy(lastError = SyncError.OFFLINE), work = Work(queued = true, retryAt = NOW + 12 * 60_000))
+        },
+        ScreenSample("33-background-samsung") { Paired(p = granted.copy(vendorFix = Fix.NEVER_SLEEPING)) },
+        ScreenSample("34-background-unused") { Paired(p = granted.copy(hibernates = true)) },
     )
 }
 
 @Composable
 private fun Show(i: Int) = HealthLogTheme { Samples.all[i].content() }
+
+@Composable
+private fun Show(name: String) = HealthLogTheme { Samples.all.single { it.name == name }.content() }
 
 @PreviewLightDark @Composable private fun PairScan() = Show(0)
 @PreviewLightDark @Composable private fun PairTyped() = Show(1)
@@ -134,3 +168,14 @@ private fun Show(i: Int) = HealthLogTheme { Samples.all[i].content() }
 @PreviewLightDark @Composable private fun StatusRarelyStarted() = Show(19)
 @PreviewLightDark @Composable private fun ScreenTimeOff() = Show(20)
 @PreviewLightDark @Composable private fun ScreenTimeOn() = Show(21)
+@PreviewLightDark @Composable private fun PairLink() = Show("24-pair-link")
+@PreviewLightDark @Composable private fun PairLinkCertificate() = Show("25-pair-link-certificate")
+@PreviewLightDark @Composable private fun PairLinkWhileConnected() = Show("26-pair-link-while-connected")
+@PreviewLightDark @Composable private fun StatusChooseData() = Show("27-status-choose-data")
+@PreviewLightDark @Composable private fun ErrorPermissionsGone() = Show("28-error-permissions-gone")
+@PreviewLightDark @Composable private fun ErrorServerUnreachable() = Show("29-error-server-unreachable")
+@PreviewLightDark @Composable private fun ErrorCertificate() = Show("30-error-certificate")
+@PreviewLightDark @Composable private fun StatusWaitsForWifi() = Show("31-status-waits-for-wifi")
+@PreviewLightDark @Composable private fun StatusNextTry() = Show("32-status-next-try")
+@PreviewLightDark @Composable private fun BackgroundSamsung() = Show("33-background-samsung")
+@PreviewLightDark @Composable private fun BackgroundUnused() = Show("34-background-unused")

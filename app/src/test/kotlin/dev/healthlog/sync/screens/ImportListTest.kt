@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import dev.healthlog.sync.Status
 import dev.healthlog.sync.sync.TypeProgress
+import dev.healthlog.sync.sync.Work
 import dev.healthlog.sync.ui.MainActions
 import dev.healthlog.sync.ui.PermissionSummary
 import dev.healthlog.sync.ui.StatusContent
@@ -34,7 +35,7 @@ class ImportListTest {
     )
 
     private fun show(status: Status, rows: List<TypeProgress>) = compose.setContent {
-        HealthLogTheme { StatusContent(status, PermissionSummary(), MainActions(), running = true, importRows = rows) }
+        HealthLogTheme { StatusContent(status, PermissionSummary(), MainActions(), work = Work(running = true), importRows = rows) }
     }
 
     @Test

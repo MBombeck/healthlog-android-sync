@@ -11,12 +11,21 @@
     <string name="pair_code">One-time code</string>
     <string name="pair_button">Connect</string>
     <string name="pair_invalid_server_title">Address not valid</string>
-    <string name="pair_invalid_server">It has to start with https://.</string>
+    <string name="pair_invalid_server">It has to start with https:// and name only the server.</string>
     <string name="pair_not_supported_title">Sync not offered</string>
     <string name="pair_not_supported">This server doesn\'t offer the sync yet (from HealthLog 1.50).</string>
     <string name="pair_code_invalid_title">Code not valid</string>
     <string name="pair_code_invalid">It is unknown, expired or used. Make a new one in HealthLog.</string>
     <string name="pair_failed_title">Connecting didn\'t work</string>
+    <string name="pair_failed">Please try again.</string>
+    <string name="pair_server_error">The server answered with error %1$d.</string>
+    <string name="pair_offline_title">No network</string>
+    <string name="pair_offline">Go online and try again.</string>
+    <string name="pair_unreachable">Check the address and whether HealthLog is running.</string>
+    <!-- A pairing link was opened; the server's host stands between title and text -->
+    <string name="pair_link_title">Connect to this server?</string>
+    <string name="pair_link_text">Your health data will go there.</string>
+    <string name="pair_link_replaces">It replaces the connection to %1$s.</string>
 
     <!-- Status -->
     <string name="status_synced">Synced</string>
@@ -24,6 +33,12 @@
     <string name="status_never_text">The first sync starts in a moment.</string>
     <string name="status_running">Syncing</string>
     <string name="status_running_text">Checking for new data.</string>
+    <string name="status_starting">Starts in a moment.</string>
+    <string name="status_waits_wifi">Waiting for Wi-Fi</string>
+    <string name="status_waits_wifi_text">\"Only on Wi-Fi\" is switched on.</string>
+    <string name="status_retry">The network was gone</string>
+    <string name="status_retry_at">Next try %1$s.</string>
+    <string name="status_choose_data">Choose your data</string>
     <string name="status_backfill">First import running</string>
     <string name="status_backfill_text">Earlier data moves over in the background.</string>
     <string name="status_backfill_progress">%1$d of %2$d data types done</string>
@@ -67,12 +82,16 @@
     <string name="hold_blocked">Android stops the app in the background.</string>
     <string name="hold_rare_title">Rarely started</string>
     <string name="hold_rare">Android starts the app only about once a day.</string>
-    <string name="vendor_samsung">Samsung can put the app to sleep.</string>
+    <string name="hold_samsung_title">Sleeping apps</string>
+    <string name="hold_samsung">Samsung stops apps you don\'t open for a while, unless they are on this list.</string>
+    <string name="hold_unused_title">Unused apps</string>
+    <string name="hold_unused">Android pauses apps you don\'t open for months. The switch for it is in App info.</string>
     <string name="vendor_xiaomi">Xiaomi starts the app only with Autostart on.</string>
     <string name="fix_allow">Allow</string>
     <string name="fix_app_info">App info</string>
-    <string name="fix_device_care">Device care</string>
+    <string name="fix_never_sleeping">Never sleeping apps</string>
     <string name="fix_autostart">Autostart</string>
+    <string name="later">Later</string>
 
     <string name="hc_open">Get Health Connect</string>
     <string name="hc_update">Update Health Connect</string>
@@ -81,6 +100,8 @@
     <!-- Settings -->
     <string name="privacy">Privacy</string>
     <string name="disconnect">Disconnect</string>
+    <!-- The button in the dialog, under a title that says what is disconnected -->
+    <string name="disconnect_action">Disconnect</string>
     <string name="disconnect_title">Disconnect this phone?</string>
     <string name="disconnect_confirm">It forgets the connection. Your data on the server stays.</string>
     <string name="cancel">Cancel</string>
@@ -92,6 +113,12 @@
     <string name="error_offline">The app tries again on its own.</string>
     <string name="error_server_title">Server busy</string>
     <string name="error_server">The app tries again later.</string>
+    <string name="error_server_unreachable_title">Server not reachable</string>
+    <string name="error_server_unreachable">HealthLog doesn\'t answer. The app tries again on its own.</string>
+    <string name="error_server_refused_title">Server refuses the sync</string>
+    <string name="error_server_refused">HealthLog or something in front of it blocks the app. It tries again on its own.</string>
+    <string name="error_certificate_title">Certificate not valid</string>
+    <string name="error_certificate">The server\'s certificate has expired, is for another name, or comes from an authority the app doesn\'t trust.</string>
     <string name="error_no_permission_title">No data allowed</string>
     <string name="error_no_permission">Choose in Health Connect what the app may read.</string>
     <string name="error_some_not_allowed_title">Not all data allowed</string>

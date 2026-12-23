@@ -36,6 +36,13 @@ class StatusStateTest {
     }
 
     @Test
+    fun `a background hint stays put off`() = runBlocking {
+        state.putOff("MAKER")
+        state.putOff("UNUSED")
+        assertEquals(setOf("MAKER", "UNUSED"), state.status.first().putOff)
+    }
+
+    @Test
     fun `first-import progress is there before the first run has ended`() = runBlocking {
         state.recordBackfillProgress(done = 3, total = 26)
         val during = state.status.first()

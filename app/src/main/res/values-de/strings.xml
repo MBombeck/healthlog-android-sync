@@ -8,18 +8,32 @@
     <string name="pair_code">Einmalcode</string>
     <string name="pair_button">Verbinden</string>
     <string name="pair_invalid_server_title">Adresse ungültig</string>
-    <string name="pair_invalid_server">Sie muss mit https:// beginnen.</string>
+    <string name="pair_invalid_server">Sie muss mit https:// beginnen und darf nur den Server nennen.</string>
     <string name="pair_not_supported_title">Abgleich nicht angeboten</string>
     <string name="pair_not_supported">Dieser Server bietet den Abgleich noch nicht an (ab HealthLog 1.50).</string>
     <string name="pair_code_invalid_title">Code ungültig</string>
     <string name="pair_code_invalid">Er ist unbekannt, abgelaufen oder benutzt. Erzeuge in HealthLog einen neuen.</string>
     <string name="pair_failed_title">Verbinden hat nicht geklappt</string>
+    <string name="pair_failed">Bitte versuche es noch einmal.</string>
+    <string name="pair_server_error">Der Server hat mit Fehler %1$d geantwortet.</string>
+    <string name="pair_offline_title">Kein Netz</string>
+    <string name="pair_offline">Geh online und versuche es noch einmal.</string>
+    <string name="pair_unreachable">Prüfe die Adresse und ob HealthLog läuft.</string>
+    <string name="pair_link_title">Mit diesem Server verbinden?</string>
+    <string name="pair_link_text">Deine Gesundheitsdaten gehen dann dorthin.</string>
+    <string name="pair_link_replaces">Das ersetzt die Verbindung zu %1$s.</string>
 
     <string name="status_synced">Synchronisiert</string>
     <string name="status_never">Noch nicht synchronisiert</string>
     <string name="status_never_text">Der erste Abgleich startet gleich.</string>
     <string name="status_running">Synchronisierung läuft</string>
     <string name="status_running_text">Sucht nach neuen Daten.</string>
+    <string name="status_starting">Startet gleich.</string>
+    <string name="status_waits_wifi">Wartet auf WLAN</string>
+    <string name="status_waits_wifi_text">„Nur über WLAN“ ist eingeschaltet.</string>
+    <string name="status_retry">Das Netz war weg</string>
+    <string name="status_retry_at">Nächster Versuch %1$s.</string>
+    <string name="status_choose_data">Daten auswählen</string>
     <string name="status_backfill">Erstimport läuft</string>
     <string name="status_backfill_text">Frühere Daten kommen im Hintergrund nach.</string>
     <string name="status_backfill_progress">%1$d von %2$d Datentypen fertig</string>
@@ -62,12 +76,16 @@
     <string name="hold_blocked">Android stoppt die App im Hintergrund.</string>
     <string name="hold_rare_title">Selten gestartet</string>
     <string name="hold_rare">Android startet die App nur etwa einmal am Tag.</string>
-    <string name="vendor_samsung">Samsung kann die App schlafen legen.</string>
+    <string name="hold_samsung_title">Schlafende Apps</string>
+    <string name="hold_samsung">Samsung stoppt Apps, die du länger nicht öffnest, außer sie stehen auf dieser Liste.</string>
+    <string name="hold_unused_title">Ungenutzte Apps</string>
+    <string name="hold_unused">Android pausiert Apps, die du monatelang nicht öffnest. Der Schalter dafür ist in der App-Info.</string>
     <string name="vendor_xiaomi">Xiaomi startet die App nur mit Autostart.</string>
     <string name="fix_allow">Erlauben</string>
     <string name="fix_app_info">App-Info</string>
-    <string name="fix_device_care">Gerätewartung</string>
+    <string name="fix_never_sleeping">Nie schlafende Apps</string>
     <string name="fix_autostart">Autostart</string>
+    <string name="later">Später</string>
 
     <string name="hc_open">Health Connect holen</string>
     <string name="hc_update">Health Connect aktualisieren</string>
@@ -75,6 +93,7 @@
 
     <string name="privacy">Datenschutz</string>
     <string name="disconnect">Verbindung trennen</string>
+    <string name="disconnect_action">Trennen</string>
     <string name="disconnect_title">Verbindung trennen?</string>
     <string name="disconnect_confirm">Das Handy vergisst die Verbindung. Deine Daten auf dem Server bleiben.</string>
     <string name="cancel">Abbrechen</string>
@@ -85,6 +104,12 @@
     <string name="error_offline">Die App versucht es von selbst wieder.</string>
     <string name="error_server_title">Server ausgelastet</string>
     <string name="error_server">Die App versucht es später noch einmal.</string>
+    <string name="error_server_unreachable_title">Server nicht erreichbar</string>
+    <string name="error_server_unreachable">HealthLog antwortet nicht. Die App versucht es von selbst wieder.</string>
+    <string name="error_server_refused_title">Server lehnt den Abgleich ab</string>
+    <string name="error_server_refused">HealthLog oder etwas davor blockiert die App. Sie versucht es von selbst wieder.</string>
+    <string name="error_certificate_title">Zertifikat ungültig</string>
+    <string name="error_certificate">Das Zertifikat des Servers ist abgelaufen, gilt für einen anderen Namen oder stammt von einer Stelle, der die App nicht vertraut.</string>
     <string name="error_no_permission_title">Keine Daten freigegeben</string>
     <string name="error_no_permission">Wähle in Health Connect, was die App lesen darf.</string>
     <string name="error_some_not_allowed_title">Nicht alle Daten freigegeben</string>

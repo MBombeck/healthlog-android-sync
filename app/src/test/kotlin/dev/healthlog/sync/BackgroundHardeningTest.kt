@@ -216,6 +216,27 @@ class BackgroundHardeningTest {
     }
 
     @Test
+    fun `before anything is allowed after pairing, no run reports a problem`() {
+        val worker = dev.healthlog.sync.sync.SyncWorker
+        val weight = dev.healthlog.sync.health.RecordKinds.byName("WeightRecord")!!.readPermission
+        val background = dev.healthlog.sync.health.RecordKinds.BACKGROUND
+        assertTrue(worker.awaitsGrant(emptySet(), lastSuccessAt = null))
+        assertTrue(worker.awaitsGrant(setOf(background), lastSuccessAt = null))
+        assertFalse(worker.awaitsGrant(setOf(weight), lastSuccessAt = null))
+        assertFalse(worker.awaitsGrant(emptySet(), lastSuccessAt = 1L))
+        // The run the app starts, and the hourly one, which has no background access either.
+        for (backgroundOk in listOf(true, false)) {
+            val plan = worker.plan(kindsAllowed = false, backgroundOk = backgroundOk, screenTime = false, awaitsGrant = true)
+            assertEquals(dev.healthlog.sync.sync.RunPlan(dev.healthlog.sync.sync.RunScope.NOTHING, null), plan)
+        }
+        // Usage access was allowed first: screen time goes out all the same.
+        assertEquals(
+            dev.healthlog.sync.sync.RunScope.SCREEN_TIME_ONLY,
+            worker.plan(kindsAllowed = false, backgroundOk = true, screenTime = true, awaitsGrant = true).scope,
+        )
+    }
+
+    @Test
     fun `usage access alone is enough for a run with screen time`() {
         val worker = dev.healthlog.sync.sync.SyncWorker
         val only = worker.plan(kindsAllowed = false, backgroundOk = true, screenTime = true)

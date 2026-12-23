@@ -128,6 +128,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.okhttp.tls)
 
     // Screenshots of every screen (see app/src/test/.../screens).
     debugImplementation(libs.compose.ui.tooling)

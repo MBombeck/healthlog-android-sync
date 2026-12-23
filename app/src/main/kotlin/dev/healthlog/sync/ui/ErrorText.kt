@@ -19,6 +19,9 @@ fun errorText(code: String): Int = when (code) {
     SyncError.RATE_LIMITED -> R.string.error_rate_limited
     SyncError.RESTORED -> R.string.error_restored
     SyncError.SOME_NOT_ALLOWED -> R.string.error_no_permission
+    SyncError.SERVER_UNREACHABLE -> R.string.error_server_unreachable
+    SyncError.SERVER_REFUSED -> R.string.error_server_refused
+    SyncError.CERTIFICATE -> R.string.error_certificate
     else -> R.string.error_server
 }
 
@@ -36,12 +39,32 @@ fun errorTitle(code: String): Int = when (code) {
     SyncError.RATE_LIMITED -> R.string.error_rate_limited_title
     SyncError.RESTORED -> R.string.error_restored_title
     SyncError.SOME_NOT_ALLOWED -> R.string.error_some_not_allowed_title
+    SyncError.SERVER_UNREACHABLE -> R.string.error_server_unreachable_title
+    SyncError.SERVER_REFUSED -> R.string.error_server_refused_title
+    SyncError.CERTIFICATE -> R.string.error_certificate_title
     else -> R.string.error_server_title
 }
 
-/** Problems only the user can fix are errors; the app waits out the rest on its own. */
+/** Problems that stay until somebody fixes them are errors; the app waits out the rest on its own. */
 fun errorTone(code: String): Tone = when (code) {
-    in SyncError.needsUser -> Tone.Error
-    SyncError.SERVER -> Tone.Warning
+    in SyncError.needsUser, SyncError.CERTIFICATE -> Tone.Error
+    SyncError.SERVER, SyncError.SERVER_UNREACHABLE, SyncError.SERVER_REFUSED -> Tone.Warning
     else -> Tone.Neutral
+}
+
+/** What the button under an error does. */
+enum class Way { RECONNECT, GET_HEALTH_CONNECT, UPDATE_HEALTH_CONNECT, PERMISSIONS, SYNC }
+
+/**
+ * The one way past [code] this phone offers, or null when it has none. A run
+ * is offered only for what a run can get past, never for what the user has to
+ * fix first: there it would meet the same error again.
+ */
+fun wayOut(code: String): Way? = when (code) {
+    SyncError.UNAUTHORIZED -> Way.RECONNECT
+    SyncError.HEALTH_CONNECT_UNAVAILABLE -> Way.GET_HEALTH_CONNECT
+    SyncError.HEALTH_CONNECT_OUTDATED -> Way.UPDATE_HEALTH_CONNECT
+    SyncError.NO_PERMISSION, SyncError.NO_BACKGROUND -> Way.PERMISSIONS
+    in SyncError.needsUser -> null
+    else -> Way.SYNC
 }

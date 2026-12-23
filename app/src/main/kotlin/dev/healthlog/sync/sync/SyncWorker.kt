@@ -13,6 +13,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -51,6 +52,33 @@ enum class RunScope { ALL, SCREEN_TIME_ONLY, NOTHING }
 
 /** [error] is what the run reports when it is done, or instead of running. */
 data class RunPlan(val scope: RunScope, val error: String?)
+
+/**
+ * The sync work as WorkManager holds it. The hourly run is always queued and
+ * says nothing by that; only the one-time runs do.
+ */
+data class Work(
+    val running: Boolean = false,
+    /** A one-time run waits, for its turn, its time or its network. */
+    val queued: Boolean = false,
+    /** One of them waits for neither an earlier run nor a set time. */
+    val startsNow: Boolean = false,
+    /** When a run that failed is tried again. */
+    val retryAt: Long? = null,
+) {
+    companion object {
+        fun of(hourly: List<WorkInfo>, oneTime: List<WorkInfo>): Work {
+            val waiting = oneTime.filter { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
+            return Work(
+                running = (hourly + oneTime).any { it.state == WorkInfo.State.RUNNING },
+                queued = waiting.isNotEmpty(),
+                startsNow = waiting.any { it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount == 0 && it.initialDelayMillis == 0L },
+                retryAt = (hourly + oneTime).filter { it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount > 0 }
+                    .minOfOrNull { it.nextScheduleTimeMillis },
+            )
+        }
+    }
+}
 
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
@@ -96,9 +124,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val granted = client.permissionController.getGrantedPermissions()
             val backgroundOk = trigger == TRIGGER_MANUAL || RecordKinds.BACKGROUND in granted
             val screenTime = UsageStatsScreenTime(applicationContext) { state.screenTimeApps() }
+            val awaitsGrant = awaitsGrant(granted, state.status.first().lastSuccessAt)
             // Without background reading and without screen time there is
             // nothing to do, and no reason to ask the server.
-            if (!backgroundOk && !screenTime.granted()) return fail(state, SyncError.NO_BACKGROUND, Result.success())
+            if (!backgroundOk && !screenTime.granted()) {
+                return stop(state, plan(kindsAllowed = false, backgroundOk = false, screenTime = false, awaitsGrant = awaitsGrant))
+            }
             val serverState = app.api.state(server, pairing.token)
             val screenTimeWanted = WireAggregate.SCREEN_TIME in serverState.wantedAggregates
             state.recordScreenTimeWanted(screenTimeWanted)
@@ -108,8 +139,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 kindsAllowed = selection.kinds.isNotEmpty(),
                 backgroundOk = backgroundOk,
                 screenTime = screenTimeWanted && screenTime.granted(),
+                awaitsGrant = awaitsGrant,
             )
-            if (plan.scope == RunScope.NOTHING) return fail(state, plan.error!!, Result.success())
+            if (plan.scope == RunScope.NOTHING) return stop(state, plan)
             // Screen time alone: Health Connect is not read in this run.
             val kinds = if (plan.scope == RunScope.ALL) selection.kinds else emptyList()
 
@@ -202,14 +234,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 Result.retry()
             }
         } catch (e: ApiException.Offline) {
-            state.recordError(SyncError.OFFLINE)
-            Result.retry()
+            fail(state, SyncError.forConnection(e.certificate, Connectivity.now(applicationContext).online), Result.retry())
         } catch (e: ApiException.Failed) {
             when (e.code) {
                 // The same batch is still being processed under its key.
                 409 -> Result.retry()
                 426 -> fail(state, SyncError.APP_TOO_OLD, Result.failure())
-                else -> { state.recordError(SyncError.SERVER); Result.failure() }
+                else -> { state.recordError(SyncError.SERVER_REFUSED); Result.failure() }
             }
         } catch (e: SecurityException) {
             // A permission was revoked while running, or the app left the
@@ -233,12 +264,17 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
     }
 
-    /** Records [code] and notifies once if only the user can fix it. */
+    /** Records [code] and notifies when [SyncError.shouldNotify] says so. */
     private suspend fun fail(state: AppState, code: String, result: Result): Result {
+        val notify = state.claimNotification(code)
         state.recordError(code)
-        if (state.claimNotification(code)) Notifier.problem(applicationContext, code)
+        if (notify) Notifier.problem(applicationContext, code)
         return result
     }
+
+    /** Ends a run that has nothing to read, with the reason when there is one to tell. */
+    private suspend fun stop(state: AppState, plan: RunPlan): Result =
+        if (plan.error == null) Result.success() else fail(state, plan.error, Result.success())
 
     /** Asked again after a refused read, because the grant may have changed during the run. */
     private suspend fun backgroundGranted(client: HealthConnectClient): Boolean = try {
@@ -381,27 +417,58 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         )
 
         /**
+         * Whether the user has yet to choose data after pairing: nothing is
+         * allowed and no run has ever succeeded. The screen asks for it then;
+         * it is not a problem to report.
+         */
+        fun awaitsGrant(granted: Set<String>, lastSuccessAt: Long?): Boolean =
+            lastSuccessAt == null && RecordKinds.all.none { it.readPermission in granted }
+
+        /**
          * Screen time needs neither a Health Connect type nor background
          * reading, so a user who allowed only usage access still gets it.
          */
-        fun plan(kindsAllowed: Boolean, backgroundOk: Boolean, screenTime: Boolean): RunPlan = when {
+        fun plan(kindsAllowed: Boolean, backgroundOk: Boolean, screenTime: Boolean, awaitsGrant: Boolean = false): RunPlan = when {
             kindsAllowed && backgroundOk -> RunPlan(RunScope.ALL, null)
             screenTime -> RunPlan(RunScope.SCREEN_TIME_ONLY, if (!backgroundOk && kindsAllowed) SyncError.NO_BACKGROUND else null)
+            awaitsGrant -> RunPlan(RunScope.NOTHING, null)
             !backgroundOk -> RunPlan(RunScope.NOTHING, SyncError.NO_BACKGROUND)
             else -> RunPlan(RunScope.NOTHING, SyncError.NO_PERMISSION)
         }
 
         /**
-         * True while a sync is actually running, whichever request started it.
-         * Read from WorkManager and not from a stored flag, which would stay
-         * set when the process is killed in the middle of a run.
+         * What the sync is doing, whichever request started it. Read from
+         * WorkManager and not from a stored flag, which would stay set when the
+         * process is killed in the middle of a run.
          */
-        fun running(context: Context): Flow<Boolean> {
+        fun work(context: Context): Flow<Work> {
             val wm = WorkManager.getInstance(context)
-            val works = listOf(PERIODIC, ONE_TIME, CONTINUE).map(wm::getWorkInfosForUniqueWorkFlow)
-            return combine(works) { infos -> infos.any { list -> list.any { it.state == WorkInfo.State.RUNNING } } }
-                .distinctUntilChanged()
+            return combine(listOf(PERIODIC, ONE_TIME, CONTINUE).map(wm::getWorkInfosForUniqueWorkFlow)) { (hourly, now, next) ->
+                Work.of(hourly, now + next)
+            }.distinctUntilChanged()
         }
+
+        /**
+         * "Only Wi-Fi" was switched. The hourly run and the one-time runs that
+         * wait take the new network at once; otherwise a run queued under the
+         * old choice would go on waiting for Wi-Fi nobody asks for any more.
+         */
+        suspend fun networkChoiceChanged(context: Context) {
+            schedulePeriodic(context)
+            val wm = WorkManager.getInstance(context)
+            val wifiOnly = wifiOnly(context)
+            for ((name, trigger) in listOf(ONE_TIME to TRIGGER_MANUAL, CONTINUE to TRIGGER_CONTINUE)) {
+                wm.getWorkInfosForUniqueWorkFlow(name).first()
+                    .filter { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
+                    .forEach { wm.updateWork(request(trigger, wifiOnly).setInitialDelay(it.initialDelayMillis, TimeUnit.MILLISECONDS).setId(it.id).build()) }
+            }
+        }
+
+        private fun request(trigger: String, wifiOnly: Boolean): OneTimeWorkRequest.Builder =
+            OneTimeWorkRequestBuilder<SyncWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(networkType(wifiOnly)).build())
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+                .setInputData(workDataOf(KEY_TRIGGER to trigger))
 
         private fun enqueue(
             context: Context,
@@ -411,10 +478,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             manual: ExistingWorkPolicy = ExistingWorkPolicy.KEEP,
             expedited: Boolean = false,
         ) {
-            val request = OneTimeWorkRequestBuilder<SyncWorker>()
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(networkType(wifiOnly)).build())
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
-                .setInputData(workDataOf(KEY_TRIGGER to trigger))
+            val request = request(trigger, wifiOnly)
                 // Expedited work cannot be delayed.
                 .apply {
                     if (expedited) {

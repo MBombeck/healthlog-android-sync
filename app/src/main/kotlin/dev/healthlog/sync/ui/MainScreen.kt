@@ -14,7 +14,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,13 +39,17 @@ import dev.healthlog.sync.R
 import dev.healthlog.sync.Status
 import dev.healthlog.sync.SyncApp
 import dev.healthlog.sync.SyncError
+import dev.healthlog.sync.api.HealthLogApi
 import dev.healthlog.sync.api.PairingLink
+import dev.healthlog.sync.api.hostLabel
 import dev.healthlog.sync.health.HealthConnectGate
 import dev.healthlog.sync.health.Readiness
 import dev.healthlog.sync.sync.ImportProgress
+import dev.healthlog.sync.sync.Net
 import dev.healthlog.sync.sync.RunLog
 import dev.healthlog.sync.sync.SkipGroup
 import dev.healthlog.sync.sync.TypeProgress
+import dev.healthlog.sync.sync.Work
 import dev.healthlog.sync.ui.theme.ButtonPair
 import dev.healthlog.sync.ui.theme.CardTitle
 import dev.healthlog.sync.ui.theme.Field
@@ -68,6 +71,7 @@ import dev.healthlog.sync.ui.theme.ValueRow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.text.Collator
 import java.text.NumberFormat
 import java.time.ZoneId
@@ -87,13 +91,17 @@ data class MainActions(
     val onPrivacy: () -> Unit = {},
     val onHistory: () -> Unit = {},
     val onDisconnect: () -> Unit = {},
+    /** Puts a background hint off that nothing depends on yet. */
+    val onLater: (Hold) -> Unit = {},
+    /** The pairing link is not wanted. */
+    val onDropLink: () -> Unit = {},
 )
 
 @Composable
 fun MainScreen(
     status: Flow<Status>,
-    running: Flow<Boolean>,
-    online: Flow<Boolean>,
+    work: Flow<Work>,
+    net: Flow<Net>,
     importProgress: Flow<List<TypeProgress>>,
     pairingLink: StateFlow<PairingLink?>,
     permissions: StateFlow<PermissionSummary>,
@@ -103,8 +111,9 @@ fun MainScreen(
 ) {
     val current by status.collectAsState(initial = null)
     val perms by permissions.collectAsState()
-    val syncing by running.collectAsState(initial = false)
-    val connected by online.collectAsState(initial = true)
+    val runs by work.collectAsState(initial = Work())
+    val network by net.collectAsState(initial = Net())
+    val link by pairingLink.collectAsState()
     val importRows by importProgress.collectAsState(initial = emptyList())
     val paused by pausedHours.collectAsState()
     val s = current
@@ -115,29 +124,29 @@ fun MainScreen(
         perms.readiness != Readiness.READY -> HealthConnectGateContent(perms.readiness, s.paired, actions)
         s.paired -> StatusContent(
             s, perms, actions,
-            running = syncing, online = connected, importRows = importRows, pausedHours = paused,
+            work = runs, net = network, importRows = importRows, pausedHours = paused,
+            top = { link?.let { LinkRoute(it, replaces = s.server, onPair, actions.onDropLink) } },
         )
-        else -> PairingRoute(s.lastError, pairingLink, onPair, actions)
+        else -> PairingRoute(s.lastError, link, onPair, actions)
     }
 }
 
 @Composable
 private fun PairingRoute(
     notice: String?,
-    pairingLink: StateFlow<PairingLink?>,
+    link: PairingLink?,
     onPair: suspend (String, String) -> SyncApp.PairResult,
     actions: MainActions,
 ) {
-    val link by pairingLink.collectAsState()
+    if (link != null) {
+        PairingPage(notice, actions.onPrivacy) { LinkRoute(link, replaces = null, onPair, actions.onDropLink) }
+        return
+    }
     var server by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<SyncApp.PairResult?>(null) }
     val scope = rememberCoroutineScope()
-
-    LaunchedEffect(link) {
-        link?.let { server = it.server; code = it.code }
-    }
 
     PairingContent(
         server = server,
@@ -159,6 +168,89 @@ private fun PairingRoute(
     )
 }
 
+/**
+ * A pairing link came in. Any web page can open one, so nothing happens until
+ * the user has seen which server it names; [replaces] is the one the phone is
+ * connected to now, which stays until the new one has accepted.
+ */
+@Composable
+private fun LinkRoute(
+    link: PairingLink,
+    replaces: String?,
+    onPair: suspend (String, String) -> SyncApp.PairResult,
+    onDrop: () -> Unit,
+) {
+    var busy by remember(link) { mutableStateOf(false) }
+    var problem by remember(link) { mutableStateOf<SyncApp.PairResult?>(null) }
+    val scope = rememberCoroutineScope()
+    LinkCard(
+        server = link.server,
+        replaces = replaces,
+        busy = busy,
+        problem = problem,
+        onConnect = {
+            busy = true
+            problem = null
+            scope.launch {
+                problem = onPair(link.server, link.code).takeUnless { it == SyncApp.PairResult.Ok }
+                busy = false
+            }
+        },
+        onDrop = onDrop,
+    )
+}
+
+/** Names the server a link leads to, as the app reads the address and not as it is written. */
+@Composable
+fun LinkCard(
+    server: String,
+    replaces: String?,
+    busy: Boolean,
+    problem: SyncApp.PairResult?,
+    onConnect: () -> Unit,
+    onDrop: () -> Unit,
+) {
+    val host = remember(server) { HealthLogApi.parseServer(server, allowHttp = BuildConfig.DEBUG)?.hostLabel() }
+    HLCard {
+        if (host == null) {
+            PairProblem(SyncApp.PairResult.InvalidServer)
+            SecondaryButton(stringResource(R.string.cancel), onDrop)
+        } else {
+            CardTitle(stringResource(R.string.pair_link_title))
+            Text(host, style = MaterialTheme.typography.titleMedium, color = HL.colors.ink)
+            Text(
+                listOfNotNull(
+                    stringResource(R.string.pair_link_text),
+                    replaces?.let { stringResource(R.string.pair_link_replaces, hostOf(it)) },
+                ).joinToString(" "),
+                style = MaterialTheme.typography.bodyLarge,
+                color = HL.colors.textSecondary,
+            )
+            problem?.let { PairProblem(it) }
+            ButtonPair(
+                secondary = stringResource(R.string.cancel),
+                onSecondary = onDrop,
+                primary = stringResource(R.string.pair_button),
+                onPrimary = onConnect,
+                primaryEnabled = !busy,
+            )
+        }
+    }
+}
+
+/** The frame of every pairing page. */
+@Composable
+fun PairingPage(notice: String?, onPrivacy: () -> Unit, content: @Composable () -> Unit) {
+    Page {
+        PageHeader(stringResource(R.string.app_name), stringResource(R.string.pair_subtitle))
+        if (notice != null) {
+            HLCard { CardTitle(stringResource(errorTitle(notice)), stringResource(errorText(notice)), errorTone(notice)) }
+        }
+        content()
+        RowGroup({ NavRow(stringResource(R.string.privacy), onPrivacy) })
+    }
+}
+
 /** Pairing: scan the code HealthLog shows, or type address and code. */
 @Composable
 fun PairingContent(
@@ -172,11 +264,7 @@ fun PairingContent(
     onConnect: () -> Unit,
     onPrivacy: () -> Unit,
 ) {
-    Page {
-        PageHeader(stringResource(R.string.app_name), stringResource(R.string.pair_subtitle))
-        if (notice != null) {
-            HLCard { CardTitle(stringResource(errorTitle(notice)), stringResource(errorText(notice)), errorTone(notice)) }
-        }
+    PairingPage(notice, onPrivacy) {
         HLCard {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.lg)) {
                 QrGlyph()
@@ -199,7 +287,6 @@ fun PairingContent(
                 enabled = !busy && server.isNotBlank() && code.isNotBlank(),
             )
         }
-        RowGroup({ NavRow(stringResource(R.string.privacy), onPrivacy) })
     }
 }
 
@@ -213,9 +300,23 @@ private fun PairProblem(p: SyncApp.PairResult) {
             CardTitle(stringResource(R.string.pair_not_supported_title), stringResource(R.string.pair_not_supported), Tone.Error)
         SyncApp.PairResult.CodeInvalid ->
             CardTitle(stringResource(R.string.pair_code_invalid_title), stringResource(R.string.pair_code_invalid), Tone.Error)
-        is SyncApp.PairResult.Failed ->
-            CardTitle(stringResource(R.string.pair_failed_title), p.reason, Tone.Error)
+        is SyncApp.PairResult.NoConnection ->
+            CardTitle(stringResource(pairErrorTitle(p.code)), stringResource(pairErrorText(p.code)), Tone.Error)
+        is SyncApp.PairResult.ServerError ->
+            CardTitle(stringResource(R.string.pair_failed_title), stringResource(R.string.pair_server_error, p.status), Tone.Error)
+        SyncApp.PairResult.Failed ->
+            CardTitle(stringResource(R.string.pair_failed_title), stringResource(R.string.pair_failed), Tone.Error)
     }
+}
+
+/** While pairing nothing is tried again by itself, so these say what to do where the status card says "on its own". */
+private fun pairErrorTitle(code: String): Int =
+    if (code == SyncError.OFFLINE) R.string.pair_offline_title else errorTitle(code)
+
+private fun pairErrorText(code: String): Int = when (code) {
+    SyncError.OFFLINE -> R.string.pair_offline
+    SyncError.SERVER_UNREACHABLE -> R.string.pair_unreachable
+    else -> errorText(code)
 }
 
 /**
@@ -258,10 +359,11 @@ fun HealthConnectGateContent(
 
 /**
  * The paired phone: how the sync stands, what it may read, and the settings.
- * [running] is whether a sync is at work right now, [online] whether the
- * phone has a network the sync may use. [importRows] is the per-type list
+ * [work] and [net] are what the sync is doing and what it has to do it with,
+ * see [Standing]. [importRows] is the per-type list
  * of the first import, see [ImportProgress]. [pausedHours] is how long the
- * app had not synced when it was opened, see [Background.pausedHours]. [now] and
+ * app had not synced when it was opened, see [Background.pausedHours]. [top]
+ * comes before the status, for a question that is open. [now] and
  * [confirmDisconnect] are there for previews and screenshots.
  */
 @Composable
@@ -269,31 +371,35 @@ fun StatusContent(
     s: Status,
     perms: PermissionSummary,
     actions: MainActions,
-    running: Boolean = false,
-    online: Boolean = true,
+    work: Work = Work(),
+    net: Net = Net(),
     importRows: List<TypeProgress> = emptyList(),
     pausedHours: Int? = null,
     now: Long = System.currentTimeMillis(),
     confirmDisconnect: Boolean = false,
+    top: @Composable () -> Unit = {},
 ) {
     var confirm by rememberSaveable { mutableStateOf(confirmDisconnect) }
-    // A pause the shown error already explains needs no second card.
-    val error = SyncError.shown(s.lastError, running, online)
+    val standing = Standing.of(s, perms, work, net)
     val background = Background.card(
         exempt = perms.batteryUnrestricted,
         bucket = s.standbyBucket,
         restricted = perms.backgroundRestricted,
-        pausedHours = pausedHours.takeIf { error == null },
+        // A pause the status already explains needs no second reason.
+        pausedHours = pausedHours.takeIf { standing.calm },
         directDialog = BatteryExemption.DIRECT_DIALOG,
         vendor = perms.vendorFix,
+        hibernates = perms.hibernates,
+        putOff = s.putOff,
     )
     Page {
         PageHeader(stringResource(R.string.app_name), s.server?.let(::hostOf))
-        StatusCard(s, running, online, actions, now)
+        top()
+        StatusCard(s, standing, actions, now)
         background?.let { BackgroundCardView(it, actions) }
         // Only while the first import runs; once every type is in, the list is empty.
         if (s.backfillPending && importRows.isNotEmpty()) ImportCard(importRows)
-        AccessCard(perms, actions)
+        AccessCard(perms, actions, asked = standing.asksForAccess)
         if (s.screenTimeWanted) ScreenTimeCard(perms.usageAccess, s.screenTimeApps, actions)
         RowGroup(
             { SwitchRow(stringResource(R.string.wifi_only), s.wifiOnly, actions.onWifiOnly) },
@@ -309,21 +415,36 @@ fun StatusContent(
 }
 
 @Composable
-private fun StatusCard(s: Status, running: Boolean, online: Boolean, actions: MainActions, now: Long) {
-    val error = SyncError.shown(s.lastError, running, online)
+private fun StatusCard(s: Status, standing: Standing, actions: MainActions, now: Long) {
     HLCard {
-        when {
-            error != null -> CardTitle(stringResource(errorTitle(error)), stringResource(errorText(error)), errorTone(error))
-            running -> CardTitle(
+        when (standing) {
+            is Standing.Problem -> {
+                val code = standing.code
+                CardTitle(stringResource(errorTitle(code)), stringResource(errorText(code)), errorTone(code))
+            }
+            Standing.ChooseData -> CardTitle(stringResource(R.string.status_choose_data), stringResource(R.string.access_hint_none))
+            Standing.Running -> CardTitle(
                 stringResource(R.string.status_running),
                 stringResource(if (s.backfillPending) R.string.status_backfill_text else R.string.status_running_text),
             )
-            s.lastSuccessAt == null -> CardTitle(stringResource(R.string.status_never), stringResource(R.string.status_never_text))
-            s.backfillPending -> CardTitle(stringResource(R.string.status_backfill), stringResource(R.string.status_backfill_text))
-            else -> CardTitle(
-                stringResource(R.string.status_synced),
-                DateUtils.getRelativeTimeSpanString(s.lastSuccessAt, now, DateUtils.MINUTE_IN_MILLIS).toString(),
+            Standing.Starting -> CardTitle(stringResource(R.string.status_running), stringResource(R.string.status_starting))
+            Standing.WaitsForNetwork -> CardTitle(stringResource(R.string.error_offline_title), stringResource(R.string.error_offline))
+            Standing.WaitsForWifi -> CardTitle(stringResource(R.string.status_waits_wifi), stringResource(R.string.status_waits_wifi_text))
+            is Standing.Retries -> CardTitle(
+                stringResource(R.string.status_retry),
+                // Until the next minute the relative time would read "0 minutes ago".
+                standing.at?.takeIf { it - now >= DateUtils.MINUTE_IN_MILLIS }?.let {
+                    stringResource(R.string.status_retry_at, DateUtils.getRelativeTimeSpanString(it, now, DateUtils.MINUTE_IN_MILLIS).toString())
+                } ?: stringResource(R.string.error_offline),
             )
+            Standing.Idle -> when {
+                s.lastSuccessAt == null -> CardTitle(stringResource(R.string.status_never), stringResource(R.string.status_never_text))
+                s.backfillPending -> CardTitle(stringResource(R.string.status_backfill), stringResource(R.string.status_backfill_text))
+                else -> CardTitle(
+                    stringResource(R.string.status_synced),
+                    DateUtils.getRelativeTimeSpanString(s.lastSuccessAt, now, DateUtils.MINUTE_IN_MILLIS).toString(),
+                )
+            }
         }
         // The total is only known once a run has been through the types, also
         // during the very first one, which has no last success yet.
@@ -337,7 +458,12 @@ private fun StatusCard(s: Status, running: Boolean, online: Boolean, actions: Ma
         }
         // How old the data on the server is, where the title doesn't say it.
         val lastSync = s.lastSuccessAt
-        if (lastSync != null && !running && (if (error == null) s.backfillPending else error in SyncError.transient)) {
+        val ageMatters = when (standing) {
+            is Standing.Problem -> standing.code in SyncError.transient
+            Standing.Idle -> s.backfillPending
+            else -> !standing.calm
+        }
+        if (lastSync != null && ageMatters) {
             Text(
                 stringResource(
                     R.string.status_last_sync,
@@ -349,7 +475,7 @@ private fun StatusCard(s: Status, running: Boolean, online: Boolean, actions: Ma
         }
         // A run that found nothing new is a check, not a stop: say when data last moved.
         val lastData = s.lastDataAt
-        if (error == null && !running && !s.backfillPending && s.lastSent == 0 && lastData != null) {
+        if (standing == Standing.Idle && !s.backfillPending && s.lastSent == 0 && lastData != null) {
             Text(
                 stringResource(
                     R.string.status_last_data,
@@ -359,7 +485,7 @@ private fun StatusCard(s: Status, running: Boolean, online: Boolean, actions: Ma
                 color = HL.colors.textSecondary,
             )
         }
-        if (error == null) {
+        if (standing.calm) {
             RunLog.quiet(s.sources, now, ZoneId.systemDefault()).take(2).forEach { (pkg, at) ->
                 Text(
                     stringResource(
@@ -372,25 +498,30 @@ private fun StatusCard(s: Status, running: Boolean, online: Boolean, actions: Ma
                 )
             }
         }
-        if (error == null && s.lastDropped > 0) {
+        if (standing.calm && s.lastDropped > 0) {
             Text(
                 pluralStringResource(R.plurals.dropped, s.lastDropped, s.lastDropped),
                 style = MaterialTheme.typography.bodyLarge,
                 color = HL.colors.textSecondary,
             )
         }
-        when (error) {
-            SyncError.UNAUTHORIZED -> PrimaryButton(stringResource(R.string.reconnect), actions.onDisconnect)
-            SyncError.HEALTH_CONNECT_UNAVAILABLE -> PrimaryButton(stringResource(R.string.hc_open), actions.onInstallHealthConnect)
-            SyncError.HEALTH_CONNECT_OUTDATED -> PrimaryButton(stringResource(R.string.hc_update), actions.onInstallHealthConnect)
-            SyncError.HEALTH_CONNECT_UNSUPPORTED -> Unit
-            SyncError.APP_TOO_OLD -> Unit
-            else -> PrimaryButton(stringResource(R.string.sync_now), actions.onSyncNow, enabled = !running)
+        val way = when {
+            standing is Standing.Problem -> wayOut(standing.code)
+            standing.asksForAccess -> Way.PERMISSIONS
+            else -> Way.SYNC
+        }
+        when (way) {
+            Way.RECONNECT -> PrimaryButton(stringResource(R.string.reconnect), actions.onDisconnect)
+            Way.GET_HEALTH_CONNECT -> PrimaryButton(stringResource(R.string.hc_open), actions.onInstallHealthConnect)
+            Way.UPDATE_HEALTH_CONNECT -> PrimaryButton(stringResource(R.string.hc_update), actions.onInstallHealthConnect)
+            Way.PERMISSIONS -> PrimaryButton(stringResource(R.string.permissions_open), actions.onPermissions)
+            Way.SYNC -> PrimaryButton(stringResource(R.string.sync_now), actions.onSyncNow, enabled = standing != Standing.Running)
+            null -> Unit
         }
     }
 }
 
-/** Why Android may keep the app from running, and the one or two ways out. */
+/** Why the app may not get to run, and the one or two ways out. */
 @Composable
 private fun BackgroundCardView(card: BackgroundCard, actions: MainActions) {
     val hours = card.pausedHours
@@ -404,10 +535,15 @@ private fun BackgroundCardView(card: BackgroundCard, actions: MainActions) {
     HLCard {
         CardTitle(title, text?.let { stringResource(it) }, tone)
         val secondary = card.secondary
-        if (secondary == null) {
-            PrimaryButton(stringResource(fixLabel(card.primary)), { actions.onFix(card.primary) })
-        } else {
-            ButtonPair(
+        when {
+            card.canWait -> ButtonPair(
+                secondary = stringResource(R.string.later),
+                onSecondary = { actions.onLater(card.hold) },
+                primary = stringResource(fixLabel(card.primary)),
+                onPrimary = { actions.onFix(card.primary) },
+            )
+            secondary == null -> PrimaryButton(stringResource(fixLabel(card.primary)), { actions.onFix(card.primary) })
+            else -> ButtonPair(
                 secondary = stringResource(fixLabel(secondary)),
                 onSecondary = { actions.onFix(secondary) },
                 primary = stringResource(fixLabel(card.primary)),
@@ -420,6 +556,8 @@ private fun BackgroundCardView(card: BackgroundCard, actions: MainActions) {
 private fun holdTitle(hold: Hold): Int = when (hold) {
     Hold.BLOCKED -> R.string.hold_blocked_title
     Hold.RARE -> R.string.hold_rare_title
+    Hold.MAKER -> R.string.hold_samsung_title
+    Hold.UNUSED -> R.string.hold_unused_title
     else -> R.string.battery_title
 }
 
@@ -427,12 +565,13 @@ private fun holdText(hold: Hold): Int? = when (hold) {
     Hold.BLOCKED -> R.string.hold_blocked
     Hold.RARE -> R.string.hold_rare
     Hold.OPTIMISED -> R.string.battery_hint
+    Hold.MAKER -> R.string.hold_samsung
+    Hold.UNUSED -> R.string.hold_unused
     Hold.NONE -> null
 }
 
 /** Only when Android lets the app run and the maker's limits are the likely cause. */
 private fun vendorText(primary: Fix): Int? = when (primary) {
-    Fix.DEVICE_CARE -> R.string.vendor_samsung
     Fix.AUTOSTART -> R.string.vendor_xiaomi
     else -> null
 }
@@ -441,7 +580,7 @@ private fun fixLabel(fix: Fix): Int = when (fix) {
     Fix.ALLOW -> R.string.fix_allow
     Fix.BATTERY_SETTINGS -> R.string.battery_open
     Fix.APP_INFO -> R.string.fix_app_info
-    Fix.DEVICE_CARE -> R.string.fix_device_care
+    Fix.NEVER_SLEEPING -> R.string.fix_never_sleeping
     Fix.AUTOSTART -> R.string.fix_autostart
     Fix.MAKER_TIPS -> R.string.battery_vendor_help
 }
@@ -521,8 +660,9 @@ private fun skipText(group: SkipGroup): Int = when (group) {
     SkipGroup.OTHER -> R.string.skip_other
 }
 
+/** What the app may read. [asked]: the status card above already asks for more, so this one does not ask again. */
 @Composable
-private fun AccessCard(p: PermissionSummary, actions: MainActions) {
+private fun AccessCard(p: PermissionSummary, actions: MainActions, asked: Boolean) {
     val complete = p.grantedTypes == p.totalTypes && p.background && p.history
     val on = stringResource(R.string.on)
     val off = stringResource(R.string.off)
@@ -538,6 +678,7 @@ private fun AccessCard(p: PermissionSummary, actions: MainActions) {
             ValueRow(stringResource(R.string.access_history), if (p.history) on else off)
         }
         val hint = when {
+            asked -> null
             p.grantedTypes == 0 -> R.string.access_hint_none
             !p.background -> R.string.access_hint_background
             !p.history -> R.string.access_hint_history
@@ -552,7 +693,7 @@ private fun AccessCard(p: PermissionSummary, actions: MainActions) {
             SecondaryButton(stringResource(R.string.permissions_change), actions.onHealthConnectSettings)
         } else {
             // Stacked: side by side, both labels are cut off.
-            PrimaryButton(stringResource(R.string.permissions_open), actions.onPermissions)
+            if (!asked) PrimaryButton(stringResource(R.string.permissions_open), actions.onPermissions)
             SecondaryButton(stringResource(R.string.hc_settings), actions.onHealthConnectSettings)
         }
     }
@@ -599,14 +740,14 @@ fun DisconnectDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
             ButtonPair(
                 secondary = stringResource(R.string.cancel),
                 onSecondary = onDismiss,
-                primary = stringResource(R.string.disconnect),
+                primary = stringResource(R.string.disconnect_action),
                 onPrimary = onConfirm,
             )
         }
     }
 }
 
-private fun hostOf(server: String): String = runCatching { java.net.URI(server).host }.getOrNull() ?: server
+private fun hostOf(server: String): String = server.toHttpUrlOrNull()?.hostLabel() ?: server
 
 /** The name an app shows on the phone, or its package name when the phone does not say. */
 @Composable

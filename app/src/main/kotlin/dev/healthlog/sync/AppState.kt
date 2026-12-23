@@ -1,6 +1,7 @@
 package dev.healthlog.sync
 
 import android.content.Context
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -50,6 +51,8 @@ data class Status(
     val runs: List<RunEntry> = emptyList(),
     /** The newest record sent per app that writes to Health Connect. */
     val sources: Map<String, SourceSeen> = emptyMap(),
+    /** Background hints the user has dealt with or put off; names of [dev.healthlog.sync.ui.Hold]. */
+    val putOff: Set<String> = emptySet(),
 )
 
 /** See [AppState.importScope]. */
@@ -62,6 +65,15 @@ object SyncError {
     const val UNAUTHORIZED = "unauthorized"
     const val OFFLINE = "offline"
     const val SERVER = "server"
+
+    /** The phone has a network, the server does not answer. */
+    const val SERVER_UNREACHABLE = "server_unreachable"
+
+    /** The server answers, but not to this app: switched off, or something in front of it blocks the way. */
+    const val SERVER_REFUSED = "server_refused"
+
+    /** The server's certificate is not one this phone accepts. Settled on the server, not here. */
+    const val CERTIFICATE = "certificate"
     const val NO_PERMISSION = "no_permission"
     const val NO_BACKGROUND = "no_background"
     /** Health Connect is missing or too old; the Play Store fixes it. */
@@ -84,19 +96,41 @@ object SyncError {
      */
     const val SOME_NOT_ALLOWED = "some_not_allowed"
 
-    /** Errors only the user can fix. These get one notification, the rest only show in the app. */
+    /** Errors only the user can fix on this phone. These get one notification right away; for the rest see [shouldNotify]. */
     val needsUser = setOf(
         UNAUTHORIZED, NO_PERMISSION, NO_BACKGROUND,
         HEALTH_CONNECT_UNAVAILABLE, HEALTH_CONNECT_OUTDATED, HEALTH_CONNECT_UNSUPPORTED,
         APP_TOO_OLD, RESTORED,
     )
 
+    /** A server that does not answer is said after a day; most outages are over by then. */
+    private const val UNREACHABLE_AFTER_MS = 24 * 3_600_000L
+
     /**
      * Whether [code] deserves a notification, given the code the last one was
      * about. One per problem: a run that hits the same problem again stays quiet,
-     * and a successful run resets it.
+     * and a successful run resets it. A certificate has to fail two runs in a row
+     * ([previous] is what the last one met), because a hotel's Wi-Fi can fake
+     * one. An unreachable server counts from [lastSuccessAt].
      */
-    fun shouldNotify(code: String, lastNotified: String?): Boolean = code in needsUser && code != lastNotified
+    fun shouldNotify(
+        code: String,
+        lastNotified: String?,
+        previous: String? = null,
+        lastSuccessAt: Long? = null,
+        now: Long = 0,
+    ): Boolean = code != lastNotified && when (code) {
+        CERTIFICATE -> previous == CERTIFICATE
+        SERVER_UNREACHABLE -> lastSuccessAt != null && now - lastSuccessAt >= UNREACHABLE_AFTER_MS
+        else -> code in needsUser
+    }
+
+    /** The code for a call that got no whole answer. Decided when it fails: later the network may be another one. */
+    fun forConnection(certificate: Boolean, online: Boolean): String = when {
+        certificate -> CERTIFICATE
+        online -> SERVER_UNREACHABLE
+        else -> OFFLINE
+    }
 
     /**
      * A stored token whose keystore key is gone for certain. When the keystore
@@ -106,22 +140,8 @@ object SyncError {
     fun isOrphaned(sealedToken: String?, keyPresent: Boolean?): Boolean =
         sealedToken != null && keyPresent == false
 
-    /** Problems the app waits out by itself; a later run gets past them without the user. */
-    val transient = setOf(OFFLINE, SERVER, RATE_LIMITED)
-
-    /**
-     * The error the status card shows for the stored [code], or null. The
-     * stored code is what the last failed run met, not how things stand: a run
-     * at work has got past a transient problem, and "waiting for the network"
-     * is only true while the phone has no network the sync may use, which is
-     * the one thing that holds the queued run back.
-     */
-    fun shown(code: String?, running: Boolean, online: Boolean): String? = when {
-        code == null -> null
-        running && code in transient -> null
-        code == OFFLINE && online -> null
-        else -> code
-    }
+    /** Problems the app keeps trying to get past; a later run may, without anything changing on this phone. */
+    val transient = setOf(OFFLINE, SERVER, RATE_LIMITED, SERVER_UNREACHABLE, SERVER_REFUSED, CERTIFICATE)
 
     /**
      * The code for a read Health Connect refused in the middle of a run. With
@@ -171,6 +191,7 @@ class AppState(private val context: Context) {
         val lastDataAt = longPreferencesKey("last_data_at")
         val runs = stringPreferencesKey("runs")
         val sources = stringPreferencesKey("sources")
+        val putOff = stringSetPreferencesKey("put_off")
     }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -203,6 +224,7 @@ class AppState(private val context: Context) {
         lastDataAt = p[Keys.lastDataAt],
         runs = runs(p),
         sources = sources(p),
+        putOff = p[Keys.putOff].orEmpty(),
     )
 
     /**
@@ -265,11 +287,15 @@ class AppState(private val context: Context) {
         val sealed = TokenVault.encrypt(token)
         val id = UUID.randomUUID().toString()
         context.appDataStore.edit {
+            // What the last pairing reached says nothing about this one; the
+            // user's own settings stay.
+            it.keepOnly(
+                Keys.installId, Keys.askedNotifications, Keys.wifiOnly, Keys.screenTimeApps,
+                Keys.standbyBucket, Keys.putOff,
+            )
             it[Keys.server] = server
             it[Keys.sealedToken] = sealed
             it[Keys.pairingId] = id
-            it.remove(Keys.lastError)
-            it.remove(Keys.lastNotified)
         }
         return id
     }
@@ -306,11 +332,15 @@ class AppState(private val context: Context) {
         }
     }
 
-    /** Marks [code] as notified; false when it was already, so no second notification goes out. */
-    suspend fun claimNotification(code: String): Boolean {
+    /**
+     * Marks [code] as notified; false when it was already or is too fresh, so
+     * no notification goes out. Asked before [recordError] stores the code,
+     * because the one stored before it counts.
+     */
+    suspend fun claimNotification(code: String, now: Long = System.currentTimeMillis()): Boolean {
         var claim = false
         context.appDataStore.edit {
-            claim = SyncError.shouldNotify(code, it[Keys.lastNotified])
+            claim = SyncError.shouldNotify(code, it[Keys.lastNotified], it[Keys.lastError], it[Keys.lastSuccessAt], now)
             if (claim) it[Keys.lastNotified] = code
         }
         return claim
@@ -386,6 +416,11 @@ class AppState(private val context: Context) {
         context.appDataStore.edit { it[Keys.screenTimeApps] = if (on) 1 else 0 }
     }
 
+    /** The user has dealt with a background hint, or wants it later; see [Status.putOff]. */
+    suspend fun putOff(hint: String) {
+        context.appDataStore.edit { it[Keys.putOff] = it[Keys.putOff].orEmpty() + hint }
+    }
+
     suspend fun recordScreenTimeWanted(wanted: Boolean) {
         context.appDataStore.edit { it[Keys.screenTimeWanted] = if (wanted) 1 else 0 }
     }
@@ -397,13 +432,11 @@ class AppState(private val context: Context) {
 
     /** Forget token, server and sync progress. Data on the server stays. */
     suspend fun clear() {
-        context.appDataStore.edit {
-            val installId = it[Keys.installId]
-            val asked = it[Keys.askedNotifications]
-            it.clear()
-            if (installId != null) it[Keys.installId] = installId
-            if (asked != null) it[Keys.askedNotifications] = asked
-        }
+        context.appDataStore.edit { it.keepOnly(Keys.installId, Keys.askedNotifications) }
         TokenVault.deleteKey()
+    }
+
+    private fun MutablePreferences.keepOnly(vararg keys: Preferences.Key<*>) {
+        for (key in asMap().keys - keys.toSet()) remove(key)
     }
 }

@@ -484,8 +484,8 @@ class SyncEngine(
             val old = !ctx.history && start < clock().minus(REACH_WITHOUT_HISTORY)
             val session = try {
                 source.read(kind, start, start.plus(Duration.ofDays(1)), null).records.firstOrNull { it.wire.id == id }
-            } catch (e: SecurityException) {
-                if (old) null else throw e
+            } catch (e: SourceFailed) {
+                if (old && e.error is SecurityException) null else throw e
             }
             when {
                 session == null && old -> {

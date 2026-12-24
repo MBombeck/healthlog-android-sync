@@ -1,0 +1,1 @@
+The app now names your server and asks which data to send before it reads anything. The first import keeps going when you close the app and can be paused. When a sync is held up, the app tells you why and what helps.

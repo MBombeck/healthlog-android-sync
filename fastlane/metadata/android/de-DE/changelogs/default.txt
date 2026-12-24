@@ -1,0 +1,1 @@
+Die App nennt jetzt deinen Server und fragt, welche Daten sie schicken soll, bevor sie etwas liest. Die erste Übertragung läuft weiter, wenn du die App schließt, und lässt sich anhalten. Hakt es, sagt dir die App warum und was hilft.

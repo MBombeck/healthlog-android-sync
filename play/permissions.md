@@ -1,6 +1,6 @@
 # Permissions of the Google Play build
 
-What the bundle for Google Play asks for, and why. The texts are for the health apps declaration in the Play Console: HealthLog Sync brings the user's own readings into the personal health record they run themselves (HealthLog), and each type has a visible use there.
+What the bundle for Google Play asks for, and why. The texts are for the health apps declaration in the Play Console: HealthLog Sync brings the user's own readings into the health tracker they host themselves (HealthLog), and each type has a visible use there.
 
 `PlayBuildTest` compares this list with the merged manifest. A permission that is in one and not in the other fails the build.
 

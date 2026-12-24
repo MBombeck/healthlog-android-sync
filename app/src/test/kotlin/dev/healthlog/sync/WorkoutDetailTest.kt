@@ -7,6 +7,7 @@ import androidx.health.connect.client.records.ExerciseRouteResult
 import androidx.health.connect.client.records.ExerciseSegment
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
+import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.response.ReadRecordsResponse
@@ -107,6 +108,22 @@ class WorkoutDetailTest {
         val session = SourceRecord(RecordEncoder.encode(exercise, run())!!)
         assertEquals(session, HealthConnectSource(empty).workoutDetail(session))
         assertEquals(listOf("aggregate", "readRecords"), asked)
+    }
+
+    @Test
+    fun `a heart-rate record that cannot be read costs the workout its curve and nothing else, a spent quota ends the run`() = runTest {
+        val sums = AggregationResult::class.java.constructors.first { it.parameterCount == 3 }
+            .newInstance(mapOf(StepsRecord.COUNT_TOTAL.metricKey to 900L), emptyMap<String, Double>(), emptySet<Any>())
+        fun client(failure: Exception) = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(HealthConnectClient::class.java)) { _, method, _ ->
+            if (method.name == "aggregate") sums else throw failure
+        } as HealthConnectClient
+        val session = SourceRecord(RecordEncoder.encode(exercise, run())!!)
+        val full = HealthConnectSource(client(IllegalArgumentException("bpm must not be less than 1"))).workoutDetail(session)
+        assertEquals(900L, full.wire.totals!!.steps)
+        assertNull(full.wire.samples)
+
+        val spent = IllegalStateException("API call quota exceeded")
+        assertEquals(spent, runCatching { HealthConnectSource(client(spent)).workoutDetail(session) }.exceptionOrNull())
     }
 
     @Test

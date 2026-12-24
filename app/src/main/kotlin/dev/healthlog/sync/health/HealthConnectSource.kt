@@ -31,6 +31,7 @@ import androidx.health.connect.client.units.Volume
 import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.api.WireSample
 import dev.healthlog.sync.api.WireWorkoutTotals
+import kotlinx.coroutines.CancellationException
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -153,12 +154,8 @@ class HealthConnectSource(
             heartRateAvg = sum(HeartRateRecord.BPM_AVG)?.toDouble(),
             heartRateMax = sum(HeartRateRecord.BPM_MAX)?.toDouble(),
         )
-        val curve = try {
-            if (HeartRateRecord::class in leftOut) emptyList() else heartRateCurve(range, start, end)
-        } catch (e: SecurityException) {
-            emptyList()
-        }
-        val samples = RecordEncoder.thin(curve, RecordEncoder.MAX_WORKOUT_POINTS)
+        val curve = if (HeartRateRecord::class in leftOut) null else ifReadable { heartRateCurve(range, start, end) }
+        val samples = RecordEncoder.thin(curve.orEmpty(), RecordEncoder.MAX_WORKOUT_POINTS)
         return session.copy(
             wire = w.copy(totals = totals.takeUnless { it == WireWorkoutTotals() }, samples = samples.takeIf { it.isNotEmpty() }),
             samples = session.samples + samples.size,
@@ -174,17 +171,23 @@ class HealthConnectSource(
     private suspend fun workoutSums(range: TimeRangeFilter): List<AggregationResult> {
         val metrics = WORKOUT_METRICS.filterKeys { it !in leftOut }.values
         if (metrics.isEmpty()) return emptyList()
-        return try {
-            listOf(client.aggregate(AggregateRequest(metrics.flatten().toSet(), range)))
-        } catch (e: SecurityException) {
-            metrics.mapNotNull { one ->
-                try {
-                    client.aggregate(AggregateRequest(one, range))
-                } catch (e: SecurityException) {
-                    null
-                }
-            }
-        }
+        return ifReadable { listOf(client.aggregate(AggregateRequest(metrics.flatten().toSet(), range))) }
+            ?: metrics.mapNotNull { one -> ifReadable { client.aggregate(AggregateRequest(one, range)) } }
+    }
+
+    /**
+     * [read], or null when Health Connect refuses it or cannot read what is
+     * there: a workout goes out without that part of its detail, not at all
+     * for one broken record of another type. A spent quota or a Health Connect
+     * that does not answer is passed on.
+     */
+    private suspend fun <T> ifReadable(read: suspend () -> T): T? = try {
+        read()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (HealthConnectErrors.classify(e) != null) throw e
+        null
     }
 
     /** Every heart-rate sample inside the session, in time order. */

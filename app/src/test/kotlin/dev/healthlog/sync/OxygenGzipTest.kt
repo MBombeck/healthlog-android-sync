@@ -1,5 +1,6 @@
 package dev.healthlog.sync
 
+import dev.healthlog.sync.api.ApiException
 import dev.healthlog.sync.api.BatchRequest
 import dev.healthlog.sync.api.HealthLogApi
 import dev.healthlog.sync.api.Phase
@@ -13,6 +14,7 @@ import dev.healthlog.sync.health.RecordKinds
 import dev.healthlog.sync.health.RecordsPage
 import dev.healthlog.sync.health.SourceRecord
 import dev.healthlog.sync.sync.Batch
+import dev.healthlog.sync.sync.Compression
 import dev.healthlog.sync.sync.InMemorySyncStore
 import dev.healthlog.sync.sync.SyncEngine
 import kotlinx.coroutines.test.runTest
@@ -108,23 +110,29 @@ class OxygenGzipTest {
     }
 
     @Test
-    fun `a compressed batch that something on the way spoils goes once more as it is`() = runTest {
-        val web = MockWebServer().apply { start() }
-        try {
-            for (code in listOf(400, 415)) {
-                web.enqueue(MockResponse().setResponseCode(code))
-                web.enqueue(MockResponse().setBody("""{"data":{"accepted":3,"results":[]},"error":null}"""))
-                assertEquals(3, HealthLogApi().batch(web.url("/"), "t", BatchRequest(phase = Phase.LIVE), gzip = true).accepted)
-                assertEquals("gzip", web.takeRequest().getHeader("Content-Encoding"))
-                assertNull(web.takeRequest().getHeader("Content-Encoding"))
-            }
-            // Any other refusal is about what is in it.
-            web.enqueue(MockResponse().setResponseCode(422))
-            assertTrue(runCatching { HealthLogApi().batch(web.url("/"), "t", BatchRequest(phase = Phase.LIVE), gzip = true) }.isFailure)
-            assertEquals(5, web.requestCount)
-        } finally {
-            web.shutdown()
+    fun `a compressed batch that something on the way spoils goes once more as it is, and so do the rest`() = runTest {
+        for (code in listOf(400, 415)) {
+            val asked = mutableListOf<Boolean>()
+            val compression = Compression(on = true)
+            repeat(3) { compression.send { gzip -> asked += gzip; if (gzip) throw ApiException.Failed(code, null) } }
+            assertEquals(listOf(true, false, false, false), asked)
         }
+    }
+
+    @Test
+    fun `a refusal that is about the batch itself leaves the others compressed`() = runTest {
+        val asked = mutableListOf<Boolean>()
+        val compression = Compression(on = true)
+        suspend fun refused(code: Int) = runCatching { compression.send { gzip -> asked += gzip; throw ApiException.Failed(code, null) } }.isFailure
+        assertTrue(refused(422))
+        assertEquals(listOf(true), asked)
+        assertTrue(refused(400))
+        compression.send { asked += it }
+        assertEquals(listOf(true, true, false, true), asked)
+
+        asked.clear()
+        Compression(on = false).send { asked += it }
+        assertEquals(listOf(false), asked)
     }
 
     @Test

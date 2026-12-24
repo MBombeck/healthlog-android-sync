@@ -91,27 +91,18 @@ class HealthLogApi(
      * [gzip] compresses the body, for a server that lists the `gzip`
      * capability; heart-rate JSON shrinks about tenfold. The idempotency key
      * is the hash of the JSON either way, so a retry hits the same answer.
-     * When a proxy on the way spoils the compressed body, it goes once more
-     * as it is.
      */
     suspend fun batch(server: HttpUrl, token: String, request: BatchRequest, gzip: Boolean = false): BatchResponse {
         val body = encodeBatch(request)
-        val plain = Request.Builder()
+        val call = Request.Builder()
             .url(server.resolve(BATCH)!!)
             .header("Authorization", "Bearer $token")
             .header("Idempotency-Key", idempotencyKey(body))
-            .post(body.toRequestBody(JSON))
-            .build()
-        val parse = { text: String -> data(BatchResponse.serializer(), text) ?: BatchResponse() }
-        if (gzip) {
-            val packed = plain.newBuilder().header("Content-Encoding", "gzip").post(gzipped(body).toRequestBody(JSON)).build()
-            try {
-                return execute(packed, parse)
-            } catch (e: ApiException.Failed) {
-                if (e.code != 400 && e.code != 415) throw e
+            .apply {
+                if (gzip) header("Content-Encoding", "gzip").post(gzipped(body).toRequestBody(JSON)) else post(body.toRequestBody(JSON))
             }
-        }
-        return execute(plain, parse)
+            .build()
+        return execute(call) { data(BatchResponse.serializer(), it) ?: BatchResponse() }
     }
 
     private suspend fun <T> execute(request: Request, parse: (String) -> T): T = withContext(Dispatchers.IO) {

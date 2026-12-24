@@ -46,6 +46,9 @@ class WorkoutFollowTest {
 
         /** A read that starts before this is refused, which is the other way Health Connect has. */
         var refusedBefore: Instant = Instant.EPOCH
+
+        /** What reading the detail of one workout does to the clock. */
+        var onDetail: () -> Unit = {}
         val lookedAt = mutableListOf<String>()
 
         fun add(id: String, start: Instant, withTrack: Boolean = false) {
@@ -76,6 +79,7 @@ class WorkoutFollowTest {
         override suspend fun hourlyHeartRate(start: Instant, end: Instant) = emptyList<WireAggregate>()
         override suspend fun workoutDetail(session: SourceRecord): SourceRecord {
             lookedAt += session.wire.id
+            onDetail()
             return energy?.let { session.copy(wire = session.wire.copy(totals = WireWorkoutTotals(energyKcal = it))) } ?: session
         }
     }
@@ -325,6 +329,19 @@ class WorkoutFollowTest {
         assertTrue(runCatching { run(watch, store) }.exceptionOrNull() is SecurityException)
         watch.refusedBefore = Instant.EPOCH
         assertEquals(track, run(watch, store).single().route)
+    }
+
+    @Test
+    fun `a history full of workouts ends soon after the time is up`() = runTest {
+        val watch = Watch().apply {
+            repeat(3 * 365) { add("w$it", now.minus(Duration.ofHours(24L * it + 3))) }
+            changed.clear()
+            onDetail = { now = now.plusMillis(500) }
+        }
+        val deadline = now.plusSeconds(120)
+        val result = SyncEngine(watch, InMemorySyncStore(), { null }, { now }, ZoneOffset.UTC).run(listOf(exercise), server, deadline)
+        assertTrue(result.backfillPending)
+        assertTrue("$now", now < deadline.plusSeconds(20))
     }
 
     @Test

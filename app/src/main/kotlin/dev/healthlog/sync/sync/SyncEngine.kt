@@ -875,11 +875,14 @@ class SyncEngine(
     }
 
     /**
-     * The longest window of [kind] in days. Hourly means are read in one go, with
-     * no stop in between: half a year of heart rate is as many hours as Health
-     * Connect sums up in one answer, and oxygen comes reading by reading.
+     * The longest window of [kind] in days. What is read in one go, with no
+     * look at the deadline in between, has to stay short. Of the hourly means,
+     * half a year of heart rate is as many hours as Health Connect sums up in
+     * one answer, and oxygen comes reading by reading. Each workout of a page
+     * is two more reads.
      */
     private fun longest(kind: RecordKind, hourly: Boolean): Long = when {
+        kind.name == RecordEncoder.EXERCISE -> 31
         !hourly -> 364
         kind.isHeartRate -> 182
         else -> 31

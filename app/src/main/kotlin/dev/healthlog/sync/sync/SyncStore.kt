@@ -125,7 +125,8 @@ class InMemorySyncStore : SyncStore {
 /**
  * For a file that does not parse any more, after a full disk for instance.
  * Without it every read of the file fails, and the app with it, until the user
- * clears its data. Starting over costs an import, or connecting again.
+ * clears its data. Starting over costs an import. The file with the pairing
+ * has a handler of its own, [dev.healthlog.sync.connectAgain].
  */
 internal val startOver = ReplaceFileCorruptionHandler<Preferences> { emptyPreferences() }
 

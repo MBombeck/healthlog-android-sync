@@ -1,11 +1,13 @@
 package dev.healthlog.sync
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -19,7 +21,6 @@ import dev.healthlog.sync.sync.RunEntry
 import dev.healthlog.sync.sync.RunLog
 import dev.healthlog.sync.sync.SourceSeen
 import dev.healthlog.sync.sync.Tally
-import dev.healthlog.sync.sync.startOver
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -217,7 +218,15 @@ object SyncError {
     fun untold(missing: Set<String>, told: Set<String>): Set<String> = missing - told
 }
 
-private val Context.appDataStore by preferencesDataStore(name = "app", corruptionHandler = startOver)
+private val LAST_ERROR = stringPreferencesKey("last_error")
+
+/**
+ * For the file with the pairing when it does not parse any more: the pairing
+ * is gone, and the user is asked to connect again as after [AppState.dropOrphanedPairing].
+ */
+internal val connectAgain = ReplaceFileCorruptionHandler<Preferences> { preferencesOf(LAST_ERROR to SyncError.RESTORED) }
+
+private val Context.appDataStore by preferencesDataStore(name = "app", corruptionHandler = connectAgain)
 
 /** Pairing, install id and the last run's outcome. */
 class AppState(private val context: Context) {
@@ -226,7 +235,7 @@ class AppState(private val context: Context) {
         val sealedToken = stringPreferencesKey("token")
         val installId = stringPreferencesKey("install_id")
         val lastSuccessAt = longPreferencesKey("last_success_at")
-        val lastError = stringPreferencesKey("last_error")
+        val lastError = LAST_ERROR
         val lastSent = intPreferencesKey("last_sent")
         val backfillPending = intPreferencesKey("backfill_pending")
         val lastDropped = intPreferencesKey("last_dropped")

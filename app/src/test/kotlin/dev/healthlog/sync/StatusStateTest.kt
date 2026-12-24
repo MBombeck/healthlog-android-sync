@@ -250,4 +250,17 @@ class StatusStateTest {
             file.delete()
         }
     }
+
+    @Test
+    fun `when the file with the pairing no longer parses the app asks to connect again`() = runBlocking {
+        val file = File.createTempFile("spoiled", ".preferences_pb").apply { writeBytes(ByteArray(64) { 0x7f }) }
+        val scope = CoroutineScope(Job())
+        try {
+            val left = PreferenceDataStoreFactory.create(connectAgain, scope = scope) { file }.data.first()
+            assertEquals(mapOf("last_error" to SyncError.RESTORED), left.asMap().mapKeys { it.key.name })
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
 }

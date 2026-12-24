@@ -109,9 +109,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val app = applicationContext as SyncApp
         val state = app.appState
         val trigger = inputData.getString(KEY_TRIGGER) ?: TRIGGER_PERIODIC
-        if (state.dropOrphanedPairing()) {
-            cancelAll(applicationContext)
-            return fail(state, null, SyncError.RESTORED, Result.success())
+        // The second is a pairing lost with a damaged file: no run has said so yet.
+        if (state.dropOrphanedPairing() || state.lastError() == SyncError.RESTORED) {
+            // Said first: this run is one of those that are cancelled.
+            return fail(state, null, SyncError.RESTORED, Result.success()).also { cancelAll(applicationContext) }
         }
         val pairing = state.pairing()
             // Paired, but the keystore does not open the token just now.

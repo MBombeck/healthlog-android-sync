@@ -687,6 +687,33 @@ class SyncEngineTest {
         assertEquals(listOf("2026-11-28"), server.batches.flatMap { it.aggregates }.map { it.day })
         assertEquals(1, source.calls.count { it.startsWith("daily:") })
         assertEquals("s4", store.load("StepsRecord").changesToken)
+        assertTrue(store.load("StepsRecord").daysToCount.isEmpty())
+    }
+
+    @Test
+    fun `a long change log of a summed type goes on where Health Connect stopped answering, and no day is lost`() = runTest {
+        val source = FakeSource()
+        val store = InMemorySyncStore()
+        store.save("StepsRecord", TypeState(changesToken = "s0", lastSyncedAt = now.toEpochMilli(), backfillDone = true))
+        fun page(i: Int) = ChangesPage(listOf(rec("s$i", now.minus(Duration.ofDays(2L * i)), steps)), emptyList(), "s$i", hasMore = i < 4)
+        source.changes["StepsRecord"] = ArrayDeque((1..4).map(::page))
+        source.fail = { if (it == "changes:StepsRecord:s2") IllegalStateException("API call quota exceeded") else null }
+        val server = Server()
+        assertTrue(runCatching { engine(source, store, server).run(listOf(steps), StateResponse(), far) }.isFailure)
+        assertEquals("s2", store.load("StepsRecord").changesToken)
+        assertTrue(server.batches.isEmpty())
+
+        // Spent again when the days are counted: still nothing is read twice but the last page.
+        source.fail = { if (it.startsWith("daily:")) IllegalStateException("API call quota exceeded") else null }
+        assertTrue(runCatching { engine(source, store, server).run(listOf(steps), StateResponse(), far) }.isFailure)
+        assertEquals("s3", store.load("StepsRecord").changesToken)
+
+        source.fail = { null }
+        source.changes["StepsRecord"] = ArrayDeque(listOf(page(4)))
+        engine(source, store, server).run(listOf(steps), StateResponse(), far)
+        assertEquals(listOf("2026-11-20", "2026-11-22", "2026-11-24", "2026-11-26"), server.batches.flatMap { it.aggregates }.map { it.day })
+        assertEquals("s4", store.load("StepsRecord").changesToken)
+        assertTrue(store.load("StepsRecord").daysToCount.isEmpty())
     }
 
     @Test

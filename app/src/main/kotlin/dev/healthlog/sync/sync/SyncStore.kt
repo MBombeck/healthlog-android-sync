@@ -21,7 +21,7 @@ import kotlinx.serialization.Serializable
  *
  * The change token moves only after the server answered 2xx for everything
  * read with the previous one. The backfill walks backwards from [backfillCursor]
- * to [backfillFloor] in weekly windows; [backfillPageToken] resumes a window
+ * to [backfillFloor] in windows; [backfillPageToken] resumes a window
  * that a run left half done. [backfillSent] counts what the backfill handed
  * to the server, for the progress list of the first import.
  *
@@ -61,6 +61,8 @@ data class TypeState(
     val modifiedSince: Long? = null,
     val missingBelow: Long? = null,
     val ownFrom: Long? = null,
+    /** Summed types only: the local days, `YYYY-MM-DD`, the change log touched up to [changesToken] and that are still to be counted. */
+    val daysToCount: Set<String> = emptySet(),
     /** Workouts only ([SyncEngine.WORKOUT_FOLLOW_STATE]): the sessions sent lately, by id. */
     val sessions: Map<String, SentSession> = emptyMap(),
     /** Workouts only: the sessions whose GPS track is still to come, by id, with their start. */

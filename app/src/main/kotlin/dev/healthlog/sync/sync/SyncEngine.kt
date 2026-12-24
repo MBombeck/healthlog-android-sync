@@ -57,7 +57,9 @@ data class RunResult(
  *    so nothing written during the backfill is missed.
  * 2. The change log is drained page by page. The types share batches, and a
  *    new token is stored only after the server accepted what was read before
- *    it. An expired token (unused for 30 days) is replaced by a fresh one, and
+ *    it. A summed type sends nothing until its log is read, so between its
+ *    pages the token is stored with the days to count ([TypeState.daysToCount]).
+ *    An expired token (unused for 30 days) is replaced by a fresh one, and
  *    the history is read again as in step 3, sending what was written since
  *    the last good sync.
  * 3. The history is read newest first in windows, the first one the server's
@@ -575,7 +577,7 @@ class SyncEngine(
     private suspend fun drainChanges(kind: RecordKind, ctx: Ctx): Boolean {
         var st = store.load(kind.name)
         var token = st.changesToken ?: return true
-        val days = mutableSetOf<LocalDate>()
+        val days = st.daysToCount.mapTo(mutableSetOf(), LocalDate::parse)
         while (true) {
             val page = source.changes(kind, token)
             val now = clock()
@@ -595,6 +597,8 @@ class SyncEngine(
                     changesToken = source.changesToken(kind),
                     lastSyncedAt = now.toEpochMilli(),
                     modifiedSince = since,
+                    // Reading the history counts every day again.
+                    daysToCount = emptySet(),
                 )
                 store.save(kind.name, if (since == null) open.uncounted() else open)
                 return true
@@ -613,6 +617,7 @@ class SyncEngine(
             st = st.copy(
                 changesToken = page.nextToken,
                 lastSyncedAt = if (page.hasMore) st.lastSyncedAt else now.toEpochMilli(),
+                daysToCount = days.mapTo(mutableSetOf(), LocalDate::toString),
             )
             token = page.nextToken
             val read = st
@@ -624,14 +629,17 @@ class SyncEngine(
             }
             // A long change log (weeks without a run) must not run into
             // WorkManager's ten minutes. The next run carries on from here.
-            if (page.hasMore && clock() < ctx.deadline) continue
+            if (page.hasMore && clock() < ctx.deadline) {
+                if (kind.summed) store.save(kind.name, read)
+                continue
+            }
             // The pages of a long log mostly touch the same days, so a summed
-            // type is counted once, at the end, and its token waits for that.
+            // type is counted once, at the end.
             if (kind.summed) {
                 for (run in contiguousRuns(days)) {
                     dayTotals(kind, ctx, run.first(), run.last(), clearFrom = run.first()).forEach { ctx.batcher.add(it) }
                 }
-                ctx.batcher.afterSent { store.save(kind.name, read) }
+                ctx.batcher.afterSent { store.save(kind.name, read.copy(daysToCount = emptySet())) }
             }
             return !page.hasMore
         }

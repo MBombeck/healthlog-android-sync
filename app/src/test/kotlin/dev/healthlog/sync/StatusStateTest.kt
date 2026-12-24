@@ -181,6 +181,15 @@ class StatusStateTest {
     }
 
     @Test
+    fun `an import with a type that could not be read is not done`() = runBlocking {
+        state.recordImportTypes(state.pairingId(), setOf("WeightRecord", "StepsRecord"))
+        state.recordSuccess(at = 1_000, sent = 10, backfillPending = false, backfillDone = 1, backfillTotal = 2)
+        assertTrue(state.status.first().backfillPending)
+        state.recordSuccess(at = 2_000, sent = 10, backfillPending = false, backfillDone = 2, backfillTotal = 2)
+        assertFalse(state.status.first().backfillPending)
+    }
+
+    @Test
     fun `a problem met while notifications are off is said once they are on`() = runBlocking {
         val pairing = state.pairingId()
         assertFalse(state.recordError(SyncError.UNAUTHORIZED, pairing, heard = false))

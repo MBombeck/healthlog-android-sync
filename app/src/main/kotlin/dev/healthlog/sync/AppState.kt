@@ -415,7 +415,8 @@ class AppState(private val context: Context) {
             if (backfillTotal > 0) {
                 it[Keys.backfillDone] = backfillDone
                 it[Keys.backfillTotal] = backfillTotal
-                it[Keys.backfillPending] = if (backfillPending) 1 else 0
+                // A type Health Connect could not read has its history still to come.
+                it[Keys.backfillPending] = if (backfillPending || backfillDone < backfillTotal) 1 else 0
             }
             it[Keys.lastSuccessAt] = at
             it[Keys.lastSent] = sent

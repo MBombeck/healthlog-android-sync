@@ -36,6 +36,16 @@ class PacerTest {
     }
 
     @Test
+    fun `a clock set back by an hour does not hold the run up for an hour`() = runTest {
+        var slept = 0L
+        val pacer = Pacer(60, { now }) { slept += it }
+        pacer.send { }
+        now -= 3_600_000
+        pacer.send { }
+        assertTrue("$slept", slept <= 2_000)
+    }
+
+    @Test
     fun `a short wait the server asks for is waited out, with the same request`() = runTest {
         var tries = 0
         val start = now

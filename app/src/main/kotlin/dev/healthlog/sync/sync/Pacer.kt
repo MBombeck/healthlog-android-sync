@@ -25,7 +25,8 @@ class Pacer(
 
     suspend fun <T> send(request: suspend () -> T): T {
         while (true) {
-            val wait = lastSent + spacing - clock()
+            // Never longer than that, also when the phone's clock was set back.
+            val wait = minOf(lastSent + spacing - clock(), spacing)
             if (wait > 0) sleep(wait)
             lastSent = clock()
             try {

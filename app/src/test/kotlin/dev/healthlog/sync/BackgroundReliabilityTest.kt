@@ -168,18 +168,26 @@ class BackgroundReliabilityTest {
     }
 
     @Test
-    fun `a first import goes into the foreground when the user started it or watches it`() {
+    fun `a first import goes into the foreground when Android lets it, and not while it is paused`() {
         val manual = SyncWorker.TRIGGER_MANUAL
         val cont = SyncWorker.TRIGGER_CONTINUE
         val periodic = SyncWorker.TRIGGER_PERIODIC
-        assertTrue(SyncWorker.foregroundWanted(manual, backfillPending = true, appInFront = false))
+        fun wanted(trigger: String, pending: Boolean = true, front: Boolean = false, unrestricted: Boolean = false, held: Boolean = false) =
+            SyncWorker.foregroundWanted(trigger, pending, front, unrestricted, held)
+
+        assertTrue(wanted(manual))
         // Started by itself after pairing or by the previous slice, with the app open.
-        assertTrue(SyncWorker.foregroundWanted(cont, backfillPending = true, appInFront = true))
-        assertTrue(SyncWorker.foregroundWanted(periodic, backfillPending = true, appInFront = true))
-        // In the background Android refuses the service anyway.
-        assertFalse(SyncWorker.foregroundWanted(cont, backfillPending = true, appInFront = false))
+        assertTrue(wanted(cont, front = true))
+        assertTrue(wanted(periodic, front = true))
+        // In the background Android refuses the service, except with the battery exemption.
+        assertFalse(wanted(cont))
+        assertFalse(wanted(periodic))
+        assertTrue(wanted(cont, unrestricted = true))
+        assertTrue(wanted(periodic, unrestricted = true))
+        // The user has paused it, or Android's six hours for the day are used up.
+        for (trigger in listOf(manual, cont, periodic)) assertFalse(wanted(trigger, front = true, unrestricted = true, held = true))
         // Once the history is in, every run is short.
-        assertFalse(SyncWorker.foregroundWanted(manual, backfillPending = false, appInFront = true))
+        assertFalse(wanted(manual, pending = false, front = true, unrestricted = true))
     }
 
     @Test

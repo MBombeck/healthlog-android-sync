@@ -7,6 +7,7 @@ What changed for someone who uses the app. The notes for 0.5.1 and older are on 
 - When you pause the first import, the app says so at once, and what goes on meanwhile.
 - With HealthLog 1.51.0, a phone that knows only part of a day or a meal, a new one for instance, no longer replaces what a fuller phone has sent.
 - With HealthLog 1.51.0, a day you emptied in Health Connect loses its total in HealthLog too, for steps, distance and energy as already for water.
+- With HealthLog 1.51.0, an entry its database refuses costs only that entry, and the app no longer sends it again for nothing. The start screen and the history say how many entries were not saved.
 
 ## 0.6.0 (not released yet)
 

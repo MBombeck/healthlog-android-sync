@@ -229,8 +229,42 @@ class SyncWorkerTest {
         val (result, sent) = runWithAWeight(attempt = 2, failed, failed)
         assertEquals(Result.success(), result)
         assertEquals("next", token())
+        assertEquals("the screen says so", 1, state.status.first().lastDropped)
         // The first of each run is the same batch, the second asks anew each time.
         assertEquals(4, (keys + sent).toSet().size)
+    }
+
+    @Test
+    fun `a reading the server's database refuses is sent once, passed over and named`() = runBlocking {
+        // One round, so the run ends with this batch.
+        state.holdImport()
+        val (result, keys) = runWithAWeight(attempt = 0, """"status":"skipped","reason":"unwritable"""")
+        assertEquals(Result.success(), result)
+        assertEquals(1, keys.size)
+        assertEquals("next", token())
+        val status = state.status.first()
+        assertEquals(1, status.lastDropped)
+        assertEquals(mapOf("unwritable" to 1L), status.runs.first().skipped)
+    }
+
+    @Test
+    fun `a batch that met a busy database goes out again as it was`() = runBlocking {
+        // One round, so the run ends with this batch.
+        state.holdImport()
+        app.healthConnect = { healthConnect(listOf(UpsertionChange(weight))) }
+        val keys = listOf(
+            MockResponse().setResponseCode(503),
+            MockResponse().setBody("""{"data":{"results":[{"kind":"record","index":0,"status":"inserted"}]},"error":null}"""),
+        ).map { answer ->
+            serverAnswers()
+            server.enqueue(answer)
+            val before = server.requestCount
+            worker(SyncWorker.TRIGGER_PERIODIC).doWork()
+            List(server.requestCount - before) { server.takeRequest(10, TimeUnit.SECONDS)!! }.mapNotNull { it.getHeader("Idempotency-Key") }.single()
+        }
+        assertEquals(keys[0], keys[1])
+        assertEquals("next", token())
+        assertEquals(0, state.status.first().lastDropped)
     }
 
     @Test

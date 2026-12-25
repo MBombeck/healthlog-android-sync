@@ -287,7 +287,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 answered = result.answered,
                 sources = result.sources,
                 firstImport = firstImport,
-                dropped = result.dropped,
+                dropped = result.dropped + SkipGroup.notSaved(result.answered.skipped).toInt(),
                 backfillDone = kinds.count { store.load(it.name).backfillDone },
                 backfillTotal = kinds.size,
             )

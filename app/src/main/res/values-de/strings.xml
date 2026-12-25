@@ -204,6 +204,7 @@
     <string name="skip_switched_off">%1$s in HealthLog ausgeschaltet</string>
     <string name="skip_direct_integration">%1$s über direkte Anbindung</string>
     <string name="skip_not_usable">%1$s nicht verwertbar</string>
+    <string name="skip_not_saved">%1$s vom Server nicht gespeichert</string>
     <string name="skip_other">%1$s sonstige</string>
 
     <!-- Health Connect data types -->

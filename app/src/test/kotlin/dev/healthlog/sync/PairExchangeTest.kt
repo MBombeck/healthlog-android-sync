@@ -1,6 +1,8 @@
 package dev.healthlog.sync
 
 import android.os.Looper
+import androidx.work.Configuration
+import androidx.work.WorkManager
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
@@ -11,6 +13,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -23,6 +26,11 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [34])
 class PairExchangeTest {
     private val app = RuntimeEnvironment.getApplication() as SyncApp
+
+    @Before
+    fun workManager() {
+        if (!WorkManager.isInitialized()) WorkManager.initialize(app, Configuration.Builder().build())
+    }
 
     /** Robolectric has no Android keystore, so sealing the new token fails here as it can on a phone. */
     @Test

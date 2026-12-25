@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
 import dev.healthlog.sync.R
 import dev.healthlog.sync.ui.MainActivity
 import dev.healthlog.sync.ui.errorText
@@ -37,6 +38,10 @@ object Notifier {
         context, 0,
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
         PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun pause(context: Context) = PendingIntent.getBroadcast(
+        context, 0, Intent(context, SyncReceiver::class.java).setAction(SyncReceiver.PAUSE), PendingIntent.FLAG_IMMUTABLE,
     )
 
     fun problem(context: Context, code: String) {
@@ -73,6 +78,7 @@ object Notifier {
             .setContentTitle(context.getString(R.string.notification_progress_title))
             .setContentIntent(openApp(context))
             .setOngoing(true)
+            .addAction(Notification.Action.Builder(null as Icon?, context.getString(R.string.import_pause), pause(context)).build())
             .build()
     }
 }

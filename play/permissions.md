@@ -10,7 +10,7 @@ What the bundle for Google Play asks for, and why. The texts are for the health 
 | `android.permission.ACCESS_NETWORK_STATE` | Waits for a network, or for Wi-Fi when the user chose that, before a sync starts. Comes with WorkManager. |
 | `android.permission.WAKE_LOCK` | Keeps the phone awake while a sync runs. Comes with WorkManager. |
 | `android.permission.RECEIVE_BOOT_COMPLETED` | Schedules the hourly sync again after a restart. Comes with WorkManager. |
-| `android.permission.FOREGROUND_SERVICE` | Lets the first import, which the user starts, go on when the app is closed. |
+| `android.permission.FOREGROUND_SERVICE` | Lets the first import, which begins when the user has connected and chosen the data, go on when the app is closed. The user can pause it in its notification. |
 | `android.permission.FOREGROUND_SERVICE_DATA_SYNC` | The type of that service: it uploads the earlier readings to the user's server. |
 | `android.permission.POST_NOTIFICATIONS` | One notification for a problem only the user can solve, and the progress of the first import. |
 | `android.permission.health.READ_STEPS` | Shown in HealthLog as daily activity with trends. |

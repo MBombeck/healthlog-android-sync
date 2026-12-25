@@ -145,6 +145,7 @@
     <string name="channel_problems">Probleme, die dich brauchen</string>
     <string name="channel_progress">Übertragung läuft</string>
     <string name="notification_progress_title">Deine früheren Daten werden übertragen</string>
+    <string name="import_pause">Anhalten</string>
 
     <!-- GPS-Routen der Trainings, die Health Connect erst nach einer Erlaubnis herausgibt -->
     <string name="routes_title">Trainingsrouten</string>

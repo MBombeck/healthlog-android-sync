@@ -157,6 +157,8 @@
     <string name="channel_problems">Problems that need you</string>
     <string name="channel_progress">Transfer in progress</string>
     <string name="notification_progress_title">Transferring your earlier data</string>
+    <!-- A button in that notification -->
+    <string name="import_pause">Pause</string>
 
     <!-- Screen time, from Android's usage access -->
     <string name="screen_time_title">Screen time</string>

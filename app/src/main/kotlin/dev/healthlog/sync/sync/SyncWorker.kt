@@ -266,6 +266,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 },
                 screenTime = screenTime,
                 sharedRoutes = app.sharedRoutes,
+                ledger = app.sent.of(pairing.id),
             )
             val result = engine.run(
                 kinds, serverState,

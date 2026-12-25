@@ -66,7 +66,7 @@ enum class SkipGroup {
         private val BY_REASON: Map<String, SkipGroup> = buildMap {
             listOf(
                 "same_reading_other_source", "same_instant_exists", "hour_already_raw", "folded_window",
-                "stale", "day_logged_elsewhere", "heavier_flow_same_day",
+                "stale", "lower_than_stored", "would_lose_nutrients", "day_logged_elsewhere", "heavier_flow_same_day",
             ).forEach { put(it, ALREADY_THERE) }
             // A meal removed in HealthLog answers `deleted`.
             listOf("deleted_in_healthlog", "deleted").forEach { put(it, DELETED_IN_HEALTHLOG) }
@@ -75,7 +75,7 @@ enum class SkipGroup {
             listOf(
                 "out_of_range", "malformed", "no_value", "unknown_stage", "unmapped_stage", "out_of_bed",
                 "meal_record", "unknown_nutrient", "unit_mismatch", "value_out_of_range", "time_invalid", "empty",
-                "rejected",
+                "unwritable", "rejected",
             ).forEach { put(it, NOT_USABLE) }
         }
 

@@ -196,7 +196,7 @@
     <string name="privacy_readonly_title">Read only</string>
     <string name="privacy_readonly">The app never writes to Health Connect.</string>
     <string name="privacy_disconnect_title">Disconnecting</string>
-    <string name="privacy_disconnect">Removes token and sync progress from the phone; data on your server you manage in HealthLog.</string>
+    <string name="privacy_disconnect">Removes token, sync progress and the day totals it remembers from the phone; data on your server you manage in HealthLog.</string>
     <string name="privacy_medical_title">Not a medical device</string>
     <string name="privacy_medical">HealthLog Sync does not diagnose, treat, cure, or prevent any medical condition. Please ask a healthcare professional for medical advice, diagnosis or treatment.</string>
     <string name="privacy_contact_title">Questions</string>

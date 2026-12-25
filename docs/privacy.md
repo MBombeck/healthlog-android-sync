@@ -14,7 +14,7 @@ You choose twice: first in the app, by group, then in Health Connect, by type. T
 - **Food and water:** Hydration, and Nutrition: the name of a meal, the kind of meal, and its energy and nutrients.
 - **Cycle and sexual activity:** Menstruation with how heavy it is, Menstrual periods, Spotting, Basal body temperature, Ovulation tests with their result, Cervical mucus, and Sexual activity with whether protection was used.
 
-Each entry goes with its value, its time and time zone, when it was last changed and how it was recorded (by hand or by a device), the app that wrote it, the kind of device that measured it, and that device's maker and model when Health Connect knows them. Sleep, workouts and mindfulness sessions keep the title and note they have in Health Connect. When an entry is deleted in Health Connect, its ID goes to the server, so it can be deleted there too. Some types go out as totals per day or averages per hour instead of single entries.
+Each entry goes with its value, its time and time zone, when it was last changed and how it was recorded (by hand or by a device), the app that wrote it, the kind of device that measured it, and that device's maker and model when Health Connect knows them. Sleep, workouts and mindfulness sessions keep the title and note they have in Health Connect. When an entry is deleted in Health Connect, its ID goes to the server, so it can be deleted there too. Some types go out as totals per day or averages per hour instead of single entries. A total goes with the one the phone sent for that day before, and a meal with the mark the server gave it.
 
 **Workout routes.** The GPS track of a workout (time, latitude, longitude and altitude of each point) goes out only when you allow it in Health Connect, for one workout or for all, and only to a server that says it keeps routes (HealthLog 1.51 or newer, with route storage switched on). The app itself never uses the phone's location.
 
@@ -36,7 +36,7 @@ Data travels over HTTPS. The app's token can only send Health Connect data and r
 
 ## How long it is kept, and how to delete it
 
-On the phone the app keeps no readings. It keeps the connection, what it has sent so far, counts, and which apps write to Health Connect, until you disconnect. The random ID stays until you uninstall the app. GPS tracks you shared are held in memory only, until the server has them.
+On the phone the app keeps the connection, how far it has read, counts, which apps write to Health Connect, and the day totals it sent last (steps or water per day, for instance) with a mark for each meal, so that only this phone can correct them later. It keeps all that until you disconnect. The content of a meal stays only until the server has confirmed it, and single readings are not kept at all. The random ID stays until you uninstall the app. GPS tracks you shared are held in memory only, until the server has them.
 
 On your server the data stays until you delete it there: single entries, or your whole account, in HealthLog. Disconnecting the phone deletes nothing on the server. You can take permissions back in Health Connect at any time, switch groups off in the app, and revoke the connection in HealthLog under Settings.
 

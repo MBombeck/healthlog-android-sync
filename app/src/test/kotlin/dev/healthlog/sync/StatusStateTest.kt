@@ -1,9 +1,16 @@
 package dev.healthlog.sync
 
+import android.app.NotificationManager
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.health.DataGroup
 import dev.healthlog.sync.health.RecordKinds
+import dev.healthlog.sync.sync.Notifier
+import dev.healthlog.sync.sync.startOver
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -15,7 +22,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 
 /** What the status screen reads while a run is going, not only after it ended. */
 @RunWith(RobolectricTestRunner::class)
@@ -169,5 +178,89 @@ class StatusStateTest {
         val after = state.status.first()
         assertEquals(26, after.backfillDone)
         assertFalse(after.backfillPending)
+    }
+
+    @Test
+    fun `an import with a type that could not be read is not done`() = runBlocking {
+        state.recordImportTypes(state.pairingId(), setOf("WeightRecord", "StepsRecord"))
+        state.recordSuccess(at = 1_000, sent = 10, backfillPending = false, backfillDone = 1, backfillTotal = 2)
+        assertTrue(state.status.first().backfillPending)
+        state.recordSuccess(at = 2_000, sent = 10, backfillPending = false, backfillDone = 2, backfillTotal = 2)
+        assertFalse(state.status.first().backfillPending)
+    }
+
+    @Test
+    fun `a problem met while notifications are off is said once they are on`() = runBlocking {
+        val pairing = state.pairingId()
+        assertFalse(state.recordError(SyncError.UNAUTHORIZED, pairing, heard = false))
+        assertEquals(SyncError.UNAUTHORIZED, state.status.first().lastError)
+        assertTrue(state.recordError(SyncError.UNAUTHORIZED, pairing))
+        assertFalse(state.recordError(SyncError.UNAUTHORIZED, pairing))
+    }
+
+    @Test
+    fun `whether a problem can be heard follows the phone's settings`() {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        assertTrue(Notifier.heard(context))
+        shadowOf(manager).setNotificationsEnabled(false)
+        assertFalse(Notifier.heard(context))
+        shadowOf(manager).setNotificationsEnabled(true)
+        assertTrue(Notifier.heard(context))
+    }
+
+    @Test
+    fun `what the user left out by hand is no news, a type the server asks for later is, once it can be heard`() = runBlocking {
+        val leftOut = setOf("BloodGlucoseRecord")
+        assertFalse(state.claimMissingNotice(leftOut))
+        assertFalse(state.claimMissingNotice(leftOut))
+        assertFalse(state.claimMissingNotice(leftOut + "HeightRecord", heard = false))
+        assertTrue(state.claimMissingNotice(leftOut + "HeightRecord"))
+        assertFalse(state.claimMissingNotice(leftOut + "HeightRecord"))
+        // Nothing missing at first is an answer too.
+        state.savePairing("https://new.example.org/", "sealed too")
+        assertFalse(state.claimMissingNotice(emptySet()))
+        assertTrue(state.claimMissingNotice(leftOut))
+    }
+
+    @Test
+    fun `a type that joins after the first import puts the import on again from its first run`() = runBlocking {
+        val pairing = state.pairingId()
+        state.recordImportTypes(pairing, setOf("WeightRecord", "StepsRecord"))
+        state.recordSuccess(at = 1_000, sent = 10, backfillPending = false, backfillDone = 2, backfillTotal = 2)
+        // Fewer types, or the same ones, bring nothing new.
+        state.recordImportTypes(pairing, setOf("WeightRecord"))
+        state.recordImportTypes(pairing, setOf("WeightRecord"))
+        assertFalse(state.status.first().backfillPending)
+
+        state.recordImportTypes(pairing, setOf("WeightRecord", "SleepSessionRecord"))
+        val status = state.status.first()
+        assertTrue(status.backfillPending)
+        assertEquals(1 to 2, status.backfillDone to status.backfillTotal)
+    }
+
+    @Test
+    fun `a stored file that no longer parses starts over instead of failing every read`() = runBlocking {
+        val file = File.createTempFile("spoiled", ".preferences_pb").apply { writeBytes(ByteArray(64) { 0x7f }) }
+        val scope = CoroutineScope(Job())
+        try {
+            assertTrue(PreferenceDataStoreFactory.create(startOver, scope = scope) { file }.data.first().asMap().isEmpty())
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun `when the file with the pairing no longer parses the app asks to connect again`() = runBlocking {
+        val file = File.createTempFile("spoiled", ".preferences_pb").apply { writeBytes(ByteArray(64) { 0x7f }) }
+        val scope = CoroutineScope(Job())
+        try {
+            val left = PreferenceDataStoreFactory.create(connectAgain, scope = scope) { file }.data.first()
+            assertEquals(mapOf("last_error" to SyncError.RESTORED), left.asMap().mapKeys { it.key.name })
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
     }
 }

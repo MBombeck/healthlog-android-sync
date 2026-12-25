@@ -139,7 +139,7 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onRoutes = ::askForRoutes,
-                        onInstallHealthConnect = ::openHealthConnectInStore,
+                        onInstallHealthConnect = ::updateHealthConnect,
                         onPrivacy = { open(Intent(this, PrivacyActivity::class.java)) },
                         onHistory = { open(Intent(this, HistoryActivity::class.java)) },
                         onDisconnect = { lifecycleScope.launch { app.disconnect() } },
@@ -217,8 +217,10 @@ class MainActivity : ComponentActivity() {
     }
 
     /** This app's switch where the phone has the direct jump, else the list. */
-    private fun openUsageAccess() {
-        for (intent in UsageAccess.settingsIntents(this)) {
+    private fun openUsageAccess() = openFirst(UsageAccess.settingsIntents(this))
+
+    private fun openFirst(intents: List<Intent>) {
+        for (intent in intents) {
             try {
                 startActivity(intent)
                 return
@@ -265,14 +267,7 @@ class MainActivity : ComponentActivity() {
         false
     }
 
-    /** Health Connect is installed and updated through the Play Store, as Google documents for a missing or old provider. */
-    private fun openHealthConnectInStore() {
-        try {
-            startActivity(HealthConnectGate.storeIntent(this))
-        } catch (e: ActivityNotFoundException) {
-            open(HealthConnectGate.storeWebIntent())
-        }
-    }
+    private fun updateHealthConnect() = openFirst(HealthConnectGate.updateIntents(this))
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
@@ -336,7 +331,7 @@ class MainActivity : ComponentActivity() {
             )
             if (HealthConnectGate.storeCanFix(readiness) && !storeOffered) {
                 storeOffered = true
-                openHealthConnectInStore()
+                updateHealthConnect()
             }
             return
         }

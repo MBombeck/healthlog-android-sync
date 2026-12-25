@@ -375,6 +375,27 @@ class HistoryRereadTest {
     }
 
     @Test
+    fun `resting energy goes out for every day that has ended, with a new record or without`() = runTest {
+        // A scale that wrote it once, five days ago; the last sync was the day before yesterday.
+        val phone = Phone().apply { records += rec("weighed", daysAgo(5), basal) }
+        val store = InMemorySyncStore().apply {
+            save(basal.name, live.copy(lastSyncedAt = daysAgo(2).toEpochMilli()))
+            save(SyncEngine.HISTORY_STATE, settled)
+        }
+        val server = Server()
+        run(phone, store, server, basal)
+        assertEquals(setOf("2026-11-26", "2026-11-27"), server.totals().keys)
+
+        // Once: the next run of the same day has nothing to add. Nor has a type that needs a record for its total.
+        val again = Server()
+        run(phone, store, again, basal)
+        assertTrue(again.batches.isEmpty())
+        store.save(steps.name, live.copy(lastSyncedAt = daysAgo(2).toEpochMilli()))
+        run(phone, store, again, steps)
+        assertTrue(again.batches.isEmpty())
+    }
+
+    @Test
     fun `without the history permission a day that only looks empty is not cleared`() = runTest {
         val phone = Phone().apply { visibleFrom = daysAgo(30); expired = true }
         val store = InMemorySyncStore().apply {

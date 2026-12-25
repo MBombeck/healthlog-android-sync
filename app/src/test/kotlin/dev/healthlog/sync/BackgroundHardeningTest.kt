@@ -3,12 +3,18 @@ package dev.healthlog.sync
 import androidx.work.ExistingWorkPolicy
 import androidx.work.WorkInfo
 import dev.healthlog.sync.api.ApiException
+import dev.healthlog.sync.api.BatchRequest
 import dev.healthlog.sync.api.BatchResponse
 import dev.healthlog.sync.api.HealthLogApi
 import dev.healthlog.sync.api.ItemResult
+import dev.healthlog.sync.api.Phase
+import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.api.WireRecord
+import dev.healthlog.sync.auth.TokenVault
 import dev.healthlog.sync.health.HealthConnectErrors
 import dev.healthlog.sync.health.HealthConnectFailure
+import dev.healthlog.sync.health.HealthConnectGate
+import dev.healthlog.sync.health.Readiness
 import dev.healthlog.sync.sync.Ask
 import dev.healthlog.sync.sync.Batch
 import dev.healthlog.sync.sync.InMemorySyncStore
@@ -30,9 +36,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.IOException
+import java.security.InvalidKeyException
+import java.security.KeyStoreException
 import java.security.cert.CertificateException
 import java.time.Instant
 import java.util.UUID
+import javax.crypto.AEADBadTagException
 
 class BackgroundHardeningTest {
 
@@ -156,6 +165,10 @@ class BackgroundHardeningTest {
         assertFalse(SyncError.settledByPermissions(SyncError.UNAUTHORIZED, anyTypeGranted = true, backgroundGranted = true))
         assertFalse(SyncError.settledByPermissions(SyncError.OFFLINE, anyTypeGranted = true, backgroundGranted = true))
         assertFalse(SyncError.settledByPermissions(null, anyTypeGranted = true, backgroundGranted = true))
+        // Asked only behind a Health Connect that is ready, so what a run said about it before is over.
+        for (gate in Readiness.entries) HealthConnectGate.errorCode(gate)?.let {
+            assertTrue(it, SyncError.settledByPermissions(it, anyTypeGranted = false, backgroundGranted = false))
+        }
     }
 
     @Test
@@ -224,10 +237,10 @@ class BackgroundHardeningTest {
 
     @Test
     fun `a restored pairing without its key is orphaned, an unanswered keystore decides nothing`() {
-        assertTrue(SyncError.isOrphaned("sealed", keyPresent = false))
-        assertFalse(SyncError.isOrphaned("sealed", keyPresent = true))
-        assertFalse(SyncError.isOrphaned("sealed", keyPresent = null))
-        assertFalse(SyncError.isOrphaned(null, keyPresent = false))
+        assertTrue(SyncError.isOrphaned("sealed", opens = false))
+        assertFalse(SyncError.isOrphaned("sealed", opens = true))
+        assertFalse(SyncError.isOrphaned("sealed", opens = null))
+        assertFalse(SyncError.isOrphaned(null, opens = false))
     }
 
     @Test
@@ -242,9 +255,37 @@ class BackgroundHardeningTest {
 
     @Test
     fun `a 2xx with a status the app does not know holds the token`() {
-        assertTrue(BatchResponse().settled())
-        assertTrue(BatchResponse(2, listOf(ItemResult("record", 0, "inserted"), ItemResult("record", 1, "skipped", "skipped_package"))).settled())
-        assertFalse(BatchResponse(1, listOf(ItemResult("record", 0, "inserted"), ItemResult("record", 1, "retry"))).settled())
+        val two = BatchRequest(Phase.LIVE, records = listOf(WireRecord("a", "WeightRecord"), WireRecord("b", "WeightRecord")))
+        assertTrue(BatchResponse().settled(BatchRequest(Phase.LIVE)))
+        assertTrue(BatchResponse(2, listOf(ItemResult("record", 0, "inserted"), ItemResult("record", 1, "skipped", "skipped_package"))).settled(two))
+        assertFalse(BatchResponse(1, listOf(ItemResult("record", 0, "inserted"), ItemResult("record", 1, "retry"))).settled(two))
+    }
+
+    @Test
+    fun `a 2xx that says nothing about an item holds the token`() {
+        val request = BatchRequest(
+            Phase.LIVE, records = listOf(WireRecord("a", "WeightRecord")), aggregates = listOf(WireAggregate(WireAggregate.STEPS)), deletes = listOf("b"),
+        )
+        val all = listOf(ItemResult("record", 0, "inserted"), ItemResult("aggregate", 0, "updated"), ItemResult("delete", 0, "not_found"))
+        assertTrue(BatchResponse(results = all).settled(request))
+        // An empty body or `data: null`, as from something in front of the server.
+        assertFalse(BatchResponse().settled(request))
+        for (one in all) assertFalse(one.kind, BatchResponse(results = all - one).settled(request))
+    }
+
+    @Test
+    fun `no run ends without a code to show`() {
+        assertEquals(SyncError.HEALTH_CONNECT_BUSY, SyncWorker.reported(IllegalArgumentException("bpm must not be negative"), online = true))
+        assertEquals(SyncError.SERVER_REFUSED, SyncWorker.reported(ApiException.Failed(400, null), online = true))
+        assertEquals(SyncError.UNAUTHORIZED, SyncWorker.reported(ApiException.Unauthorized(), online = true))
+    }
+
+    @Test
+    fun `a token is given up only for what says it never opens again`() {
+        assertTrue(TokenVault.isFinal(AEADBadTagException()))
+        // The keystore is starting, busy or locked: next time it may answer.
+        assertFalse(TokenVault.isFinal(KeyStoreException("not found")))
+        assertFalse(TokenVault.isFinal(InvalidKeyException("Keystore operation failed")))
     }
 
     @Test

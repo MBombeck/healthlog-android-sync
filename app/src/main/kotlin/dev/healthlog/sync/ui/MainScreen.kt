@@ -15,9 +15,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -34,6 +34,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.healthlog.sync.BuildConfig
 import dev.healthlog.sync.R
 import dev.healthlog.sync.Status
@@ -52,6 +53,7 @@ import dev.healthlog.sync.sync.RunLog
 import dev.healthlog.sync.sync.SkipGroup
 import dev.healthlog.sync.sync.TypeProgress
 import dev.healthlog.sync.sync.Work
+import dev.healthlog.sync.ui.theme.Announced
 import dev.healthlog.sync.ui.theme.ButtonPair
 import dev.healthlog.sync.ui.theme.CardTitle
 import dev.healthlog.sync.ui.theme.Field
@@ -70,6 +72,7 @@ import dev.healthlog.sync.ui.theme.SwitchRow
 import dev.healthlog.sync.ui.theme.Tick
 import dev.healthlog.sync.ui.theme.Tone
 import dev.healthlog.sync.ui.theme.ValueRow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -121,18 +124,25 @@ fun MainScreen(
     onPair: (String, String) -> Unit,
     actions: MainActions,
 ) {
-    val current by status.collectAsState(initial = null)
-    val held by permissions.collectAsState()
-    val runs by work.collectAsState(initial = Work())
-    val network by net.collectAsState(initial = Net())
-    val link by pairingLink.collectAsState()
-    val importRows by importProgress.collectAsState(initial = emptyList())
-    val routes by openRoutes.collectAsState(initial = emptyList())
-    val paused by pausedHours.collectAsState()
-    val pairing by attempt.collectAsState()
-    val choice by choosing.collectAsState()
-    val problem by offerProblem.collectAsState()
+    val current by status.collectAsStateWithLifecycle(initialValue = null)
+    val held by permissions.collectAsStateWithLifecycle()
+    val runs by work.collectAsStateWithLifecycle(initialValue = Work())
+    val network by net.collectAsStateWithLifecycle(initialValue = Net())
+    val link by pairingLink.collectAsStateWithLifecycle()
+    val importRows by importProgress.collectAsStateWithLifecycle(initialValue = emptyList())
+    val routes by openRoutes.collectAsStateWithLifecycle(initialValue = emptyList())
+    val paused by pausedHours.collectAsStateWithLifecycle()
+    val pairing by attempt.collectAsStateWithLifecycle()
+    val choice by choosing.collectAsStateWithLifecycle()
+    val problem by offerProblem.collectAsStateWithLifecycle()
     val s = current
+    // The times on the screen are relative, so they move while it is open.
+    val now by produceState(System.currentTimeMillis(), s) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(DateUtils.MINUTE_IN_MILLIS)
+        }
+    }
     val perms = if (s == null) held else held.counted(s)
     when {
         s == null -> Page {}
@@ -155,7 +165,7 @@ fun MainScreen(
         }
         s.paired -> StatusContent(
             s, perms, actions,
-            work = runs, net = network, importRows = importRows, openRoutes = routes.size, pausedHours = paused,
+            work = runs, net = network, importRows = importRows, openRoutes = routes.size, pausedHours = paused, now = now,
             top = { link?.let { LinkRoute(it, replaces = s.server, pairing, onPair, actions.onDropLink) } },
         )
         else -> PairingRoute(s.lastError, link, pairing, onPair, actions)
@@ -287,14 +297,19 @@ fun PairingContent(
             }
         }
         HLCard {
-            Text(stringResource(R.string.pair_manual_title), style = MaterialTheme.typography.titleMedium, color = HL.colors.textPrimary)
+            CardTitle(stringResource(R.string.pair_manual_title))
             Field(
                 value = server,
                 onValueChange = onServer,
                 label = stringResource(R.string.pair_server),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             )
-            Field(value = code, onValueChange = onCode, label = stringResource(R.string.pair_code))
+            Field(
+                value = code,
+                onValueChange = onCode,
+                label = stringResource(R.string.pair_code),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
+            )
             problem?.let { PairProblem(it) }
             PrimaryButton(
                 stringResource(R.string.pair_button),
@@ -306,7 +321,7 @@ fun PairingContent(
 }
 
 @Composable
-private fun PairProblem(p: SyncApp.PairResult) {
+private fun PairProblem(p: SyncApp.PairResult) = Announced {
     when (p) {
         SyncApp.PairResult.Ok -> Unit
         SyncApp.PairResult.InvalidServer ->
@@ -402,8 +417,11 @@ fun StatusContent(
         exempt = perms.batteryUnrestricted,
         bucket = s.standbyBucket,
         restricted = perms.backgroundRestricted,
-        // A pause the status already explains needs no second reason, only lost permissions do.
-        pausedHours = pausedHours.takeIf { standing.calm || standing.accessLost },
+        // A pause the status already explains needs no second reason, only lost
+        // permissions do, and one that ended with a sync since is over.
+        pausedHours = pausedHours.takeIf {
+            (standing.calm || standing.accessLost) && Background.pausedHours(s.lastSuccessAt, lastRunAt = null, now) != null
+        },
         directDialog = BatteryExemption.DIRECT_DIALOG,
         vendor = perms.vendorFix,
         hibernates = perms.hibernates,
@@ -413,7 +431,7 @@ fun StatusContent(
     Page {
         PageHeader(stringResource(R.string.app_name), s.server?.let(::hostOf))
         top()
-        StatusCard(s, standing, actions, now)
+        StatusCard(s, standing, actions, importRows, now)
         background?.let { BackgroundCardView(it, actions) }
         // Only while the first import runs; once every type is in, the list is empty.
         if (s.backfillPending && importRows.isNotEmpty()) ImportCard(importRows)
@@ -436,7 +454,7 @@ fun StatusContent(
 }
 
 @Composable
-private fun StatusCard(s: Status, standing: Standing, actions: MainActions, now: Long) {
+private fun StatusCard(s: Status, standing: Standing, actions: MainActions, importRows: List<TypeProgress>, now: Long) {
     HLCard {
         when (standing) {
             is Standing.Problem -> {
@@ -453,9 +471,9 @@ private fun StatusCard(s: Status, standing: Standing, actions: MainActions, now:
             Standing.WaitsForWifi -> CardTitle(stringResource(R.string.status_waits_wifi), stringResource(R.string.status_waits_wifi_text))
             is Standing.Retries -> CardTitle(
                 stringResource(R.string.status_retry),
-                // Until the next minute the relative time would read "0 minutes ago".
+                // Below a minute the time would read "now", which a next try is not.
                 standing.at?.takeIf { it - now >= DateUtils.MINUTE_IN_MILLIS }?.let {
-                    stringResource(R.string.status_retry_at, DateUtils.getRelativeTimeSpanString(it, now, DateUtils.MINUTE_IN_MILLIS).toString())
+                    stringResource(R.string.status_retry_at, relativeTime(it, now))
                 } ?: stringResource(R.string.error_offline),
             )
             Standing.Idle -> when {
@@ -463,14 +481,16 @@ private fun StatusCard(s: Status, standing: Standing, actions: MainActions, now:
                 s.backfillPending -> CardTitle(stringResource(R.string.status_backfill), stringResource(R.string.status_backfill_text))
                 else -> CardTitle(
                     stringResource(R.string.status_synced),
-                    DateUtils.getRelativeTimeSpanString(s.lastSuccessAt, now, DateUtils.MINUTE_IN_MILLIS).toString(),
+                    relativeTime(s.lastSuccessAt, now),
                 )
             }
         }
         // The total is only known once a run has been through the types, also
         // during the very first one, which has no last success yet.
         if (s.backfillPending && s.backfillTotal > 0) {
-            Progress(s.backfillDone.toFloat() / s.backfillTotal)
+            // By how far back each type has been read: the types take turns, so
+            // most of them are done only at the very end.
+            Progress(if (importRows.isEmpty()) s.backfillDone.toFloat() / s.backfillTotal else importRows.map { it.read }.average().toFloat())
             Text(
                 stringResource(R.string.status_backfill_progress, s.backfillDone, s.backfillTotal),
                 style = MaterialTheme.typography.bodyLarge,
@@ -486,10 +506,7 @@ private fun StatusCard(s: Status, standing: Standing, actions: MainActions, now:
         }
         if (lastSync != null && ageMatters) {
             Text(
-                stringResource(
-                    R.string.status_last_sync,
-                    DateUtils.getRelativeTimeSpanString(lastSync, now, DateUtils.MINUTE_IN_MILLIS).toString(),
-                ),
+                stringResource(R.string.status_last_sync, relativeTime(lastSync, now)),
                 style = MaterialTheme.typography.bodyLarge,
                 color = HL.colors.textSecondary,
             )
@@ -498,10 +515,7 @@ private fun StatusCard(s: Status, standing: Standing, actions: MainActions, now:
         val lastData = s.lastDataAt
         if (standing == Standing.Idle && !s.backfillPending && s.lastSent == 0 && lastData != null) {
             Text(
-                stringResource(
-                    R.string.status_last_data,
-                    DateUtils.getRelativeTimeSpanString(lastData, now, DateUtils.MINUTE_IN_MILLIS).toString(),
-                ),
+                stringResource(R.string.status_last_data, relativeTime(lastData, now)),
                 style = MaterialTheme.typography.bodyLarge,
                 color = HL.colors.textSecondary,
             )
@@ -512,7 +526,7 @@ private fun StatusCard(s: Status, standing: Standing, actions: MainActions, now:
                     stringResource(
                         R.string.status_source_quiet,
                         appLabel(pkg),
-                        DateUtils.getRelativeTimeSpanString(at, now, DateUtils.DAY_IN_MILLIS).toString(),
+                        relativeTime(at, now, DateUtils.DAY_IN_MILLIS),
                     ),
                     style = MaterialTheme.typography.bodyLarge,
                     color = HL.colors.textSecondary,
@@ -622,7 +636,7 @@ internal fun ImportCard(rows: List<TypeProgress>, title: Int = R.string.import_t
         .sortedWith(compareBy(collator) { it.first })
     val done = stringResource(R.string.import_done)
     HLCard {
-        Text(stringResource(title), style = MaterialTheme.typography.titleMedium, color = HL.colors.textPrimary)
+        CardTitle(stringResource(title))
         Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             labelled.forEach { (label, row) ->
                 val stored = row.stored
@@ -692,7 +706,7 @@ private fun AccessCard(p: PermissionSummary, actions: MainActions, asked: Boolea
     val on = stringResource(R.string.on)
     val off = stringResource(R.string.off)
     HLCard {
-        Text(stringResource(R.string.access_title), style = MaterialTheme.typography.titleMedium, color = HL.colors.textPrimary)
+        CardTitle(stringResource(R.string.access_title))
         Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             ValueRow(
                 stringResource(R.string.access_types),

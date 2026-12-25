@@ -43,7 +43,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
@@ -84,7 +88,7 @@ fun Page(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 fun PageHeader(title: String, subtitle: String? = null) {
     Column(Modifier.padding(top = Space.lg, bottom = Space.xs), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-        Text(title, style = MaterialTheme.typography.headlineSmall, color = HL.colors.textPrimary)
+        Text(title, style = MaterialTheme.typography.headlineSmall, color = HL.colors.textPrimary, modifier = Modifier.semantics { heading() })
         if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyLarge, color = HL.colors.textSecondary)
     }
 }
@@ -106,9 +110,15 @@ fun HLCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() ->
 @Composable
 fun CardTitle(title: String, text: String? = null, tone: Tone = Tone.Neutral) {
     Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-        Text(title, style = MaterialTheme.typography.titleMedium, color = tone.color())
+        Text(title, style = MaterialTheme.typography.titleMedium, color = tone.color(), modifier = Modifier.semantics { heading() })
         if (text != null) Text(text, style = MaterialTheme.typography.bodyLarge, color = HL.colors.textSecondary)
     }
+}
+
+/** [content] is read out when it appears or changes, for an answer that comes without the user moving to it. */
+@Composable
+fun Announced(content: @Composable () -> Unit) {
+    Box(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) { content() }
 }
 
 @Composable
@@ -224,7 +234,9 @@ fun ValueRow(label: String, value: String, tone: Tone = Tone.Neutral) {
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 28.dp),
+            .heightIn(min = 28.dp)
+            // Read out as one: the value says nothing without its label.
+            .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, style = MaterialTheme.typography.bodyLarge, color = HL.colors.textPrimary, modifier = Modifier.weight(1f))
@@ -243,7 +255,7 @@ fun NavRow(label: String, onClick: () -> Unit, tone: Tone = Tone.Neutral) {
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = Space.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {

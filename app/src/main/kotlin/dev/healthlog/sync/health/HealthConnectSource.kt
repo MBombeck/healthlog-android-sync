@@ -2,15 +2,20 @@ package dev.healthlog.sync.health
 
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.aggregate.AggregateMetric
+import androidx.health.connect.client.aggregate.AggregationResult
 import androidx.health.connect.client.changes.DeletionChange
 import androidx.health.connect.client.changes.UpsertionChange
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.BasalMetabolicRateRecord
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ElevationGainedRecord
+import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.FloorsClimbedRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HydrationRecord
+import androidx.health.connect.client.records.NutritionRecord
+import androidx.health.connect.client.records.SkinTemperatureRecord
+import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.WheelchairPushesRecord
@@ -26,6 +31,7 @@ import androidx.health.connect.client.units.Volume
 import dev.healthlog.sync.api.WireAggregate
 import dev.healthlog.sync.api.WireSample
 import dev.healthlog.sync.api.WireWorkoutTotals
+import kotlinx.coroutines.CancellationException
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -35,8 +41,8 @@ import kotlin.reflect.KClass
 
 /**
  * [HealthSource] on top of the Health Connect client. [leftOut] are the types
- * the user switched off in the app; a workout goes out without them, also when
- * Health Connect would still hand them over.
+ * the user switched off in the app or did not allow; a workout goes out
+ * without them, also when Health Connect would still hand them over.
  */
 class HealthConnectSource(
     private val client: HealthConnectClient,
@@ -69,7 +75,7 @@ class HealthConnectSource(
                 recordType = kind.type,
                 timeRangeFilter = TimeRangeFilter.between(start, end),
                 ascendingOrder = false,
-                pageSize = PAGE_SIZE,
+                pageSize = pageSize(kind),
                 pageToken = pageToken,
             ),
         )
@@ -137,40 +143,51 @@ class HealthConnectSource(
         val end = w.endTime?.let(Instant::parse) ?: return session
         if (!end.isAfter(start)) return session
         val range = TimeRangeFilter.between(start, end)
-        // One request per type: a type the user did not allow fails alone.
-        suspend fun <T : Any> sum(type: KClass<out Record>, vararg metrics: AggregateMetric<T>): Map<AggregateMetric<T>, T> {
-            if (type in leftOut) return emptyMap()
-            return try {
-                val result = client.aggregate(AggregateRequest(metrics.toSet(), range))
-                metrics.mapNotNull { m -> result[m]?.let { m to it } }.toMap()
-            } catch (e: SecurityException) {
-                emptyMap()
-            }
-        }
-        val energy = sum(ActiveCaloriesBurnedRecord::class, ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL).values.firstOrNull()
-        val distance = sum(DistanceRecord::class, DistanceRecord.DISTANCE_TOTAL).values.firstOrNull()
-        val steps = sum(StepsRecord::class, StepsRecord.COUNT_TOTAL).values.firstOrNull()
-        val elevation = sum(ElevationGainedRecord::class, ElevationGainedRecord.ELEVATION_GAINED_TOTAL).values.firstOrNull()
-        val heart = sum(HeartRateRecord::class, HeartRateRecord.BPM_MIN, HeartRateRecord.BPM_AVG, HeartRateRecord.BPM_MAX)
+        val sums = workoutSums(range)
+        fun <T : Any> sum(metric: AggregateMetric<T>): T? = sums.firstNotNullOfOrNull { it[metric] }
         val totals = (w.totals ?: WireWorkoutTotals()).copy(
-            energyKcal = energy?.inKilocalories,
-            distanceM = distance?.inMeters,
-            steps = steps,
-            elevationM = elevation?.inMeters,
-            heartRateMin = heart[HeartRateRecord.BPM_MIN]?.toDouble(),
-            heartRateAvg = heart[HeartRateRecord.BPM_AVG]?.toDouble(),
-            heartRateMax = heart[HeartRateRecord.BPM_MAX]?.toDouble(),
+            energyKcal = sum(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL)?.inKilocalories,
+            distanceM = sum(DistanceRecord.DISTANCE_TOTAL)?.inMeters,
+            steps = sum(StepsRecord.COUNT_TOTAL),
+            elevationM = sum(ElevationGainedRecord.ELEVATION_GAINED_TOTAL)?.inMeters,
+            heartRateMin = sum(HeartRateRecord.BPM_MIN)?.toDouble(),
+            heartRateAvg = sum(HeartRateRecord.BPM_AVG)?.toDouble(),
+            heartRateMax = sum(HeartRateRecord.BPM_MAX)?.toDouble(),
         )
-        val curve = try {
-            if (HeartRateRecord::class in leftOut) emptyList() else heartRateCurve(range, start, end)
-        } catch (e: SecurityException) {
-            emptyList()
-        }
-        val samples = RecordEncoder.thin(curve, RecordEncoder.MAX_WORKOUT_POINTS)
+        val curve = if (HeartRateRecord::class in leftOut) null else ifReadable { heartRateCurve(range, start, end) }
+        val samples = RecordEncoder.thin(curve.orEmpty(), RecordEncoder.MAX_WORKOUT_POINTS)
         return session.copy(
             wire = w.copy(totals = totals.takeUnless { it == WireWorkoutTotals() }, samples = samples.takeIf { it.isNotEmpty() }),
             samples = session.samples + samples.size,
         )
+    }
+
+    /**
+     * All sums of a workout in one request, because Health Connect meters
+     * requests. It refuses the whole request over one type that is not allowed;
+     * the run leaves those out ([leftOut]), so that is one taken back since,
+     * and asked for one by one only that one is missing.
+     */
+    private suspend fun workoutSums(range: TimeRangeFilter): List<AggregationResult> {
+        val metrics = WORKOUT_METRICS.filterKeys { it !in leftOut }.values
+        if (metrics.isEmpty()) return emptyList()
+        return ifReadable { listOf(client.aggregate(AggregateRequest(metrics.flatten().toSet(), range))) }
+            ?: metrics.mapNotNull { one -> ifReadable { client.aggregate(AggregateRequest(one, range)) } }
+    }
+
+    /**
+     * [read], or null when Health Connect refuses it or cannot read what is
+     * there: a workout goes out without that part of its detail, not at all
+     * for one broken record of another type. A spent quota or a Health Connect
+     * that does not answer is passed on.
+     */
+    private suspend fun <T> ifReadable(read: suspend () -> T): T? = try {
+        read()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (HealthConnectErrors.classify(e) != null) throw e
+        null
     }
 
     /** Every heart-rate sample inside the session, in time order. */
@@ -194,7 +211,27 @@ class HealthConnectSource(
         }
 
     companion object {
-        const val PAGE_SIZE = 500
+        private const val PAGE_SIZE = 500
+
+        /**
+         * How many records one read brings. Health Connect meters reads and not
+         * records, so single readings come in large pages; a series, a session
+         * or a meal weighs as much as many of them.
+         */
+        fun pageSize(kind: RecordKind): Int = if (kind.type in LARGE_RECORDS) PAGE_SIZE else 2_000
+
+        private val LARGE_RECORDS: Set<KClass<out Record>> = setOf(
+            HeartRateRecord::class, ExerciseSessionRecord::class, SleepSessionRecord::class,
+            SkinTemperatureRecord::class, NutritionRecord::class,
+        )
+
+        private val WORKOUT_METRICS: Map<KClass<out Record>, Set<AggregateMetric<*>>> = mapOf(
+            ActiveCaloriesBurnedRecord::class to setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL),
+            DistanceRecord::class to setOf(DistanceRecord.DISTANCE_TOTAL),
+            StepsRecord::class to setOf(StepsRecord.COUNT_TOTAL),
+            ElevationGainedRecord::class to setOf(ElevationGainedRecord.ELEVATION_GAINED_TOTAL),
+            HeartRateRecord::class to setOf(HeartRateRecord.BPM_MIN, HeartRateRecord.BPM_AVG, HeartRateRecord.BPM_MAX),
+        )
 
         /** The server's day-total metrics. */
         fun dailyMetric(kind: RecordKind): Pair<String, AggregateMetric<*>>? = when (kind.type) {

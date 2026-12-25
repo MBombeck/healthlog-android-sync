@@ -43,6 +43,12 @@ class WorkoutFollowTest {
 
         /** Without the history permission nothing older than this is handed over. */
         var visibleFrom: Instant = Instant.EPOCH
+
+        /** A read that starts before this is refused, which is the other way Health Connect has. */
+        var refusedBefore: Instant = Instant.EPOCH
+
+        /** What reading the detail of one workout does to the clock. */
+        var onDetail: () -> Unit = {}
         val lookedAt = mutableListOf<String>()
 
         fun add(id: String, start: Instant, withTrack: Boolean = false) {
@@ -62,14 +68,18 @@ class WorkoutFollowTest {
         override suspend fun changesToken(kind: RecordKind) = "t"
         override suspend fun changes(kind: RecordKind, token: String) =
             ChangesPage(sessions.filter { it.wire.id in changed }.map(::seen), emptyList(), token, hasMore = false).also { changed.clear() }
-        override suspend fun read(kind: RecordKind, start: Instant, end: Instant, pageToken: String?) = RecordsPage(
-            sessions.filter { val t = Instant.parse(it.wire.startTime); t >= maxOf(start, visibleFrom) && t < end }.sortedByDescending { it.wire.startTime }.map(::seen), null,
-        )
+        override suspend fun read(kind: RecordKind, start: Instant, end: Instant, pageToken: String?): RecordsPage {
+            if (start < refusedBefore) throw SecurityException("history not granted")
+            return RecordsPage(
+                sessions.filter { val t = Instant.parse(it.wire.startTime); t >= maxOf(start, visibleFrom) && t < end }.sortedByDescending { it.wire.startTime }.map(::seen), null,
+            )
+        }
         override suspend fun earliest(kind: RecordKind) = sessions.minOfOrNull { Instant.parse(it.wire.startTime) }
         override suspend fun dailyTotals(kind: RecordKind, from: LocalDate, to: LocalDate) = emptyList<WireAggregate>()
         override suspend fun hourlyHeartRate(start: Instant, end: Instant) = emptyList<WireAggregate>()
         override suspend fun workoutDetail(session: SourceRecord): SourceRecord {
             lookedAt += session.wire.id
+            onDetail()
             return energy?.let { session.copy(wire = session.wire.copy(totals = WireWorkoutTotals(energyKcal = it))) } ?: session
         }
     }
@@ -303,6 +313,35 @@ class WorkoutFollowTest {
         assertEquals(setOf("run"), store.openRoutes())
         engine.run(listOf(exercise), server, now.plusSeconds(3600), history = true)
         assertTrue(store.openRoutes().isEmpty())
+    }
+
+    @Test
+    fun `an old workout Health Connect refuses without the history permission waits, and the run goes on`() = runTest {
+        val watch = Watch().apply { add("old", now.minus(Duration.ofDays(45)), withTrack = true) }
+        val store = paired()
+        run(watch, store)
+        watch.inFront = true
+        watch.refusedBefore = now.minus(Duration.ofDays(30))
+        assertTrue(run(watch, store, history = false).isEmpty())
+        assertEquals(setOf("old"), store.openRoutes())
+
+        // With the permission a refusal is one of the workouts themselves, and the run says so.
+        assertTrue(runCatching { run(watch, store) }.exceptionOrNull() is SecurityException)
+        watch.refusedBefore = Instant.EPOCH
+        assertEquals(track, run(watch, store).single().route)
+    }
+
+    @Test
+    fun `a history full of workouts ends soon after the time is up`() = runTest {
+        val watch = Watch().apply {
+            repeat(3 * 365) { add("w$it", now.minus(Duration.ofHours(24L * it + 3))) }
+            changed.clear()
+            onDetail = { now = now.plusMillis(500) }
+        }
+        val deadline = now.plusSeconds(120)
+        val result = SyncEngine(watch, InMemorySyncStore(), { null }, { now }, ZoneOffset.UTC).run(listOf(exercise), server, deadline)
+        assertTrue(result.backfillPending)
+        assertTrue("$now", now < deadline.plusSeconds(20))
     }
 
     @Test

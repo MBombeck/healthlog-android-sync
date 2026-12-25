@@ -72,4 +72,17 @@ class ImportProgressTest {
             rows,
         )
     }
+
+    @Test
+    fun `a type is as far as its cursor is between now and its oldest day`() {
+        fun read(st: TypeState) = ImportProgress.all(setOf("WeightRecord"), mapOf("WeightRecord" to st), now = 1_000).single().read
+        assertEquals(0f, read(TypeState()), 0f)
+        // The cursor starts at the end of today, which is still to come.
+        assertEquals(0f, read(TypeState(backfillCursor = 1_100, backfillFloor = 200)), 0f)
+        assertEquals(0.25f, read(TypeState(backfillCursor = 800, backfillFloor = 200)), 0f)
+        assertEquals(1f, read(TypeState(backfillCursor = 200, backfillFloor = 200)), 0f)
+        assertEquals(1f, read(TypeState(backfillDone = true)), 0f)
+        // A history that starts today.
+        assertEquals(0f, read(TypeState(backfillCursor = 1_100, backfillFloor = 1_000)), 0f)
+    }
 }

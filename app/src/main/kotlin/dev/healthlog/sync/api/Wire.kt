@@ -382,8 +382,16 @@ data class BatchResponse(
             answered("delete").containsAll(request.deletes.indices.toList())
     }
 
+    /**
+     * The server had trouble storing an item, and may manage it at the next
+     * try. HealthLog up to 1.50 says so in a 200, item by item; 1.51 answers
+     * 500 for the whole batch.
+     */
+    val unwritten: Boolean get() = results.any { it.reason in UNWRITTEN }
+
     companion object {
         val FINAL = setOf("inserted", "updated", "unchanged", "skipped", "rejected", "deleted", "not_found")
+        private val UNWRITTEN = setOf("write_failed", "upsert_failed")
     }
 }
 

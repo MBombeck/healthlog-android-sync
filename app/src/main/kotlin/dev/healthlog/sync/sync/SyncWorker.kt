@@ -246,15 +246,19 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 store = store,
                 send = { batch ->
                     val request = BatchRequest(batch.phase, batch.records, batch.aggregates, batch.deletes)
-                    val response = compression.send { gzip ->
+                    suspend fun answer(again: Int? = null) = compression.send { gzip ->
                         pacer.send {
                             // Data read for one pairing never goes out under another,
                             // and none of a group the user has switched off meanwhile.
                             if (!state.stillAllows(pairing.id, off)) throw Superseded()
-                            app.api.batch(server, pairing.token, request, gzip)
+                            app.api.batch(server, pairing.token, request, gzip, again)
                         }
                     }
+                    val response = answer().let { if (it.unwritten) answer(again = runAttemptCount) else it }
                     if (!response.settled(request)) throw ApiException.RetryLater(200, null)
+                    // Not for ever: an item the server never manages to store
+                    // must not hold back everything behind it.
+                    if (response.unwritten && runAttemptCount < STORE_RETRIES) throw ApiException.RetryLater(200, null)
                     response
                 },
                 onBackfillPass = { done, total ->
@@ -411,6 +415,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
         /** Health Connect publishes no quota numbers; half an hour lets a background quota refill. */
         private val RATE_LIMIT_WAIT: Duration = Duration.ofMinutes(30)
+
+        /** How often a run is tried again for an item the server could not store; as often as [retries] allows the hourly run. */
+        private const val STORE_RETRIES = 2
 
         private val turn = Turn()
 

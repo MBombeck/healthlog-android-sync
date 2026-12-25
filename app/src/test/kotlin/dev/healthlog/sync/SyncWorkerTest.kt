@@ -5,7 +5,12 @@ import android.os.Looper
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.PermissionController
+import androidx.health.connect.client.changes.Change
+import androidx.health.connect.client.changes.UpsertionChange
+import androidx.health.connect.client.records.WeightRecord
+import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.response.ChangesResponse
+import androidx.health.connect.client.units.Mass
 import androidx.work.ListenableWorker.Result
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -52,6 +57,8 @@ import java.security.Provider
 import java.security.Security
 import java.security.cert.Certificate
 import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.Base64
 import java.util.Collections
 import java.util.Date
@@ -95,8 +102,8 @@ class SyncWorkerTest {
         Security.removeProvider(FakeKeystore.name)
     }
 
-    private fun worker(trigger: String) =
-        TestListenableWorkerBuilder<SyncWorker>(app, workDataOf(SyncWorker.KEY_TRIGGER to trigger)).build()
+    private fun worker(trigger: String, attempt: Int = 0) =
+        TestListenableWorkerBuilder<SyncWorker>(app, workDataOf(SyncWorker.KEY_TRIGGER to trigger)).setRunAttemptCount(attempt).build()
 
     private fun serverAnswers() = server.enqueue(MockResponse().setBody("""{"data":{"wantedTypes":["WeightRecord"]}}"""))
 
@@ -185,22 +192,78 @@ class SyncWorkerTest {
         assertTrue(state.importHeld())
         assertFalse(state.importHeld(now = System.currentTimeMillis() + Duration.ofHours(25).toMillis()))
     }
+
+    /** One run that has a weight to send, against a server that gives [answers] for it, one after the other. */
+    private suspend fun runWithAWeight(attempt: Int, vararg answers: String): Pair<Result, List<String?>> {
+        app.healthConnect = { healthConnect(listOf(UpsertionChange(weight))) }
+        serverAnswers()
+        for (answer in answers) server.enqueue(MockResponse().setBody("""{"data":{"results":[{"kind":"record","index":0,$answer}]},"error":null}"""))
+        val before = server.requestCount
+        val result = worker(SyncWorker.TRIGGER_PERIODIC, attempt).doWork()
+        val requests = List(server.requestCount - before) { server.takeRequest(10, TimeUnit.SECONDS)!! }
+        return result to requests.mapNotNull { it.getHeader("Idempotency-Key") }
+    }
+
+    private suspend fun token() = app.syncStore.load("${state.pairingId()}/WeightRecord").changesToken
+
+    @Test
+    fun `a reading the server had trouble storing is sent again under a new key`() = runBlocking {
+        val (_, keys) = runWithAWeight(attempt = 0, """"status":"rejected","reason":"upsert_failed"""", """"status":"inserted"""")
+        assertEquals("the server must not hand out its first answer again", 2, keys.toSet().size)
+        assertEquals("next", token())
+    }
+
+    @Test
+    fun `a reading the server cannot store holds the change log back for two retries and no longer`() = runBlocking {
+        val failed = """"status":"skipped","reason":"write_failed""""
+        val keys = mutableListOf<String?>()
+        for (attempt in 0..1) {
+            val (result, sent) = runWithAWeight(attempt, failed, failed)
+            assertEquals(Result.retry(), result)
+            assertEquals("token", token())
+            keys += sent
+        }
+        val (result, sent) = runWithAWeight(attempt = 2, failed, failed)
+        assertEquals(Result.success(), result)
+        assertEquals("next", token())
+        // The first of each run is the same batch, the second asks anew each time.
+        assertEquals(4, (keys + sent).toSet().size)
+    }
+
+    @Test
+    fun `a server error moves nothing`() = runBlocking {
+        app.healthConnect = { healthConnect(listOf(UpsertionChange(weight))) }
+        for (code in listOf(500, 502, 503, 504)) {
+            serverAnswers()
+            server.enqueue(MockResponse().setResponseCode(code))
+            assertEquals(Result.retry(), worker(SyncWorker.TRIGGER_PERIODIC).doWork())
+            assertEquals("token", token())
+        }
+    }
 }
 
+private val weight = WeightRecord(
+    time = Instant.now(), zoneOffset = ZoneOffset.UTC, weight = Mass.kilograms(80.0),
+    metadata = Metadata.manualEntryWithId("6f1c1b1e-2f0a-4a4e-9c57-0d3a0f5b7a11"),
+)
+
 /** Everything is allowed, and the change log never ends. */
-private val endlessHealthConnect: HealthConnectClient = run {
+private val endlessHealthConnect = healthConnect(emptyList(), next = "token")
+
+/** Everything is allowed, and the change log always has [changes] and more behind them. */
+private fun healthConnect(changes: List<Change>, next: String = "next"): HealthConnectClient {
     val permissions = fake<PermissionController> { name ->
         if (name == "getGrantedPermissions") RecordKinds.permissions(RecordKinds.all) else error(name)
     }
     val features = fake<HealthConnectFeatures> { name ->
         if (name == "getFeatureStatus") HealthConnectFeatures.FEATURE_STATUS_AVAILABLE else error(name)
     }
-    fake { name ->
+    return fake { name ->
         when (name) {
             "getPermissionController" -> permissions
             "getFeatures" -> features
             "getChangesToken" -> "token"
-            "getChanges" -> ChangesResponse(emptyList(), "token", hasMore = true, changesTokenExpired = false)
+            "getChanges" -> ChangesResponse(changes, next, hasMore = true, changesTokenExpired = false)
             else -> error(name)
         }
     }

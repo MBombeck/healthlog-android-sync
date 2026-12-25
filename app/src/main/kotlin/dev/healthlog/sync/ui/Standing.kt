@@ -19,6 +19,12 @@ sealed interface Standing {
     data object ChooseData : Standing
     data object Running : Standing
     data object Starting : Standing
+
+    /**
+     * The user paused the first import. Said from the tap on, also while the
+     * run at work is still ending or the hourly one takes its short step.
+     */
+    data object Paused : Standing
     data object WaitsForNetwork : Standing
     data object WaitsForWifi : Standing
 
@@ -29,7 +35,7 @@ sealed interface Standing {
     data object Idle : Standing
 
     /** Nothing is in the way of the sync. */
-    val calm: Boolean get() = this == Idle || this == Running || this == Starting
+    val calm: Boolean get() = this == Idle || this == Running || this == Starting || this == Paused
 
     /** The permissions were there and are gone. */
     val accessLost: Boolean get() = this == Problem(SyncError.NO_PERMISSION)
@@ -53,6 +59,7 @@ sealed interface Standing {
                 (unasked || SyncWorker.awaitsGrant(!nothingAllowed, s.lastSuccessAt)) && (!needsUser || wayOut(code!!) == Way.PERMISSIONS) -> ChooseData
                 needsUser -> Problem(code!!)
                 nothingAllowed -> Problem(SyncError.NO_PERMISSION)
+                s.importPaused && s.backfillPending && code == null -> Paused
                 work.running -> Running
                 work.queued && !net.online -> WaitsForNetwork
                 work.queued && s.wifiOnly && net.metered -> WaitsForWifi

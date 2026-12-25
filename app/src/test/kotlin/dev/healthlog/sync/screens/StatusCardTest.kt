@@ -1,5 +1,6 @@
 package dev.healthlog.sync.screens
 
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -70,6 +71,15 @@ class StatusCardTest {
         compose.onNodeWithText("Syncing").assertExists()
         compose.onNodeWithText("5 of 30", substring = true).assertExists()
         compose.onNodeWithText("Waiting for the network").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a paused import says so while its run still ends, and can be taken up again`() {
+        show(afterDrop.copy(lastError = null, importPaused = true), work = Work(running = true))
+        compose.onNodeWithText("Import paused").assertExists()
+        compose.onNodeWithText("Syncing").assertDoesNotExist()
+        compose.onNodeWithText("5 of 30", substring = true).assertExists()
+        compose.onNodeWithText("Sync now").assertIsEnabled()
     }
 
     @Test

@@ -467,6 +467,7 @@ private fun StatusCard(s: Status, standing: Standing, actions: MainActions, impo
                 stringResource(if (s.backfillPending) R.string.status_backfill_text else R.string.status_running_text),
             )
             Standing.Starting -> CardTitle(stringResource(R.string.status_starting))
+            Standing.Paused -> CardTitle(stringResource(R.string.status_paused), stringResource(R.string.status_paused_text))
             Standing.WaitsForNetwork -> CardTitle(stringResource(R.string.error_offline_title), stringResource(R.string.error_offline))
             Standing.WaitsForWifi -> CardTitle(stringResource(R.string.status_waits_wifi), stringResource(R.string.status_waits_wifi_text))
             is Standing.Retries -> CardTitle(
@@ -501,7 +502,7 @@ private fun StatusCard(s: Status, standing: Standing, actions: MainActions, impo
         val lastSync = s.lastSuccessAt
         val ageMatters = when (standing) {
             is Standing.Problem -> standing.code in SyncError.transient
-            Standing.Idle -> s.backfillPending
+            Standing.Idle, Standing.Paused -> s.backfillPending
             else -> !standing.calm
         }
         if (lastSync != null && ageMatters) {

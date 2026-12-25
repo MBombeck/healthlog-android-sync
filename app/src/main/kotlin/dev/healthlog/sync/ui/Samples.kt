@@ -166,6 +166,9 @@ object Samples {
                 importing, now = NOW,
             )
         },
+        ScreenSample("40-status-paused") {
+            Paired(synced.copy(importPaused = true, backfillPending = true, backfillDone = 3, backfillTotal = importing.size), rows = importing)
+        },
     )
 }
 

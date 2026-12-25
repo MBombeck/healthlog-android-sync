@@ -146,6 +146,9 @@ class SyncWorkerTest {
         tapPause()
         assertEquals(Result.success(), withTimeout(10_000) { import.await() })
         assertEquals("nothing starts again by itself", emptyList<Long>(), delays())
+        assertTrue(state.status.first().importPaused)
+        SyncWorker.syncNow(app)
+        assertFalse("a tap goes on with it", state.status.first().importPaused)
     }
 
     @Test

@@ -37,6 +37,8 @@
     <string name="status_choose_data">Noch keine Daten ausgewählt</string>
     <string name="status_backfill">Import läuft</string>
     <string name="status_backfill_text">Frühere Daten kommen im Hintergrund nach.</string>
+    <string name="status_paused">Import angehalten</string>
+    <string name="status_paused_text">Bis du „Jetzt synchronisieren“ tippst, kommt stündlich nur ein kleiner Teil nach.</string>
     <string name="status_backfill_progress">%1$d von %2$d Datentypen fertig</string>
     <plurals name="dropped">
         <item quantity="one">Der Server hat %1$d Eintrag abgelehnt, er wurde übersprungen.</item>

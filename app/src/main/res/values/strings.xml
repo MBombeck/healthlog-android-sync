@@ -43,6 +43,8 @@
     <string name="status_choose_data">No data chosen yet</string>
     <string name="status_backfill">Import running</string>
     <string name="status_backfill_text">Earlier data moves over in the background.</string>
+    <string name="status_paused">Import paused</string>
+    <string name="status_paused_text">Until you tap \"Sync now\", only a little moves over every hour.</string>
     <string name="status_backfill_progress">%1$d of %2$d data types done</string>
     <plurals name="dropped">
         <item quantity="one">The server refused %1$d entry. It was skipped.</item>

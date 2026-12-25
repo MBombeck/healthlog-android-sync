@@ -76,6 +76,8 @@ data class Status(
     val usefulTypes: Set<String>? = null,
     /** The groups the user switched off. They are neither asked for nor read. */
     val groupsOff: Set<DataGroup> = emptySet(),
+    /** The user paused the first import, see [AppState.importPaused]. */
+    val importPaused: Boolean = false,
 )
 
 /** See [AppState.importScope]. */
@@ -301,6 +303,7 @@ class AppState(private val context: Context) {
         agreed = agreed(p[Keys.agreed], healthRead(p), p[Keys.lastSuccessAt]),
         usefulTypes = p[Keys.usefulTypes],
         groupsOff = groupsOff(p),
+        importPaused = p[Keys.importHeldUntil] == PAUSED,
     )
 
     private fun healthRead(p: Preferences): Boolean = !p[Keys.importTypes].isNullOrEmpty()

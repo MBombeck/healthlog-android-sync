@@ -63,6 +63,16 @@ class StandingTest {
     }
 
     @Test
+    fun `a paused import says so from the tap on, whatever the work still does`() {
+        val paused = synced.copy(importPaused = true, backfillPending = true)
+        for (work in listOf(running, idle, tapped)) assertEquals("$work", Standing.Paused, standing(work = work, s = paused))
+        // A problem is the more important news, and a finished import has nothing to pause.
+        assertEquals(Standing.Problem(SyncError.SERVER), standing(SyncError.SERVER, s = paused))
+        assertEquals(Standing.Problem(SyncError.NO_PERMISSION), standing(perms = none, s = paused.copy(healthRead = true)))
+        assertEquals(Standing.Idle, standing(s = paused.copy(backfillPending = false)))
+    }
+
+    @Test
     fun `a queued run waits for Wi-Fi only when the user chose that and the network is metered`() {
         val wifiOnly = synced.copy(wifiOnly = true)
         assertEquals(Standing.WaitsForWifi, standing(work = tapped, net = mobile, s = wifiOnly))

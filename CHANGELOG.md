@@ -2,6 +2,10 @@
 
 What changed for someone who uses the app. The notes for 0.5.1 and older are on the [releases page](https://github.com/MBombeck/healthlog-android-sync/releases).
 
+## 0.6.1 (not released yet)
+
+- When you pause the first import, the app says so at once, and what goes on meanwhile.
+
 ## 0.6.0 (not released yet)
 
 This version is about trust in the quiet part of the job: that everything Health Connect holds arrives, that it arrives without you opening the app, and that you are told the real reason when it doesn't. The app now also asks before it reads anything.

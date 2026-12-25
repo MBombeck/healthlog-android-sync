@@ -368,14 +368,30 @@ data class BatchResponse(
     val results: List<ItemResult> = emptyList(),
 ) {
     /**
-     * True when every result is final. A 2xx that carries a status the app does
-     * not know (a newer contract) does not move the change token; the iOS app
-     * learned that a bare 200 is not proof.
+     * True when every item of [request] has a result and every result is
+     * final. A 2xx that carries a status the app does not know (a newer
+     * contract), or says nothing about an item (something in front of HealthLog
+     * answered), does not move the change token; the iOS app learned that a
+     * bare 200 is not proof.
      */
-    fun settled(): Boolean = results.all { it.status in FINAL }
+    fun settled(request: BatchRequest): Boolean {
+        fun answered(kind: String) = results.filter { it.kind == kind }.map { it.index }.toSet()
+        return results.all { it.status in FINAL } &&
+            answered("record").containsAll(request.records.indices.toList()) &&
+            answered("aggregate").containsAll(request.aggregates.indices.toList()) &&
+            answered("delete").containsAll(request.deletes.indices.toList())
+    }
+
+    /**
+     * The server had trouble storing an item, and may manage it at the next
+     * try. HealthLog up to 1.50 says so in a 200, item by item; 1.51 answers
+     * 500 for the whole batch.
+     */
+    val unwritten: Boolean get() = results.any { it.reason in UNWRITTEN }
 
     companion object {
         val FINAL = setOf("inserted", "updated", "unchanged", "skipped", "rejected", "deleted", "not_found")
+        private val UNWRITTEN = setOf("write_failed", "upsert_failed")
     }
 }
 
@@ -401,5 +417,9 @@ fun serverError(body: String?): ServerError? {
         if (message == null && code == null) null else ServerError(message, code)
     }.getOrNull()
 }
+
+/** Whether [body] is HealthLog's envelope, and not a page or an error of something in front of it. */
+fun isEnvelope(body: String): Boolean =
+    runCatching { (WireJson.parseToJsonElement(body) as? JsonObject)?.keys?.containsAll(listOf("data", "error")) }.getOrNull() == true
 
 private fun JsonElement?.text(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull

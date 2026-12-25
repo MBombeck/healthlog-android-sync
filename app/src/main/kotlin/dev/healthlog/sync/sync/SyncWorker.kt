@@ -2,6 +2,7 @@ package dev.healthlog.sync.sync
 
 import android.app.ActivityManager
 import android.app.usage.UsageStatsManager
+import android.util.Log
 import android.content.Context
 import android.net.ConnectivityManager
 import android.content.pm.ServiceInfo
@@ -143,11 +144,14 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val app = applicationContext as SyncApp
         val state = app.appState
         val trigger = inputData.getString(KEY_TRIGGER) ?: TRIGGER_PERIODIC
-        if (state.dropOrphanedPairing()) {
-            cancelAll(applicationContext)
-            return fail(state, null, SyncError.RESTORED, Result.success())
+        // The second is a pairing lost with a damaged file: no run has said so yet.
+        if (state.dropOrphanedPairing() || state.lastError() == SyncError.RESTORED) {
+            // Said first: this run is one of those that are cancelled.
+            return fail(state, null, SyncError.RESTORED, Result.success()).also { cancelAll(applicationContext) }
         }
-        val pairing = state.pairing() ?: return Result.success()
+        val pairing = state.pairing()
+            // Paired, but the keystore does not open the token just now.
+            ?: return if (state.status.first().paired && retries(trigger, runAttemptCount)) Result.retry() else Result.success()
         val server = pairing.server.toHttpUrl()
 
         // Queued before "only Wi-Fi" was switched on: wait for Wi-Fi like the rest.
@@ -230,26 +234,31 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
             // The server takes `batchesPerMinute`; spacing the batches keeps a
             // long backfill from running into its 429.
-            val spacing = 60_000L / serverState.limits.batchesPerMinute.coerceAtLeast(1)
-            var lastSent = 0L
+            val pacer = Pacer(serverState.limits.batchesPerMinute) { delay(it) }
+            val compression = Compression(serverState.takesGzip)
             val store = ScopedSyncStore(app.syncStore, pairing.id)
             val off = status.groupsOff
             val engine = SyncEngine(
-                source = HealthConnectSource(client, leftOut = RecordKinds.all.filter { it.group in off }.map { it.type }.toSet()),
+                source = HealthConnectSource(
+                    client,
+                    leftOut = RecordKinds.all.filter { it.group in off || it.readPermission !in granted }.map { it.type }.toSet(),
+                ),
                 store = store,
                 send = { batch ->
-                    // Data read for one pairing never goes out under another,
-                    // and none of a group the user has switched off meanwhile.
-                    if (!state.stillAllows(pairing.id, off)) throw Superseded()
-                    val wait = lastSent + spacing - System.currentTimeMillis()
-                    if (wait > 0) delay(wait)
-                    lastSent = System.currentTimeMillis()
-                    val response = app.api.batch(
-                        server, pairing.token,
-                        BatchRequest(batch.phase, batch.records, batch.aggregates, batch.deletes),
-                        gzip = serverState.takesGzip,
-                    )
-                    if (!response.settled()) throw ApiException.RetryLater(200, null)
+                    val request = BatchRequest(batch.phase, batch.records, batch.aggregates, batch.deletes)
+                    suspend fun answer(again: Int? = null) = compression.send { gzip ->
+                        pacer.send {
+                            // Data read for one pairing never goes out under another,
+                            // and none of a group the user has switched off meanwhile.
+                            if (!state.stillAllows(pairing.id, off)) throw Superseded()
+                            app.api.batch(server, pairing.token, request, gzip, again)
+                        }
+                    }
+                    val response = answer().let { if (it.unwritten) answer(again = runAttemptCount) else it }
+                    if (!response.settled(request)) throw ApiException.RetryLater(200, null)
+                    // Not for ever: an item the server never manages to store
+                    // must not hold back everything behind it.
+                    if (response.unwritten && runAttemptCount < STORE_RETRIES) throw ApiException.RetryLater(200, null)
                     response
                 },
                 onBackfillPass = { done, total ->
@@ -282,9 +291,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 backfillTotal = kinds.size,
             )
             Notifier.clearProblem(applicationContext)
+            // Everything else went out, but the screen must not call that all.
+            if (result.unreadable.isNotEmpty()) fail(state, pairing.id, SyncError.HEALTH_CONNECT_BUSY, Result.success())
             // Said once per type, for instance when the server starts taking
             // hydration and the user had not allowed it; never again after that.
-            if (state.claimMissingNotice(selection.missing)) {
+            if (state.claimMissingNotice(selection.missing, heard = Notifier.heard(applicationContext))) {
                 Notifier.problem(applicationContext, SyncError.SOME_NOT_ALLOWED)
             }
             // Out of the foreground a closed app does not get back in without
@@ -314,7 +325,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             if (setback != null) {
                 waitOut(state, pairing.id, trigger, setback)
             } else {
-                fail(state, pairing.id, problem(e, online) ?: throw e, Result.failure())
+                Log.w("SyncWorker", "The run ended", e)
+                fail(state, pairing.id, reported(e, online), Result.failure())
             }
         }
     }
@@ -334,7 +346,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
     /** The one way a run reports a problem: stored for the screen, and notified when it is time; see [AppState.recordError]. */
     private suspend fun fail(state: AppState, pairingId: String?, code: String, result: Result): Result {
-        if (state.recordError(code, pairingId)) Notifier.problem(applicationContext, code)
+        if (state.recordError(code, pairingId, heard = Notifier.heard(applicationContext))) Notifier.problem(applicationContext, code)
         return result
     }
 
@@ -404,6 +416,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         /** Health Connect publishes no quota numbers; half an hour lets a background quota refill. */
         private val RATE_LIMIT_WAIT: Duration = Duration.ofMinutes(30)
 
+        /** How often a run is tried again for an item the server could not store; as often as [retries] allows the hourly run. */
+        private const val STORE_RETRIES = 2
+
         private val turn = Turn()
 
         /** "Only Wi-Fi" means any unmetered network, as WorkManager defines it. */
@@ -461,6 +476,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             e is ApiException.Failed -> SyncError.SERVER_REFUSED
             else -> null
         }
+
+        /**
+         * What a run that ended with [e] reports. The calls to the server all
+         * have a code of their own, so whatever is left comes from the phone.
+         * Unsaid, the screen would go on showing the last success.
+         */
+        fun reported(e: Exception, online: Boolean): String = problem(e, online) ?: SyncError.HEALTH_CONNECT_BUSY
 
         /**
          * Whether a run that failed for now asks WorkManager for a retry.

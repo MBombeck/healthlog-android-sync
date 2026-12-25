@@ -142,7 +142,7 @@
     <string name="error_health_connect_unavailable_title">Health Connect missing</string>
     <string name="error_health_connect_unavailable">Health Connect is missing or needs an update. Get it from the Play Store, then the sync starts.</string>
     <string name="error_health_connect_outdated_title">Health Connect too old</string>
-    <string name="error_health_connect_outdated">This version of Health Connect can\'t read in the background or further back than 30 days. Update it in the Play Store, then the sync starts.</string>
+    <string name="error_health_connect_outdated">This version of Health Connect can\'t read in the background or further back than 30 days. Update it, then the sync starts.</string>
     <string name="error_health_connect_unsupported_title">Health Connect not available</string>
     <string name="error_health_connect_unsupported">Health Connect can\'t run on this phone. On Android 9 to 13 it needs the Play Store.</string>
     <string name="error_app_too_old_title">App too old</string>

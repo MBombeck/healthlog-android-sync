@@ -11,6 +11,8 @@ import dev.healthlog.sync.health.Readiness
 import dev.healthlog.sync.health.RecordKind
 import dev.healthlog.sync.health.RecordKinds
 import dev.healthlog.sync.sync.Net
+import dev.healthlog.sync.sync.RunEntry
+import dev.healthlog.sync.sync.SourceSeen
 import dev.healthlog.sync.sync.TypeProgress
 import dev.healthlog.sync.sync.Work
 import dev.healthlog.sync.ui.theme.HealthLogTheme
@@ -152,6 +154,18 @@ object Samples {
         ScreenSample("36-pair-link-same-server") { Paired(top = { Link(replaces = SERVER) }) },
         ScreenSample("37-choose-data") { Data(RecordKinds.all) },
         ScreenSample("38-choose-data-no-answer") { Data(offered = null, problem = SyncError.SERVER_UNREACHABLE) },
+        ScreenSample("39-history") {
+            HistoryContent(
+                synced.copy(
+                    sources = mapOf("com.example.watch" to SourceSeen(NOW - 9 * 60_000), "com.example.scale" to SourceSeen(NOW - 26 * 3_600_000L)),
+                    runs = listOf(
+                        RunEntry(NOW - 4 * 60_000, firstImport = false, sent = 120, stored = 117, skipped = mapOf("same_reading_other_source" to 3L)),
+                        RunEntry(NOW - 25 * 3_600_000L, firstImport = true, sent = 51_812, stored = 51_812),
+                    ),
+                ),
+                importing, now = NOW,
+            )
+        },
     )
 }
 

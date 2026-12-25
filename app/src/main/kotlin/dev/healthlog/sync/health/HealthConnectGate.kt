@@ -3,6 +3,8 @@ package dev.healthlog.sync.health
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
 import dev.healthlog.sync.SyncError
@@ -68,9 +70,24 @@ object HealthConnectGate {
         Readiness.UNSUPPORTED -> SyncError.HEALTH_CONNECT_UNSUPPORTED
     }
 
-    /** The Play Store can fix these two; for [Readiness.UNSUPPORTED] there is nothing to offer. */
+    /** From Android 14 on Health Connect is part of the system, and the Play Store has nothing for it. */
+    private val inSystem: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
+    /** The Play Store can fix these two, where Health Connect is an app; for [Readiness.UNSUPPORTED] there is nothing to offer. */
     fun storeCanFix(readiness: Readiness): Boolean =
-        readiness == Readiness.INSTALL_OR_UPDATE || readiness == Readiness.FEATURES_MISSING
+        !inSystem && (readiness == Readiness.INSTALL_OR_UPDATE || readiness == Readiness.FEATURES_MISSING)
+
+    /**
+     * Where Health Connect is installed or updated, the first that opens. In
+     * the system it comes with the Google Play system updates; their page has
+     * no public name, so the security settings, where it is linked, stand in.
+     */
+    fun updateIntents(context: Context): List<Intent> =
+        if (inSystem) {
+            listOf(Intent("android.settings.MODULE_UPDATE_SETTINGS"), Intent(Settings.ACTION_SECURITY_SETTINGS))
+        } else {
+            listOf(storeIntent(context), storeWebIntent())
+        }
 
     /**
      * Health Connect's page in the Play Store, in the overlay Google documents

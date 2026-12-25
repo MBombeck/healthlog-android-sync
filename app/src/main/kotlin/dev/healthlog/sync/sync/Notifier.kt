@@ -47,12 +47,12 @@ object Notifier {
     fun problem(context: Context, code: String) {
         channels(context)
         val m = manager(context)
-        if (!m.areNotificationsEnabled()) return
+        if (!heard(context)) return
         val text = context.getString(errorText(code))
         m.notify(
             PROBLEM_ID,
             Notification.Builder(context, PROBLEMS)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(context.getString(errorTitle(code)))
                 .setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
@@ -62,12 +62,19 @@ object Notifier {
         )
     }
 
+    /** Whether [problem] shows anything: the user can switch off the app's notifications, or these alone. */
+    fun heard(context: Context): Boolean {
+        channels(context)
+        val m = manager(context)
+        return m.areNotificationsEnabled() && m.getNotificationChannel(PROBLEMS)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
     fun clearProblem(context: Context) = manager(context).cancel(PROBLEM_ID)
 
     fun progress(context: Context): Notification {
         channels(context)
         return Notification.Builder(context, PROGRESS)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(context.getString(R.string.notification_progress_title))
             .setContentIntent(openApp(context))
             .setOngoing(true)

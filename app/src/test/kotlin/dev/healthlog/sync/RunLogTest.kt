@@ -54,6 +54,9 @@ class RunLogTest {
         known = RunLog.mergeSources(known, mapOf("rare" to now - 3 * day), now, zone)
         known = RunLog.mergeSources(known, mapOf("fresh" to now - 3_600_000L), now, zone)
         assertEquals(listOf("daily"), RunLog.quiet(known, now, zone).map { it.first })
+        // Two weeks on it is no longer missed: a watch that was replaced, say.
+        assertEquals(listOf("daily"), RunLog.quiet(known, now + 10 * day, zone).map { it.first })
+        assertTrue(RunLog.quiet(known, now + 11 * day, zone).isEmpty())
     }
 
     @Test

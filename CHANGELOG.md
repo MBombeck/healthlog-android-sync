@@ -20,18 +20,25 @@ It works with HealthLog 1.50.2. What needs a newer server is listed at the end. 
 - If you allow the history only later, the app reads what is older than 30 days without starting over.
 - After a long time without a sync (30 days), it goes through the history once more and also finds readings that were entered late for an earlier day.
 - When entries are deleted in Health Connect, the totals of the last 30 days are counted again instead of the last seven. Days your phone no longer has whole keep the total they had.
+- One entry Health Connect cannot read no longer stops everything else. The app syncs the rest, tries that type again with the next sync and says that it is still missing.
+- Resting energy arrives for every day, and for the whole day. It used to arrive only for days with a new entry, up to the hour of that sync.
+- When your server has trouble storing an entry, the app sends it again instead of ticking it off.
+- What the app sends goes to the address you entered and to no other. It no longer follows a server that points it elsewhere.
 
 **Running in the background**
 
 - The first import runs in one piece and no longer drops into short steps after 45 minutes when the app is closed. New readings still go out in between. A "Pause" button in its notification stops it. After that each hourly sync brings over a few minutes' worth, until you open the app or tap "Sync now".
 - When your server was away for a while, the app is back with the next hourly sync. It could take up to five hours before.
 - An update of the app takes effect in the background without you opening it.
+- A long history needs fewer reads from Health Connect, which allows an app only so many.
 - On Samsung the app leads straight to "Never sleeping apps". It also tells you about Android's pause for apps you don't open for months, which would end the sync and take its permissions away.
 
 **What the app tells you**
 
 - The status names what is holding a sync up: no Wi-Fi, no network, a server that doesn't answer, a certificate the phone doesn't accept, Health Connect being busy. It offers the button that helps, and battery settings only when Android really didn't start the app.
-- You get one notification when your server hasn't answered for a day or its certificate has been refused for an hour, and one when permissions you had given are gone.
+- You get one notification when your server hasn't answered for a day or its certificate has been refused for an hour, and one when permissions you had given are gone. If your notifications were off at the time, you get it once they are on.
+- When the connection was lost on the phone, for instance after restoring it, the app says so and asks you to connect again.
+- The bar of the first import shows how far back the app has read. Hints go away once their reason is gone, and screen readers get headings, buttons and answers.
 - The privacy policy in the app names everything it sends, and the app says that it is not a medical device.
 
 **With a newer HealthLog server**

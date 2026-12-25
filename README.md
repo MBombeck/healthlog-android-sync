@@ -42,7 +42,7 @@ Every screen in every state, light and dark, is on the [contact sheet](docs/scre
 
 ## Status
 
-This is an early preview, in daily use by a few testers. The server side ships with **HealthLog 1.50.0**; HealthLog 1.51.0 (2 January 2027) adds more data types and the workout detail listed below. The app checks `GET /api/version` for the feature `health-connect.sync` before it pairs, and says so plainly when a server doesn't offer it yet. The wire shapes follow the server's OpenAPI document under `/api/health-connect/*`; the design notes are in [`docs/KONZEPT.md`](docs/KONZEPT.md) (German).
+This is an early preview, in daily use by a few testers. The server side ships with **HealthLog 1.50.0**; HealthLog 1.51.0 (2 January 2027) adds more data types and the workout detail listed below; everything else works with 1.50. What changed in the app is in the [changelog](CHANGELOG.md). The app checks `GET /api/version` for the feature `health-connect.sync` before it pairs, and says so plainly when a server doesn't offer it yet. The wire shapes follow the server's OpenAPI document under `/api/health-connect/*`; the design notes are in [`docs/KONZEPT.md`](docs/KONZEPT.md) (German).
 
 ## Getting the app
 
@@ -52,7 +52,7 @@ The newest build is always at the same address:
 
 Releases from v0.1.1 on carry a **signed release build**, so a newer release installs over an older one and keeps your pairing. The v0.1.0 preview was a debug build with a throwaway key; if you installed that one, uninstall it once and pair again.
 
-A Google Play version follows later, without screen time. Play re-signs apps with Google's key, so the GitHub APK and the Play version can't update each other; pick one.
+A Google Play version follows later, without screen time. Whether the GitHub APK and the Play version can update each other depends on the signing key used there, which is not settled yet; until then, pick one.
 
 ## Requirements
 
@@ -75,7 +75,7 @@ Without the Play Store (for example a custom ROM without Google apps) there is n
 
 ## Connecting
 
-In HealthLog on the web, open Settings, Integrations, and choose to connect an Android device. The server shows a QR code, valid for ten minutes; scan it with the phone's camera and the app opens and asks whether to connect to that server, named by its host. Any web page can open such a link, so check the name; nothing is sent before you tap Connect. On a phone that is already connected it says that the new connection replaces the old one, also for another account on the same server. You can also type the address and the code. No password ever touches the app. The token the app gets can read the sync state and send batches, nothing else. It lasts a year, and every sync near its end moves that out, so a phone in use never expires. Disconnecting the phone in HealthLog's settings stops it at once.
+In HealthLog on the web, open Settings, Integrations, and choose to connect an Android device. The server shows a QR code, valid for ten minutes; scan it with the phone's camera and the app opens and asks whether to connect to that server, named by its host. Any web page can open such a link, so check the name; nothing is sent before you tap Connect. On a phone that is already connected it says that the new connection replaces the old one, also for another account on the same server. You can also type the address and the code, once your HealthLog shows them as text; up to 1.50.2 it shows only the QR code. No password ever touches the app. The token the app gets can read the sync state and send batches, nothing else. It lasts a year, and every sync near its end moves that out, so a phone in use never expires. Disconnecting the phone in HealthLog's settings stops it at once.
 
 Then the app says what it will do: which data goes to which server, that it happens about once an hour with the app closed too, and that the first run brings your whole history. Below that you pick the groups: activity and workouts, body and vitals, sleep and mindfulness, food and water, and, on its own and off until you switch it on, cycle and sexual activity. Only what your server takes is offered. "Continue to Health Connect" then opens Health Connect, which asks for the types in the groups you left on and for two extra permissions: reading in the background and reading your history. No health data is read before that button, also when the phone still has the permissions from an earlier connection. "Choose data" in the access card opens the same screen later; a group you switch off there is no longer read, even if Health Connect would still allow it.
 
@@ -106,7 +106,7 @@ Android keeps its usage events for about a week, so the first sync brings over t
 
 ## Background sync
 
-Android decides when background work runs. The app asks for a run about once an hour, whenever there is a network and the battery isn't low. A phone that charges overnight syncs at least once a day; during the day it depends on how often you use the app, because Android gives rarely opened apps fewer runs. Opening the app always syncs. When your server can't be reached, the app tries again after 15 and 30 minutes and then with every hourly run.
+Android decides when background work runs. The app asks for a run about once an hour, whenever there is a network and the battery isn't low. A phone that charges overnight syncs at least once a day, unless its maker or Android's pause for unused apps stops the app altogether (both below); during the day it depends on how often you use the app, because Android gives rarely opened apps fewer runs. Opening the app always syncs. When your server can't be reached, the app tries again after 15 and 30 minutes and then with every hourly run.
 
 Some makers stop background apps hard, Samsung and Xiaomi in particular. The app shows whether battery optimisation is off for it and asks for the exemption with Android's own dialog. It also says when Android starts it only rarely, and when it finds on opening that Android had not let it sync for a day. On Samsung it opens the list "Never sleeping apps" (in German "Apps, die nie im Standby sind"), on Xiaomi the Autostart list, and otherwise links to the page for your phone on [dontkillmyapp.com](https://dontkillmyapp.com). No app can flip those switches for you. "Only on Wi-Fi" holds every sync until the phone is on an unmetered network, and the status says so while one is waiting.
 
@@ -171,7 +171,7 @@ The History screen, above Privacy, keeps what the app did on the phone: which ap
 ## Troubleshooting
 
 - **"Sync not offered".** The server is older than HealthLog 1.50.0. Update it; the app checks again when you try to pair.
-- **The QR code doesn't open the app.** Scan it with the phone's camera app, or type the address and the code in the app. A code is valid for ten minutes and pairs once; "New code" in HealthLog makes another.
+- **The QR code doesn't open the app.** Scan it with the phone's camera app, or type the address and the code in the app when your HealthLog shows them as text (up to 1.50.2 it doesn't). A code is valid for ten minutes and pairs once; "New code" in HealthLog makes another.
 - **No sync for hours, or only when you open the app.** The battery settings of your phone hold the app back. On Samsung: Settings, Battery, Background usage limits, and make sure HealthLog Sync is not under Sleeping or Deep sleeping apps (Never sleeping apps is safest), then App info, Battery, Unrestricted. On Xiaomi: allow Autostart. Other phones: [dontkillmyapp.com](https://dontkillmyapp.com). After a restart the first run can take up to an hour.
 - **A data type stays empty.** Check that it is allowed in Health Connect (the app's access card shows how many are left out) and that a source app writes it there (Health Connect, Data and access, the type, See all entries). Meals and water need the Nutrients module in HealthLog, cycle records need cycle tracking; once switched on, the next sync reads their history.
 - **Readings are skipped.** The History screen names the reason per type. "Not usable" means HealthLog's plausibility check refused the value, for example a respiratory rate outside 3 to 60 breaths per minute, which is almost always a sensor artefact.

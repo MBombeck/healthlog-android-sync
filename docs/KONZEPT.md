@@ -236,7 +236,7 @@ Dann die Unterlagen, die ohnehin sorgfältig sein müssen: eine Datenschutzerkl�
 
 Ich würde mit wenigen Typen starten (Gewicht, Blutdruck, Puls, Ruhepuls, HRV, SpO2, Schlaf, Schritte, Training, Blutzucker) und weitere erst nachreichen, wenn die erste Freigabe steht. Jede neue Gruppe heißt eine neue Erklärung, aber eine kleinere Erstprüfung ist die sicherere.
 
-Parallel ein signiertes APK in GitHub Releases. Weil Play die App mit Googles Schlüssel neu signiert, lassen sich Play-Installation und GitHub-APK nicht ineinander aktualisieren; das muss auf der Download-Seite stehen.
+Parallel ein signiertes APK in GitHub Releases. Signiert Play die App mit einem eigenen Schlüssel von Google, lassen sich Play-Installation und GitHub-APK nicht ineinander aktualisieren; das muss dann auf der Download-Seite stehen. Mit unserem Schlüssel bei Play ginge es. Die Wahl steht noch aus und ist nach dem ersten offenen Test endgültig.
 
 ## Aufwand
 

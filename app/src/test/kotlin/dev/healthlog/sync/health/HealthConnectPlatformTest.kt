@@ -1,6 +1,7 @@
 package dev.healthlog.sync.health
 
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
@@ -165,20 +166,23 @@ class HealthConnectPlatformTest {
         const val PROVIDER_MIN_VERSION = 68623L
     }
 
-    private fun installHealthConnect(versionCode: Long) {
-        val shadow = shadowOf(pm)
-        shadow.installPackage(
-            PackageInfo().apply {
+    private fun installHealthConnect(versionCode: Long) = installHealthConnect(context, versionCode)
+}
+
+/** The Health Connect app from the Play Store, as Android 9 to 13 have it. */
+internal fun installHealthConnect(context: Context, versionCode: Long) {
+    val shadow = shadowOf(context.packageManager)
+    shadow.installPackage(
+        PackageInfo().apply {
+            packageName = HealthConnectGate.PROVIDER
+            longVersionCode = versionCode
+            applicationInfo = ApplicationInfo().apply {
                 packageName = HealthConnectGate.PROVIDER
-                longVersionCode = versionCode
-                applicationInfo = ApplicationInfo().apply {
-                    packageName = HealthConnectGate.PROVIDER
-                    enabled = true
-                }
-            },
-        )
-        val service = ComponentName(HealthConnectGate.PROVIDER, "${HealthConnectGate.PROVIDER}.HealthDataService")
-        shadow.addServiceIfNotPresent(service)
-        shadow.addIntentFilterForService(service, IntentFilter("androidx.health.ACTION_BIND_HEALTH_DATA_SERVICE"))
-    }
+                enabled = true
+            }
+        },
+    )
+    val service = ComponentName(HealthConnectGate.PROVIDER, "${HealthConnectGate.PROVIDER}.HealthDataService")
+    shadow.addServiceIfNotPresent(service)
+    shadow.addIntentFilterForService(service, IntentFilter("androidx.health.ACTION_BIND_HEALTH_DATA_SERVICE"))
 }

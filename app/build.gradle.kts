@@ -91,6 +91,8 @@ android {
             // which only the debug build carries. The screens are the same in
             // both flavours, so one variant draws them; the others run the rest.
             if (it.name != "testGithubDebugUnitTest") it.exclude("**/screens/**")
+            // Google Play gets its own, drawn from the build that goes there.
+            if (it.name != "testPlayDebugUnitTest") it.exclude("**/store/**")
             it.systemProperty("roborazzi.test.record", "true")
             it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
         }

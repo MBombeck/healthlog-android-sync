@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="500" viewBox="0 0 1024 500">
+  <rect width="1024" height="500" fill="#0F766E"/>
+  <g transform="translate(-78 -118) scale(6.6)">
+    <path fill="#FFFFFF" d="M54,76 L37,59.5 C32.5,55 32.5,47.5 37,43 C41.5,38.5 48.5,38.5 53,43 L54,44 L55,43 C59.5,38.5 66.5,38.5 71,43 C75.5,47.5 75.5,55 71,59.5 Z"/>
+    <path fill="#0F766E" d="M48,53 L58,53 L58,49 L65,55 L58,61 L58,57 L48,57 Z"/>
+  </g>
+  <g fill="#FFFFFF" font-family="Inter, Helvetica Neue, Arial, sans-serif">
+    <text x="468" y="222" font-size="62" font-weight="700">HealthLog Sync</text>
+    <text x="470" y="284" font-size="31">Von Health Connect</text>
+    <text x="470" y="326" font-size="31">auf deinen eigenen Server</text>
+  </g>
+</svg>

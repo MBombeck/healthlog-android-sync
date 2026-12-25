@@ -135,7 +135,7 @@ cd healthlog-android-sync
 ./gradlew bundlePlayRelease         # app/build/outputs/bundle/playRelease/app-play-release.aab
 ```
 
-There are two builds from the same code. `github` is the APK on the releases page. `play` is for Google Play and leaves out what Play's rules don't allow: screen time and the direct dialog for the battery exemption, for which it opens the system's list. The store texts are in [`play/`](play), and [`play/permissions.md`](play/permissions.md) has the reason for every permission.
+There are two builds from the same code. `github` is the APK on the releases page. `play` is for Google Play and leaves out what Play's rules don't allow: screen time and the direct dialog for the battery exemption, for which it opens the system's list. The store listing, texts and images, is in [`fastlane/metadata/android`](fastlane/metadata/android), and [`play/permissions.md`](play/permissions.md) has the reason for every permission.
 
 The debug build installs next to a release build and allows plain HTTP, so an emulator can talk to a local server at `http://10.0.2.2:3000`.
 

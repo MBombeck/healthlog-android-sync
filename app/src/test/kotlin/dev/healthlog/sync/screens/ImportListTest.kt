@@ -7,8 +7,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import dev.healthlog.sync.Status
+import dev.healthlog.sync.sync.RunEntry
 import dev.healthlog.sync.sync.TypeProgress
 import dev.healthlog.sync.sync.Work
+import dev.healthlog.sync.ui.HistoryContent
 import dev.healthlog.sync.ui.MainActions
 import dev.healthlog.sync.ui.PermissionSummary
 import dev.healthlog.sync.ui.StatusContent
@@ -66,5 +68,15 @@ class ImportListTest {
         compose.onNodeWithContentDescription("Heart rate, 7 stored, done, 1 partly stored, Skipped: 1 already there").assertExists()
         // Nothing skipped: the read-out ends at the count.
         compose.onNodeWithContentDescription("Steps, 1,906 stored").assertExists()
+    }
+
+    @Test
+    fun `the history says of a sync what was only partly stored, and nothing where all of it was`() {
+        val run = RunEntry(at = 0, firstImport = false, sent = 3, stored = 2, partial = 1)
+        compose.setContent {
+            HealthLogTheme { HistoryContent(importing.copy(runs = listOf(run, run.copy(stored = 3, partial = 0))), emptyList()) }
+        }
+        compose.onNodeWithText("3 sent, 2 stored\n1 partly stored").assertExists()
+        compose.onNodeWithText("3 sent, 3 stored").assertExists()
     }
 }

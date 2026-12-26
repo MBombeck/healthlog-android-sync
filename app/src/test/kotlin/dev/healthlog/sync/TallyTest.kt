@@ -1,5 +1,6 @@
 package dev.healthlog.sync
 
+import dev.healthlog.sync.api.BatchRequest
 import dev.healthlog.sync.api.BatchResponse
 import dev.healthlog.sync.api.ItemResult
 import dev.healthlog.sync.api.WireAggregate
@@ -11,6 +12,7 @@ import dev.healthlog.sync.sync.Tally
 import dev.healthlog.sync.sync.TypeState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 
@@ -71,6 +73,32 @@ class TallyTest {
         val st = TypeState(counted = true).counting(Tally(stored = 4, partial = 1))
         assertEquals(4L to 1L, st.stored to st.partial)
         assertEquals(0L, st.uncounted().partial)
+    }
+
+    @Test
+    fun `an item of which the server refused some rows is partly stored, whatever its status says`() {
+        fun tally(result: String): Tally {
+            val answer = WireJson.decodeFromString(BatchResponse.serializer(), """{"results":[{"kind":"record","index":0,$result}]}""")
+            val batch = Batch(listOf(rec("BloodPressureRecord", "a")), emptyList(), emptyList())
+            assertTrue("final, so not sent again", answer.settled(BatchRequest("live", batch.records)))
+            assertFalse(answer.unwritten)
+            return Tally.each(batch, answer).single().second
+        }
+        val refused = """"refusedRows":{"count":1,"reason":"unwritable"}"""
+        for (status in listOf("inserted", "updated", "unchanged")) {
+            assertEquals(status, Tally(partial = 1), tally(""""status":"$status",$refused"""))
+            assertEquals("a server before 1.51", Tally(stored = 1), tally(""""status":"$status""""))
+        }
+        // Nothing of it is stored, so it stays skipped, once.
+        assertEquals(Tally(skipped = mapOf("unwritable" to 1L)), tally(""""status":"skipped","reason":"unwritable",$refused"""))
+    }
+
+    @Test
+    fun `a record sent in parts is partly stored when the server refused rows of one of them`() {
+        assertEquals(Tally(partial = 1), Tally.once(listOf(Tally(stored = 1), Tally(partial = 1))))
+        assertEquals(Tally(partial = 1), Tally.once(listOf(Tally(partial = 1), Tally(partial = 1))))
+        assertEquals(Tally(partial = 1), Tally.once(listOf(Tally(partial = 1))))
+        assertEquals(Tally(partial = 1), Tally.once(listOf(Tally(skipped = mapOf("folded_window" to 1L)), Tally(partial = 1))))
     }
 
     @Test

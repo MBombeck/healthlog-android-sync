@@ -429,7 +429,17 @@ data class ItemResult(
     val reason: String? = null,
     /** On a stored meal that carried `replaces`: names what the server holds now. Opaque. */
     val state: String? = null,
+    /**
+     * On an item the server keeps as several rows (a blood pressure, a night,
+     * a heart-rate series, a day of phone use): those it refused for good,
+     * also beside `inserted`. Absent before HealthLog 1.51.
+     */
+    val refusedRows: RefusedRows? = null,
 )
+
+/** How many rows, and why the first. Sending the item again does not store them. */
+@Serializable
+data class RefusedRows(val count: Int = 0, val reason: String = "")
 
 // ---------------------------------------------------------------- errors
 

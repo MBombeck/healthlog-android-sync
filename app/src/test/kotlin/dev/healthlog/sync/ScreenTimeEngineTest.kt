@@ -5,6 +5,7 @@ import dev.healthlog.sync.api.BatchResponse
 import dev.healthlog.sync.api.Phase
 import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireAggregate
+import dev.healthlog.sync.api.WireReread
 import dev.healthlog.sync.health.ChangesPage
 import dev.healthlog.sync.health.HealthSource
 import dev.healthlog.sync.health.RecordKind
@@ -131,6 +132,17 @@ class ScreenTimeEngineTest {
 
         engine(store, Server(), screen, at = now.plus(Duration.ofHours(1))).run(listOf(weight), server151, far)
         assertEquals(8, screen.asked.last().size)
+    }
+
+    @Test
+    fun `days of phone use the server asks for go out once more, all Android still holds`() = runTest {
+        val store = InMemorySyncStore()
+        val asks = server151.copy(rereads = mapOf(WireAggregate.SCREEN_TIME to WireReread("k1")))
+        engine(store, Server(), FakeScreenTime()).run(listOf(weight), server151, far)
+        val server = Server()
+        repeat(2) { engine(store, server, FakeScreenTime()).run(listOf(weight), asks, far) }
+        // The week and today, then today alone.
+        assertEquals(8 + 1, server.screenDays.size)
     }
 
     @Test

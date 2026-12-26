@@ -648,10 +648,12 @@ internal fun ImportCard(rows: List<TypeProgress>, title: Int = R.string.import_t
                     pluralStringResource(R.plurals.import_sent, row.sent.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), count)
                 }
                 val skipped = if (stored != null) skippedLine(row.skipped, numbers) else null
+                val partial = if (row.partial > 0) stringResource(R.string.import_partial, numbers.format(row.partial)) else null
                 val spoken = listOfNotNull(
                     label,
                     amount.takeIf { stored != null || !row.done },
                     done.takeIf { row.done },
+                    partial,
                     skipped,
                 ).joinToString(", ")
                 Column(
@@ -672,7 +674,7 @@ internal fun ImportCard(rows: List<TypeProgress>, title: Int = R.string.import_t
                         }
                         if (row.done) Tick(HL.colors.textSecondary)
                     }
-                    skipped?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = HL.colors.textSecondary) }
+                    listOfNotNull(partial, skipped).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = HL.colors.textSecondary) }
                 }
             }
         }

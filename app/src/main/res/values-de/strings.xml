@@ -198,6 +198,7 @@
     </plurals>
     <string name="import_stored">%1$s gespeichert</string>
     <!-- One short line under a type, only when the server did not store some entries -->
+    <string name="import_partial">%1$s teilweise gespeichert</string>
     <string name="import_skipped">Übersprungen: %1$s</string>
     <string name="skip_already_there">%1$s schon vorhanden</string>
     <string name="skip_deleted">%1$s in HealthLog gelöscht</string>

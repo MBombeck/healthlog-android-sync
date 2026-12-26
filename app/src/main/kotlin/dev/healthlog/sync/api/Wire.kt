@@ -109,6 +109,12 @@ data class StateResponse(
      * off, which is how it starts out.
      */
     val storesRoutes: Boolean? = null,
+    /**
+     * What the server asks the phone to read again, by record type or day
+     * total, because it turned the readings away or lost them. Empty before
+     * HealthLog 1.51.
+     */
+    val rereads: Map<String, WireReread> = emptyMap(),
 ) {
     /** Records may carry `device`. */
     val takesOrigin: Boolean get() = RECORD_ORIGIN in capabilities
@@ -143,6 +149,10 @@ data class StateResponse(
         const val MEAL_REPLACES = "meal-replaces"
     }
 }
+
+/** [key] changes with every request; [from] is the instant to read from, null for the whole history. */
+@Serializable
+data class WireReread(val key: String = "", val from: String? = null)
 
 /** Defaults are the server's own limits. */
 @Serializable

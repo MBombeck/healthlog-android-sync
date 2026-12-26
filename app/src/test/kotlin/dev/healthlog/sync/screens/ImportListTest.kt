@@ -59,9 +59,11 @@ class ImportListTest {
             listOf(
                 TypeProgress("WeightRecord", done = true, sent = 731, stored = 12, skipped = mapOf("same_reading_other_source" to 719L)),
                 TypeProgress("StepsRecord", done = false, sent = 1_906, stored = 1_906),
+                TypeProgress("HeartRateRecord", done = true, sent = 9, stored = 7, skipped = mapOf("stale" to 1L), partial = 1),
             ),
         )
         compose.onNodeWithContentDescription("Weight, 12 stored, done, Skipped: 719 already there").assertExists()
+        compose.onNodeWithContentDescription("Heart rate, 7 stored, done, 1 partly stored, Skipped: 1 already there").assertExists()
         // Nothing skipped: the read-out ends at the count.
         compose.onNodeWithContentDescription("Steps, 1,906 stored").assertExists()
     }

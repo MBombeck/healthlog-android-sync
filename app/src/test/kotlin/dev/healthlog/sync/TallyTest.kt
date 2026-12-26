@@ -59,6 +59,21 @@ class TallyTest {
     }
 
     @Test
+    fun `a record sent in parts is partly stored when the server refused one of them`() {
+        val stored = Tally(stored = 1)
+        fun left(reason: String) = Tally(skipped = mapOf(reason to 1L))
+        assertEquals(Tally(partial = 1), Tally.once(listOf(stored, left("unwritable"), stored)))
+        assertEquals(Tally(partial = 1), Tally.once(listOf(left("malformed"), stored)))
+        // Not a refusal: the server has these hours already.
+        assertEquals(stored, Tally.once(listOf(stored, left("folded_window"))))
+        assertEquals(left("unwritable"), Tally.once(listOf(left("unwritable"), left("unwritable"))))
+        assertEquals(Tally(2, emptyMap(), 3), Tally(1, emptyMap(), 1) + Tally(1, emptyMap(), 2))
+        val st = TypeState(counted = true).counting(Tally(stored = 4, partial = 1))
+        assertEquals(4L to 1L, st.stored to st.partial)
+        assertEquals(0L, st.uncounted().partial)
+    }
+
+    @Test
     fun `tallies add up reason by reason`() {
         val sum = Tally(2, mapOf("stale" to 1L)) + Tally(3, mapOf("stale" to 2L, "malformed" to 1L))
         assertEquals(Tally(5, mapOf("stale" to 3L, "malformed" to 1L)), sum)

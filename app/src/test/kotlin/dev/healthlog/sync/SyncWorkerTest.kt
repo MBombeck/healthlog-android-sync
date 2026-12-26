@@ -1,7 +1,11 @@
 package dev.healthlog.sync
 
+import android.app.AppOpsManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.os.Build
 import android.os.Looper
+import android.os.Process
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.PermissionController
@@ -20,6 +24,7 @@ import androidx.work.workDataOf
 import dev.healthlog.sync.health.DataGroup
 import dev.healthlog.sync.health.RecordKinds
 import dev.healthlog.sync.health.installHealthConnect
+import dev.healthlog.sync.screen.UsageAccess
 import dev.healthlog.sync.sync.Notifier
 import dev.healthlog.sync.sync.SyncReceiver
 import dev.healthlog.sync.sync.SyncWorker
@@ -39,7 +44,9 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -265,6 +272,37 @@ class SyncWorkerTest {
         assertEquals(keys[0], keys[1])
         assertEquals("next", token())
         assertEquals(0, state.status.first().lastDropped)
+    }
+
+    @Test
+    fun `a server that fails on the days of phone use gets everything else, and the run says that it failed`() = runBlocking {
+        assumeTrue(UsageAccess.OFFERED)
+        shadowOf(app.getSystemService(AppOpsManager::class.java))
+            .setMode(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), app.packageName, AppOpsManager.MODE_ALLOWED)
+        // One unlock, so there is one day to send.
+        shadowOf(app.getSystemService(UsageStatsManager::class.java))
+            .addEvent("android", System.currentTimeMillis() - 1_000, UsageEvents.Event.KEYGUARD_HIDDEN)
+        app.healthConnect = { healthConnect(listOf(UpsertionChange(weight))) }
+        // One round, so the run ends with the days.
+        state.holdImport()
+        fun run(days: MockResponse): List<String> {
+            server.enqueue(MockResponse().setBody("""{"data":{"wantedTypes":["WeightRecord"],"wantedAggregates":["SCREEN_TIME_DAY"]}}"""))
+            server.enqueue(MockResponse().setBody("""{"data":{"results":[{"kind":"record","index":0,"status":"inserted"}]},"error":null}"""))
+            server.enqueue(days)
+            val before = server.requestCount
+            assertEquals(Result.success(), runBlocking { worker(SyncWorker.TRIGGER_PERIODIC).doWork() })
+            return List(server.requestCount - before) { server.takeRequest(10, TimeUnit.SECONDS)!!.body.readUtf8() }
+        }
+
+        val sent = run(MockResponse().setResponseCode(503))
+        assertTrue("the weight, then the days", "WeightRecord" in sent[1] && "SCREEN_TIME_DAY" in sent[2])
+        assertEquals("next", token())
+        assertEquals(SyncError.SERVER, state.lastError())
+        assertNotNull(state.status.first().lastSuccessAt)
+
+        val stored = """{"data":{"results":[{"kind":"aggregate","index":0,"status":"inserted"}]},"error":null}"""
+        assertTrue("SCREEN_TIME_DAY" in run(MockResponse().setBody(stored))[2])
+        assertNull("the days are through", state.lastError())
     }
 
     @Test

@@ -17,6 +17,7 @@ import dev.healthlog.sync.sync.InMemorySyncStore
 import dev.healthlog.sync.sync.SyncEngine
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -67,10 +68,11 @@ class ScreenTimeEngineTest {
         }
     }
 
-    private class Server(var refuse: Int? = null) {
+    private class Server(var refuse: Int? = null, var fail: Int? = null) {
         val batches = mutableListOf<Batch>()
         suspend fun send(b: Batch): BatchResponse? {
             refuse?.let { if (b.aggregates.any { a -> a.metric == WireAggregate.SCREEN_TIME }) throw ApiException.Failed(it, "refused") }
+            fail?.let { if (b.aggregates.any { a -> a.metric == WireAggregate.SCREEN_TIME }) throw ApiException.RetryLater(it, null) }
             batches += b
             return null
         }
@@ -143,6 +145,41 @@ class ScreenTimeEngineTest {
         repeat(2) { engine(store, server, FakeScreenTime()).run(listOf(weight), asks, far) }
         // The week and today, then today alone.
         assertEquals(8 + 1, server.screenDays.size)
+
+        // A server that fails on them has not had them yet: the request holds.
+        val again = server151.copy(rereads = mapOf(WireAggregate.SCREEN_TIME to WireReread("k2")))
+        assertTrue(engine(store, Server(fail = 503), FakeScreenTime()).run(listOf(weight), again, far).screenTimeOpen)
+        val back = Server()
+        engine(store, back, FakeScreenTime()).run(listOf(weight), again, far)
+        assertEquals(8, back.screenDays.size)
+    }
+
+    @Test
+    fun `a server that fails on the days gets the history all the same, and the days with the next run`() = runTest {
+        for (code in listOf(500, 503, 200)) {
+            val store = InMemorySyncStore()
+            val screen = FakeScreenTime()
+            val result = engine(store, Server(fail = code), screen).run(listOf(weight), server151, far)
+            assertTrue("$code", result.screenTimeOpen)
+            assertFalse("$code", result.backfillPending)
+            assertTrue("$code", store.load("WeightRecord").backfillDone)
+            assertNull("$code", store.load(SyncEngine.SCREEN_TIME_STATE).completeThrough)
+
+            val server = Server()
+            val next = engine(store, server, screen, at = now.plus(Duration.ofHours(1))).run(listOf(weight), server151, far)
+            assertFalse("$code", next.screenTimeOpen)
+            assertEquals("$code", 8, server.screenDays.size)
+        }
+    }
+
+    @Test
+    fun `asked for fewer requests, or with nothing but the days to send, the run ends`() = runTest {
+        for ((code, kinds) in listOf(429 to listOf(weight), 500 to emptyList())) {
+            val store = InMemorySyncStore()
+            val ended = runCatching { engine(store, Server(fail = code), FakeScreenTime()).run(kinds, server151, far) }
+            assertEquals(code, (ended.exceptionOrNull() as? ApiException.RetryLater)?.code)
+            assertNull(store.load(SyncEngine.SCREEN_TIME_STATE).completeThrough)
+        }
     }
 
     @Test

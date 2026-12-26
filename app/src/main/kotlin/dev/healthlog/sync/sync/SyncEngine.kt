@@ -45,6 +45,8 @@ data class RunResult(
     val routesPending: Boolean = false,
     /** Types Health Connect could not read for a reason of their own; the run went on without them. */
     val unreadable: Set<String> = emptySet(),
+    /** The server could not take the days of phone use just now; the run went on without them. */
+    val screenTimeOpen: Boolean = false,
 ) {
     /** Work is left that a follow-up run should pick up soon. */
     val pending: Boolean get() = backfillPending || changesPending || routesPending
@@ -158,6 +160,9 @@ class SyncEngine(
     /** See [RunResult.unreadable]. */
     private val unreadable = mutableSetOf<String>()
 
+    /** See [RunResult.screenTimeOpen]. */
+    private var screenTimeOpen = false
+
     /** What the store holds under [WORKOUT_FOLLOW_STATE], and the sessions of the batch being filled. */
     private var followed = TypeState()
     private val sentSessions = mutableListOf<SourceRecord>()
@@ -185,6 +190,7 @@ class SyncEngine(
         sentSessions.clear()
         stretch.clear()
         unreadable.clear()
+        screenTimeOpen = false
         forgetUnlisted(server)
         settleHistories()
         healNutrition(server)
@@ -225,7 +231,7 @@ class SyncEngine(
         }
         return RunResult(
             sentRecords, sentAggregates, sentDeletes, backfillPending, brake.dropped, changesPending,
-            runAnswered, runSources.toMap(), routesPending, unreadable.toSet(),
+            runAnswered, runSources.toMap(), routesPending, unreadable.toSet(), screenTimeOpen,
         )
     }
 
@@ -246,7 +252,7 @@ class SyncEngine(
         }
         ctx.batcher.flush()
         if (!changesPending) apart(RecordEncoder.EXERCISE) { sendLateDetail(readable(kinds), ctx, started) }
-        sendScreenTime(ctx)
+        sendScreenTime(ctx, alone = kinds.isEmpty())
         extendHistory(kinds, ctx.history)
         ctx.batcher.phase = Phase.BACKFILL
         // Out of time in the change logs: the types behind have no token yet,
@@ -536,11 +542,13 @@ class SyncEngine(
      * Nothing at all for a server that does not list `SCREEN_TIME_DAY` (1.50
      * and older, or the module off), or without usage access.
      *
-     * The days go in a batch of their own, so a server that refuses them
-     * holds back neither the change logs nor the first import; the next run
-     * sends them again.
+     * The days go in a batch of their own, so a server that refuses them, or
+     * fails on them, holds back neither the change logs nor the first import;
+     * the next run sends them again. A server that asks for fewer requests
+     * (429) means every batch and ends the run, and so does any failure when
+     * the days are all the run has to send ([alone]).
      */
-    private suspend fun sendScreenTime(ctx: Ctx) {
+    private suspend fun sendScreenTime(ctx: Ctx, alone: Boolean) {
         val source = screenTime ?: return
         if (WireAggregate.SCREEN_TIME !in ctx.server.wantedAggregates || !source.granted()) return
         val now = clock()
@@ -562,6 +570,9 @@ class SyncEngine(
             batcher.flush()
         } catch (e: ApiException.Failed) {
             if (e.code !in RefusalBrake.SPLITTABLE) throw e
+        } catch (e: ApiException.RetryLater) {
+            if (alone || e.code == 429) throw e
+            screenTimeOpen = true
         }
     }
 

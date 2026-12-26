@@ -45,6 +45,8 @@ data class RunResult(
     val routesPending: Boolean = false,
     /** Types Health Connect could not read for a reason of their own; the run went on without them. */
     val unreadable: Set<String> = emptySet(),
+    /** The server could not take the days of phone use just now; the run went on without them. */
+    val screenTimeOpen: Boolean = false,
 ) {
     /** Work is left that a follow-up run should pick up soon. */
     val pending: Boolean get() = backfillPending || changesPending || routesPending
@@ -97,6 +99,9 @@ data class RunResult(
  * so once the server lists it again its history is read from the beginning
  * ([forgetUnlisted]).
  *
+ * [ledger] is what this phone sent for each day total and meal, which a
+ * server that asks for it needs to make one smaller ([Replacing]).
+ *
  * [onBackfillPass] is told after every pass how many of the run's types have
  * their history complete, for the status screen.
  *
@@ -122,6 +127,7 @@ class SyncEngine(
     private val onBackfillPass: suspend (done: Int, total: Int) -> Unit = { _, _ -> },
     private val screenTime: ScreenTimeSource? = null,
     private val sharedRoutes: MutableMap<String, List<WireRoutePoint>> = mutableMapOf(),
+    private val ledger: SentLedger = InMemorySentLedger(),
 ) {
     private val source: HealthSource = MarkedSource(source)
     private var sentRecords = 0
@@ -154,6 +160,9 @@ class SyncEngine(
     /** See [RunResult.unreadable]. */
     private val unreadable = mutableSetOf<String>()
 
+    /** See [RunResult.screenTimeOpen]. */
+    private var screenTimeOpen = false
+
     /** What the store holds under [WORKOUT_FOLLOW_STATE], and the sessions of the batch being filled. */
     private var followed = TypeState()
     private val sentSessions = mutableListOf<SourceRecord>()
@@ -181,6 +190,7 @@ class SyncEngine(
         sentSessions.clear()
         stretch.clear()
         unreadable.clear()
+        screenTimeOpen = false
         forgetUnlisted(server)
         settleHistories()
         healNutrition(server)
@@ -188,13 +198,14 @@ class SyncEngine(
         followed = store.load(WORKOUT_FOLLOW_STATE)
         val started = clock()
         val skip = server.skipPackages.toSet()
+        val replacing = Replacing(ledger, server, wholeFrom = if (history) null else firstWholeDay(started), send)
         val brake = RefusalBrake({ batch ->
             // The one place that decides whether maker and model, and how a
             // record came about with a session's text, go out: a server that
             // does not announce them refuses the unknown key.
             val origin = if (server.takesOrigin) batch else batch.withoutOrigin()
             val detail = if (server.takesDetail) origin else origin.withoutDetail()
-            val answer = send(if (server.takesWorkoutDetail) detail else detail.withoutWorkoutDetail())
+            val answer = replacing.send(if (server.takesWorkoutDetail) detail else detail.withoutWorkoutDetail())
             if (answer != null) {
                 val each = Tally.each(batch, answer)
                 each.forEach { (_, one) -> runAnswered += one }
@@ -220,7 +231,7 @@ class SyncEngine(
         }
         return RunResult(
             sentRecords, sentAggregates, sentDeletes, backfillPending, brake.dropped, changesPending,
-            runAnswered, runSources.toMap(), routesPending, unreadable.toSet(),
+            runAnswered, runSources.toMap(), routesPending, unreadable.toSet(), screenTimeOpen,
         )
     }
 
@@ -241,7 +252,7 @@ class SyncEngine(
         }
         ctx.batcher.flush()
         if (!changesPending) apart(RecordEncoder.EXERCISE) { sendLateDetail(readable(kinds), ctx, started) }
-        sendScreenTime(ctx)
+        sendScreenTime(ctx, alone = kinds.isEmpty())
         extendHistory(kinds, ctx.history)
         ctx.batcher.phase = Phase.BACKFILL
         // Out of time in the change logs: the types behind have no token yet,
@@ -303,7 +314,9 @@ class SyncEngine(
         if (server.wantedTypes.isEmpty() && server.wantedAggregates.isEmpty()) return
         for (kind in RecordKinds.all) {
             if (RecordKinds.wanted(kind, server)) continue
-            if (store.load(kind.name) != TypeState()) store.save(kind.name, TypeState())
+            if (store.load(kind.name) == TypeState()) continue
+            store.save(kind.name, TypeState())
+            ledger.forget(HealthConnectSource.dailyMetric(kind)?.first ?: kind.name)
         }
         // Screen time switched off in HealthLog: once it is on again, the
         // week Android still holds goes out again.
@@ -529,11 +542,13 @@ class SyncEngine(
      * Nothing at all for a server that does not list `SCREEN_TIME_DAY` (1.50
      * and older, or the module off), or without usage access.
      *
-     * The days go in a batch of their own, so a server that refuses them
-     * holds back neither the change logs nor the first import; the next run
-     * sends them again.
+     * The days go in a batch of their own, so a server that refuses them, or
+     * fails on them, holds back neither the change logs nor the first import;
+     * the next run sends them again. A server that asks for fewer requests
+     * (429) means every batch and ends the run, and so does any failure when
+     * the days are all the run has to send ([alone]).
      */
-    private suspend fun sendScreenTime(ctx: Ctx) {
+    private suspend fun sendScreenTime(ctx: Ctx, alone: Boolean) {
         val source = screenTime ?: return
         if (WireAggregate.SCREEN_TIME !in ctx.server.wantedAggregates || !source.granted()) return
         val now = clock()
@@ -555,6 +570,9 @@ class SyncEngine(
             batcher.flush()
         } catch (e: ApiException.Failed) {
             if (e.code !in RefusalBrake.SPLITTABLE) throw e
+        } catch (e: ApiException.RetryLater) {
+            if (alone || e.code == 429) throw e
+            screenTimeOpen = true
         }
     }
 
@@ -607,13 +625,14 @@ class SyncEngine(
                 days += page.upserts.flatMap { localDays(it.wire, zone) }
                 // A deletion carries only the id, so the day it touched is unknown.
                 if (page.deletions.isNotEmpty()) recountFrom(kind, st, now)?.let { days += daysFrom(it, dayOf(now)) }
-                if (!page.hasMore) days += finishedDays(kind, st, now)
             } else {
                 // Deletions first: a record that replaces another at the same
                 // time must not meet the old one when a page fills two batches.
                 page.deletions.forEach { ctx.batcher.delete(it) }
                 page.upserts.filter { it.wire.dataOrigin !in ctx.skip }.forEach { add(it, ctx) }
             }
+            // Counted with the days of the log, which alone can empty one. Asked before the log moves on.
+            val also = if (!kind.summed || page.hasMore) emptyList() else finishedDays(kind, st, now) + daysForLedger(kind, ctx, st, now)
             st = st.copy(
                 changesToken = page.nextToken,
                 lastSyncedAt = if (page.hasMore) st.lastSyncedAt else now.toEpochMilli(),
@@ -636,8 +655,11 @@ class SyncEngine(
             // The pages of a long log mostly touch the same days, so a summed
             // type is counted once, at the end.
             if (kind.summed) {
-                for (run in contiguousRuns(days)) {
-                    dayTotals(kind, ctx, run.first(), run.last(), clearFrom = run.first()).forEach { ctx.batcher.add(it) }
+                for (run in contiguousRuns(days + also)) {
+                    dayTotals(kind, ctx, run.first(), run.last(), clearFrom = run.first(), changed = days).forEach { ctx.batcher.add(it) }
+                }
+                if (!page.hasMore && ctx.server.takesDayTotalReplaces) {
+                    ctx.batcher.afterSent { store.save(ledgerMark(kind), TypeState(backfillDone = true)) }
                 }
                 ctx.batcher.afterSent { store.save(kind.name, read.copy(daysToCount = emptySet())) }
             }
@@ -656,6 +678,19 @@ class SyncEngine(
         val first = recountFrom(kind, st, now) ?: return emptyList()
         return daysFrom(maxOf(since, first), dayOf(now).minusDays(1))
     }
+
+    /**
+     * The last thirty days, once, when the server first asks what a total
+     * replaces: what an earlier version of the app sent is not in the [ledger],
+     * and a day the phone does not know as its own could never get smaller. A
+     * history that is still being read brings its days by itself.
+     */
+    private suspend fun daysForLedger(kind: RecordKind, ctx: Ctx, st: TypeState, now: Instant): List<LocalDate> {
+        if (!ctx.server.takesDayTotalReplaces || store.load(ledgerMark(kind)).backfillDone) return emptyList()
+        return recountFrom(kind, st, now)?.let { daysFrom(it, dayOf(now)) }.orEmpty()
+    }
+
+    private fun ledgerMark(kind: RecordKind) = "$LEDGER_STATE/${kind.name}"
 
     private fun daysFrom(first: LocalDate, last: LocalDate): List<LocalDate> =
         generateSequence(first) { it.plusDays(1) }.takeWhile { it <= last }.toList()
@@ -781,7 +816,9 @@ class SyncEngine(
 
         val again = st.modifiedSince
         // As far back from the gap as a deletion is followed in the change log.
-        val clearFrom = if (again != null && kind.clearsEmptyDays) firstWholeDay(Instant.ofEpochMilli(again)) else null
+        // Not for a server that asks what a total replaces: there only a change
+        // Health Connect reported empties a day, see [emptiedDays].
+        val clearFrom = if (again != null && kind.clearsEmptyDays && !ctx.server.takesDayTotalReplaces) firstWholeDay(Instant.ofEpochMilli(again)) else null
 
         if (st.backfillFloor == null) {
             val earliest = source.earliest(kind).let { if (kind.summed) secondFloor(st, it, clearFrom, now) else it }
@@ -979,14 +1016,31 @@ class SyncEngine(
      * may not read only looks empty and is never cleared, nor is one from
      * before this phone's history: that total came from another phone.
      */
-    private suspend fun dayTotals(kind: RecordKind, ctx: Ctx, from: LocalDate, to: LocalDate, clearFrom: LocalDate?): List<WireAggregate> {
+    private suspend fun dayTotals(
+        kind: RecordKind, ctx: Ctx, from: LocalDate, to: LocalDate, clearFrom: LocalDate?, changed: Set<LocalDate> = emptySet(),
+    ): List<WireAggregate> {
         val totals = source.dailyTotals(kind, from, to)
-        if (clearFrom == null || !kind.clearsEmptyDays) return totals
+        val asksWhatIsReplaced = ctx.server.takesDayTotalReplaces
+        if (clearFrom == null || !(kind.clearsEmptyDays || asksWhatIsReplaced)) return totals
         val metric = HealthConnectSource.dailyMetric(kind)?.first ?: return totals
         val own = dayOf(Instant.ofEpochMilli(current(kind).ownStart ?: return totals))
         val readable = if (ctx.history) null else firstWholeDay(clock())
         val first = listOfNotNull(from, clearFrom, own, readable).max()
-        return withEmptyDays(totals, metric, first, to, clock().toString())
+        if (!asksWhatIsReplaced) return withEmptyDays(totals, metric, first, to, clock().toString())
+        return totals + emptiedDays(kind, metric, changed.filter { it in first..to }, totals.mapNotNull { it.day }.toSet())
+    }
+
+    /**
+     * A 0 of [metric] for each of [days], which the change log touched, that
+     * this phone sent a total for and that has nothing left in Health Connect,
+     * neither a total ([have]) nor a record. It takes the total back.
+     */
+    private suspend fun emptiedDays(kind: RecordKind, metric: String, days: List<LocalDate>, have: Set<String>): List<WireAggregate> {
+        return ledger.load(metric, days.map(LocalDate::toString))
+            .filter { (day, sent) -> day !in have && (sent.open + listOfNotNull(sent.acked)).any { it.toDouble() != 0.0 } }
+            .keys.sorted().map(LocalDate::parse)
+            .filter { source.isEmpty(kind, it) }
+            .map { WireAggregate.dayTotal(metric, it, 0.0, clock().toString()) }
     }
 
     private fun dayOf(instant: Instant): LocalDate = instant.atZone(zone).toLocalDate()
@@ -1023,6 +1077,9 @@ class SyncEngine(
 
         /** Where the store keeps that histories read by an earlier app version were settled ([extendHistory]). */
         const val HISTORY_STATE = "History"
+
+        /** Where the store keeps, per summed type, that its last days were counted for the ledger ([daysForLedger]). */
+        const val LEDGER_STATE = "Ledger"
 
         /** A window grows to at most this many of the server's; what [longest] allows ends it before. */
         private const val MAX_STRETCH = 64
@@ -1112,6 +1169,7 @@ private class MarkedSource(private val source: HealthSource) : HealthSource {
         marked { source.read(kind, start, end, pageToken) }
     override suspend fun earliest(kind: RecordKind) = marked { source.earliest(kind) }
     override suspend fun dailyTotals(kind: RecordKind, from: LocalDate, to: LocalDate) = marked { source.dailyTotals(kind, from, to) }
+    override suspend fun isEmpty(kind: RecordKind, day: LocalDate) = marked { source.isEmpty(kind, day) }
     override suspend fun hourlyHeartRate(start: Instant, end: Instant) = marked { source.hourlyHeartRate(start, end) }
     override suspend fun workoutDetail(session: SourceRecord) = marked { source.workoutDetail(session) }
 }

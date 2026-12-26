@@ -117,6 +117,13 @@ class HealthConnectSource(
         }
     }
 
+    override suspend fun isEmpty(kind: RecordKind, day: LocalDate): Boolean {
+        val range = TimeRangeFilter.between(day.atStartOfDay(), day.plusDays(1).atStartOfDay())
+        val records = client.readRecords(ReadRecordsRequest(recordType = kind.type, timeRangeFilter = range, pageSize = 1)).records
+        // Asked after the read: a permission taken back meanwhile leaves nothing to see.
+        return records.isEmpty() && kind.readPermission in client.permissionController.getGrantedPermissions()
+    }
+
     override suspend fun hourlyHeartRate(start: Instant, end: Instant): List<WireAggregate> {
         val groups = client.aggregateGroupByDuration(
             AggregateGroupByDurationRequest(

@@ -78,6 +78,19 @@ class TallyTest {
     }
 
     @Test
+    fun `every reason HealthLog names has a group`() {
+        // HC_SKIP_REASONS of HealthLog 1.51.
+        val reasons = """
+            same_reading_other_source same_instant_exists profile_height_set hour_already_raw folded_window stale
+            day_logged_elsewhere heavier_flow_same_day deleted_in_healthlog excluded deleted type_not_wanted
+            cycle_module_off nutrients_module_off skipped_package out_of_range malformed no_value unknown_stage
+            out_of_bed unmapped_stage meal_record unit_mismatch unknown_nutrient value_out_of_range time_invalid
+            empty unwritable write_failed upsert_failed
+        """.trim().split(Regex("\\s+"))
+        assertEquals(emptyList<String>(), reasons.filter { SkipGroup.of(it) == SkipGroup.OTHER })
+    }
+
+    @Test
     fun `skip reasons fold into a few groups, largest first, the rest as other`() {
         assertEquals(
             listOf(SkipGroup.ALREADY_THERE to 7L, SkipGroup.NOT_USABLE to 2L),
@@ -87,6 +100,12 @@ class TallyTest {
             listOf(SkipGroup.ALREADY_THERE to 5L, SkipGroup.OTHER to 4L),
             SkipGroup.summary(mapOf("stale" to 5L, "malformed" to 2L, "deleted_in_healthlog" to 1L, "something_new" to 1L)),
         )
+        assertEquals(
+            "what is missing on the server is never folded away",
+            listOf(SkipGroup.NOT_SAVED to 1L, SkipGroup.ALREADY_THERE to 5L, SkipGroup.OTHER to 3L),
+            SkipGroup.summary(mapOf("stale" to 5L, "malformed" to 2L, "deleted" to 1L, "unwritable" to 1L)),
+        )
+        assertEquals(6L, SkipGroup.notSaved(mapOf("stale" to 5L, "unwritable" to 1L, "write_failed" to 2L, "upsert_failed" to 3L)))
         assertEquals(SkipGroup.OTHER, SkipGroup.of("a_reason_from_a_newer_server"))
         assertEquals(emptyList<Pair<SkipGroup, Long>>(), SkipGroup.summary(mapOf("stale" to 0L)))
     }

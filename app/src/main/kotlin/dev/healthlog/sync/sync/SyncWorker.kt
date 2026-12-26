@@ -266,6 +266,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 },
                 screenTime = screenTime,
                 sharedRoutes = app.sharedRoutes,
+                ledger = app.sent.of(pairing.id),
             )
             val result = engine.run(
                 kinds, serverState,
@@ -286,13 +287,14 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 answered = result.answered,
                 sources = result.sources,
                 firstImport = firstImport,
-                dropped = result.dropped,
+                dropped = result.dropped + SkipGroup.notSaved(result.answered.skipped).toInt(),
                 backfillDone = kinds.count { store.load(it.name).backfillDone },
                 backfillTotal = kinds.size,
             )
             Notifier.clearProblem(applicationContext)
             // Everything else went out, but the screen must not call that all.
             if (result.unreadable.isNotEmpty()) fail(state, pairing.id, SyncError.HEALTH_CONNECT_BUSY, Result.success())
+            if (result.screenTimeOpen) fail(state, pairing.id, SyncError.SERVER, Result.success())
             // Said once per type, for instance when the server starts taking
             // hydration and the user had not allowed it; never again after that.
             if (state.claimMissingNotice(selection.missing, heard = Notifier.heard(applicationContext))) {

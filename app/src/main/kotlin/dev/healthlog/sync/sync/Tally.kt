@@ -1,21 +1,26 @@
 package dev.healthlog.sync.sync
 
 import dev.healthlog.sync.api.BatchResponse
+import dev.healthlog.sync.api.ItemResult
 
 /**
  * What the server did with the items of one type: how many it holds (new,
  * updated, or already there unchanged) and how many it did not store, by its
- * reason. A refused item (`rejected`) is never counted as stored.
+ * reason. A refused item (`rejected`) is never counted as stored. [partial]
+ * are items of which it holds some and refused the rest: a record sent in
+ * parts, or one it keeps as several rows ([ItemResult.refusedRows]).
  */
-data class Tally(val stored: Long = 0, val skipped: Map<String, Long> = emptyMap()) {
+data class Tally(val stored: Long = 0, val skipped: Map<String, Long> = emptyMap(), val partial: Long = 0) {
     operator fun plus(other: Tally) = Tally(
         stored + other.stored,
         (skipped.keys + other.skipped.keys).associateWith { (skipped[it] ?: 0) + (other.skipped[it] ?: 0) },
+        partial + other.partial,
     )
 
     companion object {
         private val STORED = setOf("inserted", "updated", "unchanged")
         private val NOT_STORED = setOf("skipped", "rejected")
+        private val REFUSED = setOf(SkipGroup.NOT_SAVED, SkipGroup.NOT_USABLE)
 
         /**
          * The server's answer to each item of [batch], as the item the batch
@@ -30,7 +35,7 @@ data class Tally(val stored: Long = 0, val skipped: Map<String, Long> = emptyMap
                 else -> null
             } ?: return@mapNotNull null
             when (r.status) {
-                in STORED -> item to Tally(stored = 1)
+                in STORED -> item to if ((r.refusedRows?.count ?: 0) > 0) Tally(partial = 1) else Tally(stored = 1)
                 in NOT_STORED -> item to Tally(skipped = mapOf((r.reason ?: r.status) to 1L))
                 else -> null
             }
@@ -38,11 +43,16 @@ data class Tally(val stored: Long = 0, val skipped: Map<String, Long> = emptyMap
 
         /**
          * One record from the answers to its [parts] (a long heart-rate series
-         * goes out in several): stored when the server holds any part, else
-         * skipped once, for the first part's reason. Null without an answer.
+         * goes out in several): partial when the server holds one part and
+         * refused another or some of its rows, stored when it holds any and has a reason of its own
+         * for the rest, else skipped once, for the first part's reason. Null
+         * without an answer.
          */
         fun once(parts: List<Tally>): Tally? =
-            if (parts.any { it.stored > 0 }) Tally(stored = 1) else parts.firstOrNull()?.let { first ->
+            if (parts.any { it.stored > 0 || it.partial > 0 }) {
+                val refused = parts.any { p -> p.partial > 0 || p.skipped.keys.any { SkipGroup.of(it) in REFUSED } }
+                if (refused) Tally(partial = 1) else Tally(stored = 1)
+            } else parts.firstOrNull()?.let { first ->
                 Tally(skipped = first.skipped.keys.take(1).associateWith { 1L })
             }
     }

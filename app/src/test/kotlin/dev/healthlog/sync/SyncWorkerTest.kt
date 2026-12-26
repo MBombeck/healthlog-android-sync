@@ -26,6 +26,7 @@ import dev.healthlog.sync.health.RecordKinds
 import dev.healthlog.sync.health.installHealthConnect
 import dev.healthlog.sync.screen.UsageAccess
 import dev.healthlog.sync.sync.Notifier
+import dev.healthlog.sync.sync.RunResult
 import dev.healthlog.sync.sync.SyncReceiver
 import dev.healthlog.sync.sync.SyncWorker
 import kotlinx.coroutines.CoroutineScope
@@ -252,6 +253,28 @@ class SyncWorkerTest {
         val status = state.status.first()
         assertEquals(1, status.lastDropped)
         assertEquals(mapOf("unwritable" to 1L), status.runs.first().skipped)
+    }
+
+    @Test
+    fun `a reading of which the server refused a part is sent once and stands as partly stored in the history`() = runBlocking {
+        state.holdImport()
+        val (result, keys) = runWithAWeight(attempt = 0, """"status":"inserted","refusedRows":{"count":1,"reason":"unwritable"}""")
+        assertEquals(Result.success(), result)
+        assertEquals(1, keys.size)
+        assertEquals("next", token())
+        val run = state.status.first().runs.first()
+        assertEquals(Triple(1, 0L, 1L), Triple(run.sent, run.stored, run.partial))
+        assertNull(state.lastError())
+    }
+
+    @Test
+    fun `what a run left open is named whole`() {
+        fun run(unreadable: Set<String>, days: Boolean) =
+            SyncWorker.leftOpen(RunResult(1, 0, 0, backfillPending = false, unreadable = unreadable, screenTimeOpen = days))
+        assertNull(run(emptySet(), days = false))
+        assertEquals(SyncError.HEALTH_CONNECT_BUSY, run(setOf("WeightRecord"), days = false))
+        assertEquals(SyncError.SERVER, run(emptySet(), days = true))
+        assertEquals(SyncError.SERVER_AND_HEALTH_CONNECT_BUSY, run(setOf("WeightRecord"), days = true))
     }
 
     @Test

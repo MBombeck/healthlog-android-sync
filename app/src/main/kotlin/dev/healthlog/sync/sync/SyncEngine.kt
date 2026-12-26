@@ -99,6 +99,9 @@ data class RunResult(
  * so once the server lists it again its history is read from the beginning
  * ([forgetUnlisted]).
  *
+ * A server that lost readings, or turned them away and wants them now, asks for
+ * the type once more ([takeRereads]).
+ *
  * [ledger] is what this phone sent for each day total and meal, which a
  * server that asks for it needs to make one smaller ([Replacing]).
  *
@@ -193,6 +196,7 @@ class SyncEngine(
         screenTimeOpen = false
         forgetUnlisted(server)
         settleHistories()
+        takeRereads(kinds, server)
         healNutrition(server)
         rereadWorkouts(kinds, server, workoutTypes)
         followed = store.load(WORKOUT_FOLLOW_STATE)
@@ -329,6 +333,41 @@ class SyncEngine(
     }
 
     /**
+     * Opens the history of every type the server asks for again
+     * ([StateResponse.rereads]), down to where it asks from. The change token
+     * stays, and so does every other type.
+     *
+     * The request's key is stored in the same write that opens the history, so
+     * a run that ends right after neither forgets the request nor takes it
+     * twice, and the read goes on from its stored position like any other. A
+     * type whose history is still being read is taken once that is done: a
+     * server that asked with a new key every time could otherwise keep it from
+     * ever ending. One that has not begun is about to be read as a whole
+     * anyway. A type the app may not read keeps its request until it may.
+     *
+     * Of the days of phone use, all that Android still holds goes out again.
+     */
+    private suspend fun takeRereads(kinds: List<RecordKind>, server: StateResponse) {
+        for (kind in kinds) {
+            val asked = listOfNotNull(kind.name, HealthConnectSource.dailyMetric(kind)?.first).mapNotNull { server.rereads[it] }.filter { it.key.isNotEmpty() }
+            if (asked.isEmpty()) continue
+            val key = asked.joinToString(" ") { it.key }
+            val st = store.load(kind.name)
+            if (st.rereadKey == key) continue
+            if (st.backfillDone) {
+                // The whole history when one of them does not say from where.
+                val from = asked.minOf { millis(it.from) ?: 0L }
+                store.save(kind.name, st.again(dayAfter(clock())).copy(rereadKey = key, rereadFrom = from))
+            } else if (st.backfillCursor == null) {
+                store.save(kind.name, st.copy(rereadKey = key))
+            }
+        }
+        val days = server.rereads[WireAggregate.SCREEN_TIME]?.takeIf { it.key.isNotEmpty() } ?: return
+        val st = store.load(SCREEN_TIME_STATE)
+        if (st.rereadKey != days.key) store.save(SCREEN_TIME_STATE, st.copy(completeThrough = null, rereadKey = days.key))
+    }
+
+    /**
      * Reads meals and water again from their beginning when their history was
      * imported while the server's nutrients module was off. A server before
      * HealthLog 1.50.1 asked for both even then, answered every one
@@ -418,12 +457,14 @@ class SyncEngine(
      * gaps ([TypeState.missingBelow]) down to the oldest record. A read after
      * an expired token that is still open covers that itself: it goes on where
      * it is, down to the oldest record there is now, and in full from there on.
+     * A read the server asked for ends first.
      */
     private suspend fun extendHistory(kinds: List<RecordKind>, history: Boolean) {
         if (!history) return
         for (kind in kinds) {
             val st = store.load(kind.name)
             val below = st.missingBelow ?: continue
+            if (st.rereadFrom != null) continue
             store.save(
                 kind.name,
                 if (st.modifiedSince != null) {
@@ -735,7 +776,8 @@ class SyncEngine(
      * Moves [kind]'s position to [st] now, and in the store once the server
      * has every record read before it, counting the answers to the records
      * handed since the last position and no others. What is read again after an
-     * expired token stands in for the change log and is not [count]ed either.
+     * expired token stands in for the change log, and what the server asked for
+     * again was counted the first time; neither is [count]ed.
      */
     private suspend fun advance(kind: RecordKind, ctx: Ctx, st: TypeState, count: Boolean = true) {
         working[kind.name] = st
@@ -808,9 +850,10 @@ class SyncEngine(
         if (clock() >= ctx.deadline) return Step.OUT_OF_TIME
         val now = clock()
         val cursor = Instant.ofEpochMilli(st.backfillCursor ?: dayAfter(now))
-        if (!ctx.history) {
-            // Health Connect leaves older records out without a word.
-            val whole = minOf(cursor, firstWholeDay(now).atStartOfDay(zone).toInstant()).toEpochMilli()
+        val asked = st.rereadFrom
+        // Health Connect leaves older records out without a word.
+        val whole = minOf(cursor, firstWholeDay(now).atStartOfDay(zone).toInstant()).toEpochMilli()
+        if (!ctx.history && (asked == null || asked < whole)) {
             st = st.copy(missingBelow = maxOf(whole, st.missingBelow ?: whole))
         }
 
@@ -827,12 +870,12 @@ class SyncEngine(
             if (earliest == null) {
                 advance(
                     kind, ctx,
-                    st.copy(backfillDone = true, backfillFloor = startOfDay(now).toEpochMilli(), backfillPageToken = null, modifiedSince = null),
+                    st.copy(backfillDone = true, backfillFloor = startOfDay(now).toEpochMilli(), backfillPageToken = null, modifiedSince = null, rereadFrom = null),
                 )
                 return Step.DONE
             }
             val limit = ctx.server.historyFrom?.let(Instant::parse)
-            val floor = startOfDay(listOfNotNull(earliest, limit).max()).toEpochMilli()
+            val floor = startOfDay(listOfNotNull(earliest, limit, asked?.let(Instant::ofEpochMilli)).max()).toEpochMilli()
             // A whole read that ends further back starts this phone's history there.
             st = st.copy(backfillFloor = floor, ownFrom = st.ownFrom?.takeIf { again != null || it <= floor })
             advance(kind, ctx, st)
@@ -840,12 +883,13 @@ class SyncEngine(
         // From here down the first read may have left gaps, so everything goes out, not only what is new.
         val missing = st.missingBelow?.takeIf { again != null && ctx.history }?.let(Instant::ofEpochMilli)
         val since = again?.takeIf { missing == null || cursor > missing }
+        val counts = since == null && asked == null
 
         // A second read without the history permission stops where Health
         // Connect may refuse it, and at a whole day for totals: half of one
         // would replace the whole total the server has.
         val reach = when {
-            ctx.history || again == null -> Instant.MIN
+            ctx.history || (again == null && asked == null) -> Instant.MIN
             kind.summed -> firstWholeDay(now).atStartOfDay(zone).toInstant()
             else -> now.minus(REACH_WITHOUT_HISTORY)
         }
@@ -885,9 +929,9 @@ class SyncEngine(
                         st = st.copy(
                             backfillPageToken = pageToken,
                             backfillWindowStart = start.toEpochMilli(),
-                            backfillSent = st.backfillSent + if (since == null) records.size else 0,
+                            backfillSent = st.backfillSent + if (counts) records.size else 0,
                         )
-                        advance(kind, ctx, st, count = since == null)
+                        advance(kind, ctx, st, count = counts)
                         if (pageToken != null) {
                             pages++
                             if (clock() >= ctx.deadline) return Step.OUT_OF_TIME
@@ -904,15 +948,15 @@ class SyncEngine(
                 backfillCursor = start.toEpochMilli(),
                 backfillPageToken = null,
                 backfillWindowStart = null,
-                backfillSent = st.backfillSent + if (since == null) windowSent else 0,
+                backfillSent = st.backfillSent + if (counts) windowSent else 0,
             )
-            advance(kind, ctx, st, count = since == null)
+            advance(kind, ctx, st, count = counts)
             if (start > floor) return Step.MORE
         }
         advance(
             kind, ctx,
             st.copy(
-                backfillDone = true, backfillPageToken = null, modifiedSince = null,
+                backfillDone = true, backfillPageToken = null, modifiedSince = null, rereadFrom = null,
                 missingBelow = st.missingBelow.takeIf { missing == null },
             ),
         )

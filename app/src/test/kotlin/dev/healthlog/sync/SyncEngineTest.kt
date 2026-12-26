@@ -16,6 +16,7 @@ import dev.healthlog.sync.health.RecordsPage
 import dev.healthlog.sync.health.SourceRecord
 import dev.healthlog.sync.sync.Batch
 import dev.healthlog.sync.sync.Batcher
+import dev.healthlog.sync.sync.ImportProgress
 import dev.healthlog.sync.sync.InMemorySyncStore
 import dev.healthlog.sync.sync.SyncEngine
 import dev.healthlog.sync.sync.TypeState
@@ -924,6 +925,24 @@ class SyncEngineTest {
         val st = store.load("HeartRateRecord")
         assertEquals(1L, st.backfillSent)
         assertEquals(1L, st.stored)
+    }
+
+    @Test
+    fun `a heart-rate series of which the server refused a part counts as partly stored`() = runTest {
+        val source = FakeSource(pageSize = 10)
+        source.records["HeartRateRecord"] = mutableListOf(series("workout", now.minus(Duration.ofHours(5)), 12_000))
+        val store = InMemorySyncStore()
+        var batches = 0
+        SyncEngine(
+            source, store,
+            { b -> batches++; BatchResponse(results = b.records.indices.map { if (batches == 2) ItemResult("record", it, "skipped", "unwritable") else ItemResult("record", it, "inserted") }) },
+            { now }, zone,
+        ).run(listOf(heartRate), StateResponse(), far)
+
+        val st = store.load("HeartRateRecord")
+        assertEquals(3, batches)
+        assertEquals(Triple(1L, 0L, 1L), Triple(st.backfillSent, st.stored, st.partial))
+        assertEquals(1L, ImportProgress.all(setOf("HeartRateRecord"), store.all()).single().partial)
     }
 
     @Test

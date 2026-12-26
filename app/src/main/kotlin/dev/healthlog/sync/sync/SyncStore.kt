@@ -36,6 +36,9 @@ import kotlinx.serialization.Serializable
  * expired: only records written since then go out, and the counts stay those
  * of the first import. [missingBelow] is set when a window was read without
  * the history permission: from there down the history may have gaps.
+ * [rereadKey] is the server's last request to read the type again that was
+ * acted on, stored together with the history it opened, and [rereadFrom] how
+ * far down that read goes while it is open; its records are not counted either.
  * [ownFrom] is where this phone's history starts ([ownStart]), kept when a
  * second read ends elsewhere.
  */
@@ -52,6 +55,8 @@ data class TypeState(
     val counted: Boolean = false,
     val stored: Long = 0,
     val skipped: Map<String, Long> = emptyMap(),
+    /** Long records of which the server holds only a part; neither in [stored] nor in [skipped]. */
+    val partial: Long = 0,
     /**
      * Screen time only ([SyncEngine.SCREEN_TIME_STATE]): the last local day the
      * server has whole, `YYYY-MM-DD`, and whether it went with app names.
@@ -72,6 +77,8 @@ data class TypeState(
      * could be read from in the last run; null from a version that did not say.
      */
     val detailTypes: Set<String>? = null,
+    val rereadKey: String? = null,
+    val rereadFrom: Long? = null,
 ) {
     /**
      * Where this phone's own history of the type starts; what the server holds
@@ -89,17 +96,18 @@ data class TypeState(
         backfillWindowStart = null,
         backfillDone = false,
         modifiedSince = null,
+        rereadFrom = null,
         ownFrom = ownStart,
     )
 
     /** This state with its counts at zero, for a history read again as a whole. */
-    fun uncounted(): TypeState = copy(backfillSent = 0, counted = false, stored = 0, skipped = emptyMap())
+    fun uncounted(): TypeState = copy(backfillSent = 0, counted = false, stored = 0, skipped = emptyMap(), partial = 0)
 
     /** This state with [added] counted on top; unchanged without it. */
     fun counting(added: Tally?): TypeState {
         if (added == null) return this
-        val sum = Tally(stored, skipped) + added
-        return copy(stored = sum.stored, skipped = sum.skipped)
+        val sum = Tally(stored, skipped, partial) + added
+        return copy(stored = sum.stored, skipped = sum.skipped, partial = sum.partial)
     }
 }
 

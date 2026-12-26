@@ -3,9 +3,12 @@ package dev.healthlog.sync
 import dev.healthlog.sync.api.BatchResponse
 import dev.healthlog.sync.api.ItemResult
 import dev.healthlog.sync.api.Limits
+import dev.healthlog.sync.api.Phase
 import dev.healthlog.sync.api.StateResponse
 import dev.healthlog.sync.api.WireAggregate
+import dev.healthlog.sync.api.WireJson
 import dev.healthlog.sync.api.WireRecord
+import dev.healthlog.sync.api.WireReread
 import dev.healthlog.sync.health.ChangesPage
 import dev.healthlog.sync.health.HealthConnectSource
 import dev.healthlog.sync.health.HealthSource
@@ -284,6 +287,136 @@ class HistoryRereadTest {
         run(phone, store, server)
         assertEquals(listOf("new", "known", "entered later", "oldest"), server.ids())
         assertEquals(4L, store.load("WeightRecord").stored)
+    }
+
+    // ------------------------------------------------------------ the server asks for a type again
+
+    private fun asks(key: String, from: Instant? = null, type: String = "WeightRecord") =
+        StateResponse(rereads = mapOf(type to WireReread(key, from?.toString())))
+
+    /** A history of three weights, all on the server. */
+    private suspend fun imported(kind: RecordKind = weight): Pair<Phone, InMemorySyncStore> {
+        val phone = Phone().apply { records += listOf(rec("new", daysAgo(2), kind), rec("mid", daysAgo(20), kind), rec("old", daysAgo(400), kind)) }
+        return phone to InMemorySyncStore().also { run(phone, it, Server(), kind) }
+    }
+
+    @Test
+    fun `the state's requests are read, and a server without them asks for nothing`() {
+        fun state(json: String) = WireJson.decodeFromString(StateResponse.serializer(), json)
+        assertEquals(
+            mapOf("WeightRecord" to WireReread("k", null), "STEPS_COUNT_TOTAL" to WireReread("l", "2026-11-01T00:00:00.000Z")),
+            state("""{"rereads":{"WeightRecord":{"key":"k","from":null},"STEPS_COUNT_TOTAL":{"key":"l","from":"2026-11-01T00:00:00.000Z"}}}""").rereads,
+        )
+        assertTrue(state("{}").rereads.isEmpty())
+    }
+
+    @Test
+    fun `a type the server asks for is read once per request, from where it says, and keeps its token and counts`() = runTest {
+        val (phone, store) = imported()
+        val before = store.load("WeightRecord")
+        val server = Server()
+        assertFalse(run(phone, store, server, state = asks("k1", daysAgo(25))).backfillPending)
+        assertEquals(listOf("new", "mid"), server.ids())
+        assertTrue(server.batches.all { it.phase == Phase.BACKFILL })
+        val st = store.load("WeightRecord")
+        assertEquals(before.changesToken, st.changesToken)
+        assertEquals(before.ownStart, st.ownStart)
+        assertEquals(before.backfillSent to before.stored, st.backfillSent to st.stored)
+
+        // The server goes on asking the same: nothing more goes out.
+        repeat(3) { run(phone, store, server, state = asks("k1", daysAgo(25))) }
+        assertEquals(2, server.ids().size)
+        // A new request is a new read, this one of everything.
+        run(phone, store, server, state = asks("k2"))
+        assertEquals(listOf("new", "mid", "new", "mid", "old"), server.ids())
+        // And a server that stops asking gets what it always got.
+        run(phone, store, server)
+        assertEquals(5, server.ids().size)
+    }
+
+    @Test
+    fun `the other types stay as they are`() = runTest {
+        val (phone, store) = imported()
+        phone.records += rec("walk", daysAgo(3), steps)
+        run(phone, store, Server(), steps)
+        val before = store.load("StepsRecord")
+        val server = Server()
+        SyncEngine(phone, store, server::send, { now }, ZoneOffset.UTC).run(listOf(weight, steps), asks("k1"), far)
+        assertEquals(listOf("new", "mid", "old"), server.ids())
+        assertTrue(server.totals().isEmpty())
+        assertEquals(before.copy(lastSyncedAt = null), store.load("StepsRecord").copy(lastSyncedAt = null))
+    }
+
+    @Test
+    fun `a request survives a run that breaks off and is not taken twice`() = runTest {
+        val (phone, store) = imported()
+        val state = asks("k1")
+        val server = Server(failAt = 2)
+        runCatching { run(phone, store, server, state = state) }
+        assertEquals(listOf("new"), server.ids())
+        // A new engine on what is stored, as after a restart of the app.
+        assertFalse(run(phone, store, server, state = state).backfillPending)
+        assertEquals(listOf("new", "mid", "old"), server.ids())
+        run(phone, store, server, state = state)
+        assertEquals(3, server.ids().size)
+    }
+
+    @Test
+    fun `a server that asks with a new key every time does not keep a read from ending`() = runTest {
+        val (phone, store) = imported()
+        val server = Server(failAt = 2)
+        runCatching { run(phone, store, server, state = asks("k1")) }
+        run(phone, store, server, state = asks("k2"))
+        assertEquals("k1 is read to its end first", listOf("new", "mid", "old"), server.ids())
+        assertTrue(store.load("WeightRecord").backfillDone)
+        run(phone, store, server, state = asks("k2"))
+        assertEquals(6, server.ids().size)
+    }
+
+    @Test
+    fun `a type that is read for the first time is not read again on top`() = runTest {
+        val phone = Phone().apply { records += rec("a", daysAgo(2)) }
+        val store = InMemorySyncStore()
+        val server = Server()
+        repeat(3) { run(phone, store, server, state = asks("k1")) }
+        assertEquals(listOf("a"), server.ids())
+        assertEquals(1L, store.load("WeightRecord").stored)
+    }
+
+    @Test
+    fun `without the history permission a request is met as far as the phone may read, and the rest once it may`() = runTest {
+        val (phone, store) = imported()
+        phone.visibleFrom = daysAgo(30)
+        val server = Server()
+        run(phone, store, server, history = false, state = asks("k1"))
+        assertEquals(listOf("new", "mid"), server.ids())
+        run(phone, store, server, history = false, state = asks("k1"))
+        assertEquals("no read of the same again", 2, server.ids().size)
+
+        phone.visibleFrom = Instant.EPOCH
+        run(phone, store, server, state = asks("k1"))
+        assertEquals(listOf("new", "mid", "old"), server.ids())
+        run(phone, store, server, state = asks("k1"))
+        assertEquals(3, server.ids().size)
+    }
+
+    @Test
+    fun `without the history permission a request within its reach leaves nothing for later`() = runTest {
+        val (phone, store) = imported()
+        phone.visibleFrom = daysAgo(30)
+        run(phone, store, Server(), history = false, state = asks("k1", daysAgo(5)))
+        assertNull(store.load("WeightRecord").missingBelow)
+    }
+
+    @Test
+    fun `a day total is asked for by its metric, and a day cut in half by the missing permission stays out`() = runTest {
+        val phone = cutOff(steps).apply { visibleFrom = Instant.EPOCH }
+        val store = InMemorySyncStore()
+        run(phone, store, Server(), steps)
+        phone.visibleFrom = daysAgo(30)
+        val server = Server()
+        run(phone, store, server, steps, history = false, state = asks("k1", type = WireAggregate.STEPS))
+        assertEquals(mapOf("2026-11-26" to 1000.0), server.totals())
     }
 
     // ------------------------------------------------------------ deletions of summed types

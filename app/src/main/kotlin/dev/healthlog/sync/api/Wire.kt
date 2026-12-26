@@ -109,6 +109,12 @@ data class StateResponse(
      * off, which is how it starts out.
      */
     val storesRoutes: Boolean? = null,
+    /**
+     * What the server asks the phone to read again, by record type or day
+     * total, because it turned the readings away or lost them. Empty before
+     * HealthLog 1.51.
+     */
+    val rereads: Map<String, WireReread> = emptyMap(),
 ) {
     /** Records may carry `device`. */
     val takesOrigin: Boolean get() = RECORD_ORIGIN in capabilities
@@ -143,6 +149,10 @@ data class StateResponse(
         const val MEAL_REPLACES = "meal-replaces"
     }
 }
+
+/** [key] changes with every request; [from] is the instant to read from, null for the whole history. */
+@Serializable
+data class WireReread(val key: String = "", val from: String? = null)
 
 /** Defaults are the server's own limits. */
 @Serializable
@@ -419,7 +429,17 @@ data class ItemResult(
     val reason: String? = null,
     /** On a stored meal that carried `replaces`: names what the server holds now. Opaque. */
     val state: String? = null,
+    /**
+     * On an item the server keeps as several rows (a blood pressure, a night,
+     * a heart-rate series, a day of phone use): those it refused for good,
+     * also beside `inserted`. Absent before HealthLog 1.51.
+     */
+    val refusedRows: RefusedRows? = null,
 )
+
+/** How many rows, and why the first. Sending the item again does not store them. */
+@Serializable
+data class RefusedRows(val count: Int = 0, val reason: String = "")
 
 // ---------------------------------------------------------------- errors
 

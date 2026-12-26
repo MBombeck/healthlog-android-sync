@@ -152,6 +152,7 @@
     <string name="error_rate_limited_title">Short pause</string>
     <string name="error_rate_limited">Health Connect asked the app to slow down. It continues in half an hour.</string>
     <string name="error_health_connect_busy_title">Health Connect busy</string>
+    <string name="error_server_and_health_connect_busy_title">Server and Health Connect busy</string>
     <string name="error_restored_title">Connect again</string>
     <string name="error_restored">The connection didn\'t come along to this phone. Please connect again.</string>
 
@@ -214,6 +215,7 @@
     </plurals>
     <string name="import_stored">%1$s stored</string>
     <!-- One short line under a type, only when the server did not store some entries -->
+    <string name="import_partial">%1$s partly stored</string>
     <string name="import_skipped">Skipped: %1$s</string>
     <string name="skip_already_there">%1$s already there</string>
     <string name="skip_deleted">%1$s deleted in HealthLog</string>

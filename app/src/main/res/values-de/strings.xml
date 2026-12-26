@@ -141,6 +141,7 @@
     <string name="error_rate_limited_title">Kurze Pause</string>
     <string name="error_rate_limited">Health Connect bremst die App, sie macht in einer halben Stunde weiter.</string>
     <string name="error_health_connect_busy_title">Health Connect ausgelastet</string>
+    <string name="error_server_and_health_connect_busy_title">Server und Health Connect ausgelastet</string>
     <string name="error_restored_title">Neu verbinden</string>
     <string name="error_restored">Die Verbindung ist nicht mit auf dieses Handy gekommen. Bitte verbinde dich neu.</string>
 
@@ -198,6 +199,7 @@
     </plurals>
     <string name="import_stored">%1$s gespeichert</string>
     <!-- One short line under a type, only when the server did not store some entries -->
+    <string name="import_partial">%1$s teilweise gespeichert</string>
     <string name="import_skipped">Übersprungen: %1$s</string>
     <string name="skip_already_there">%1$s schon vorhanden</string>
     <string name="skip_deleted">%1$s in HealthLog gelöscht</string>

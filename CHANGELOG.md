@@ -8,7 +8,10 @@ What changed for someone who uses the app. The notes for 0.5.1 and older are on 
 - With HealthLog 1.51.0, a phone that knows only part of a day or a meal, a new one for instance, no longer replaces what a fuller phone has sent.
 - With HealthLog 1.51.0, a day you emptied in Health Connect loses its total in HealthLog too, for steps, distance and energy as already for water.
 - With HealthLog 1.51.0, an entry its database refuses costs only that entry, and the app no longer sends it again for nothing. The start screen and the history say how many entries were not saved.
-- When your server fails on the days of phone use, the first import and everything else go on. Those days are sent again with the next sync.
+- With HealthLog 1.51.0, readings your server lost with a restored backup, or left out until you removed an exclusion, come over again by themselves. The server asks, and the app reads just that type once more.
+- A long heart-rate series of which the server refused a part is no longer counted as stored, but as partly stored.
+- With HealthLog 1.51.0, the same goes for a blood pressure, a night or a day of phone use of which the server refused a part. The history says so for every sync.
+- When your server fails on the days of phone use, the first import and everything else go on. Those days are sent again with the next sync. If Health Connect could not read a type in the same sync, the start screen names both.
 
 ## 0.6.0 (not released yet)
 

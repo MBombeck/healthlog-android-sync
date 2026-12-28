@@ -52,12 +52,9 @@ The newest build is always at the same address:
 
 Releases from v0.1.1 on carry a **signed release build**, so a newer release installs over an older one and keeps your pairing. The v0.1.0 preview was a debug build with a throwaway key; if you installed that one, uninstall it once and pair again.
 
-A Google Play closed beta (without screen time, per Play policy) uses the shared Android beta group:
+### Help us get HealthLog on Google Play
 
-1. Join the beta Google Group: [groups.google.com/g/healthlog-android-beta](https://groups.google.com/g/healthlog-android-beta) (open join, member list hidden).
-2. Opt in on Google Play: [play.google.com/apps/testing/dev.healthlog.sync](https://play.google.com/apps/testing/dev.healthlog.sync) (available as soon as Google approves the closed test track).
-
-The GitHub APK and the Google Play build use separate signing keys, so pick one install source.
+Google wants at least 12 testers for 14 days before an app can go public. If you have an Android phone, please join the [test group](https://groups.google.com/g/healthlog-android-beta) with the Google account you use in the Play Store. HealthLog Sync comes first. I'll post the install link in the group as soon as Google has approved the test. Until then you can use the APK from the [releases page](https://github.com/MBombeck/healthlog-android-sync/releases/latest). The Play version leaves out screen time, because of Play's rules, and the group hides its member list.
 
 ## Requirements
 

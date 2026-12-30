@@ -98,6 +98,8 @@ class PrivacyCoverageTest {
         "WireRoutePoint.alt" to "latitude, longitude and altitude",
         "WireAggregate.day" to "totals per day",
         "WireAggregate.value" to "totals per day",
+        "WireAggregate.replaces" to "the one the phone last sent for the same day",
+        "WireRecord.replaces" to "the mark the server gave it",
         "WireAggregate.hour" to "averages per hour",
         "WireAggregate.zoneOffsetSeconds" to "time zone",
         "WireAggregate.avg" to "averages per hour",

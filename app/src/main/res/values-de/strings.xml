@@ -182,7 +182,7 @@
     <string name="privacy_readonly_title">Nur lesen</string>
     <string name="privacy_readonly">Die App schreibt nie nach Health Connect.</string>
     <string name="privacy_disconnect_title">Trennen</string>
-    <string name="privacy_disconnect">Löscht Schlüssel und Sync-Stand auf dem Handy; Daten auf dem Server verwaltest du in HealthLog.</string>
+    <string name="privacy_disconnect">Löscht Schlüssel, Sync-Stand und die gemerkten Tagessummen auf dem Handy; Daten auf dem Server verwaltest du in HealthLog.</string>
     <string name="privacy_medical_title">Kein Medizinprodukt</string>
     <string name="privacy_medical">HealthLog Sync dient nicht dazu, Krankheiten zu diagnostizieren, zu behandeln, zu heilen oder ihnen vorzubeugen. Hol dir bei gesundheitlichen Fragen bitte ärztlichen Rat.</string>
     <string name="privacy_contact_title">Fragen</string>
@@ -204,6 +204,7 @@
     <string name="skip_switched_off">%1$s in HealthLog ausgeschaltet</string>
     <string name="skip_direct_integration">%1$s über direkte Anbindung</string>
     <string name="skip_not_usable">%1$s nicht verwertbar</string>
+    <string name="skip_not_saved">%1$s vom Server nicht gespeichert</string>
     <string name="skip_other">%1$s sonstige</string>
 
     <!-- Health Connect data types -->

@@ -128,11 +128,19 @@ data class StateResponse(
     /** GPS tracks sent are kept, so they are worth fetching, and worth asking the user for. */
     val takesRoutes: Boolean get() = takesWorkoutDetail && storesRoutes == true
 
+    /** A day total may carry `replaces`; the server then makes it smaller only for the phone that sent it. */
+    val takesDayTotalReplaces: Boolean get() = DAY_TOTAL_REPLACES in capabilities
+
+    /** The same for a meal. */
+    val takesMealReplaces: Boolean get() = MEAL_REPLACES in capabilities
+
     companion object {
         const val RECORD_ORIGIN = "record-origin"
         const val RECORD_DETAIL = "record-detail"
         const val GZIP = "gzip"
         const val WORKOUT_DETAIL = "workout-detail"
+        const val DAY_TOTAL_REPLACES = "day-total-replaces"
+        const val MEAL_REPLACES = "meal-replaces"
     }
 }
 
@@ -237,6 +245,8 @@ data class WireRecord(
     val totals: WireWorkoutTotals? = null,
     /** An exercise session's GPS track. Only with [StateResponse.WORKOUT_DETAIL]. */
     val route: List<WireRoutePoint>? = null,
+    /** A meal: the mark the server gave this phone for it last, JSON null without one. Only with [StateResponse.MEAL_REPLACES]. */
+    val replaces: JsonElement? = null,
 )
 
 /**
@@ -306,6 +316,12 @@ data class WireAggregate(
     /** False tells the server to hold no per-app data for the day, and `apps` is left out. */
     val appLevel: Boolean? = null,
     val apps: List<WireApp>? = null,
+    /**
+     * A day total: what this phone sent for the day last, a list when it does
+     * not know which of several arrived, JSON null when it never sent one.
+     * Only with [StateResponse.DAY_TOTAL_REPLACES].
+     */
+    val replaces: JsonElement? = null,
 ) {
     companion object {
         const val STEPS = "STEPS_COUNT_TOTAL"
@@ -401,6 +417,8 @@ data class ItemResult(
     val index: Int = 0,
     val status: String = "",
     val reason: String? = null,
+    /** On a stored meal that carried `replaces`: names what the server holds now. Opaque. */
+    val state: String? = null,
 )
 
 // ---------------------------------------------------------------- errors

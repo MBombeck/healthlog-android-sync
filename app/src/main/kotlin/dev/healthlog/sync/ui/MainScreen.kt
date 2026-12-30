@@ -693,6 +693,7 @@ private fun skipText(group: SkipGroup): Int = when (group) {
     SkipGroup.SWITCHED_OFF -> R.string.skip_switched_off
     SkipGroup.DIRECT_INTEGRATION -> R.string.skip_direct_integration
     SkipGroup.NOT_USABLE -> R.string.skip_not_usable
+    SkipGroup.NOT_SAVED -> R.string.skip_not_saved
     SkipGroup.OTHER -> R.string.skip_other
 }
 

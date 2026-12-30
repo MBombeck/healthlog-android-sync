@@ -17,6 +17,7 @@ import dev.healthlog.sync.sync.Notifier
 import dev.healthlog.sync.sync.ScopedSyncStore
 import dev.healthlog.sync.sync.TypeProgress
 import dev.healthlog.sync.sync.SyncEngine
+import dev.healthlog.sync.sync.SentDatabase
 import dev.healthlog.sync.sync.SyncStore
 import dev.healthlog.sync.sync.SyncWorker
 import kotlinx.coroutines.CancellationException
@@ -39,6 +40,9 @@ class SyncApp : Application() {
     val appState by lazy { AppState(this) }
     private val dataStoreSyncStore by lazy { DataStoreSyncStore(this) }
     val syncStore: SyncStore get() = dataStoreSyncStore
+
+    /** What this phone sent, cleared with [syncStore]. */
+    val sent by lazy { SentDatabase(this) }
 
     /** The first-import list for the status screen; empty when there is nothing to show. */
     val importProgress: Flow<List<TypeProgress>> by lazy {
@@ -157,6 +161,7 @@ class SyncApp : Application() {
                 // A run of the previous pairing must not carry on under the new one.
                 SyncWorker.cancelAll(this)
                 syncStore.clear()
+                sent.clear()
                 sharedRoutes.clear()
                 appState.savePairing(server.toString(), sealed)
                 Notifier.clearProblem(this)
@@ -222,6 +227,7 @@ class SyncApp : Application() {
         storing.withLock {
             SyncWorker.cancelAll(this)
             syncStore.clear()
+            sent.clear()
             sharedRoutes.clear()
             appState.clear()
         }

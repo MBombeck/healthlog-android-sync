@@ -438,6 +438,8 @@ data class ItemResult(
      * also beside `inserted`. Absent before HealthLog 1.51.
      */
     val refusedRows: RefusedRows? = null,
+    /** The parts of an exercise session (samples, route, totals) the server could not read and stored it without. Since HealthLog 1.51. */
+    val omitted: List<String> = emptyList(),
 )
 
 /** How many rows, and why the first. Sending the item again does not store them. */

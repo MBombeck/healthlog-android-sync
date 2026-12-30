@@ -8,7 +8,8 @@ import dev.healthlog.sync.api.ItemResult
  * updated, or already there unchanged) and how many it did not store, by its
  * reason. A refused item (`rejected`) is never counted as stored. [partial]
  * are items of which it holds some and refused the rest: a record sent in
- * parts, or one it keeps as several rows ([ItemResult.refusedRows]).
+ * parts, one it keeps as several rows ([ItemResult.refusedRows]), or a workout
+ * without its track or curve ([ItemResult.omitted]).
  */
 data class Tally(val stored: Long = 0, val skipped: Map<String, Long> = emptyMap(), val partial: Long = 0) {
     operator fun plus(other: Tally) = Tally(
@@ -35,7 +36,7 @@ data class Tally(val stored: Long = 0, val skipped: Map<String, Long> = emptyMap
                 else -> null
             } ?: return@mapNotNull null
             when (r.status) {
-                in STORED -> item to if ((r.refusedRows?.count ?: 0) > 0) Tally(partial = 1) else Tally(stored = 1)
+                in STORED -> item to if ((r.refusedRows?.count ?: 0) > 0 || r.omitted.isNotEmpty()) Tally(partial = 1) else Tally(stored = 1)
                 in NOT_STORED -> item to Tally(skipped = mapOf((r.reason ?: r.status) to 1L))
                 else -> null
             }

@@ -94,6 +94,18 @@ class TallyTest {
     }
 
     @Test
+    fun `a workout stored without its track or curve is partly stored`() {
+        fun tally(result: String) = Tally.each(
+            Batch(listOf(rec("ExerciseSessionRecord", "a")), emptyList(), emptyList()),
+            WireJson.decodeFromString(BatchResponse.serializer(), """{"results":[{"kind":"record","index":0,$result}]}"""),
+        ).single().second
+        for (status in listOf("inserted", "updated", "unchanged")) {
+            assertEquals(status, Tally(partial = 1), tally(""""status":"$status","reason":"invalid_route","omitted":["route"]"""))
+        }
+        assertEquals(Tally(stored = 1), tally(""""status":"inserted""""))
+    }
+
+    @Test
     fun `a record sent in parts is partly stored when the server refused rows of one of them`() {
         assertEquals(Tally(partial = 1), Tally.once(listOf(Tally(stored = 1), Tally(partial = 1))))
         assertEquals(Tally(partial = 1), Tally.once(listOf(Tally(partial = 1), Tally(partial = 1))))

@@ -314,6 +314,28 @@ class SyncEngineTest {
     }
 
     @Test
+    fun `a record deleted and written again is not deleted on a server that would lose it`() = runTest {
+        suspend fun sent(state: StateResponse): Server {
+            val source = FakeSource()
+            val store = InMemorySyncStore()
+            engine(source, store, Server()).run(listOf(weight), state, far)
+            source.changes["WeightRecord"] = ArrayDeque(
+                listOf(ChangesPage(listOf(rec("x", now)), listOf("x", "gone"), nextToken = "t-next", hasMore = false)),
+            )
+            return Server().also { engine(source, store, it).run(listOf(weight), state, far) }
+        }
+
+        val before = sent(StateResponse())
+        assertEquals(listOf("x"), before.recordIds)
+        assertEquals(listOf("gone"), before.batches.flatMap { it.deletes })
+
+        // From 1.51 on the server takes the old version out and keeps the new one.
+        val since = sent(StateResponse(capabilities = listOf(StateResponse.DAY_TOTAL_REPLACES)))
+        assertEquals(listOf("x"), since.recordIds)
+        assertEquals(listOf("x", "gone"), since.batches.flatMap { it.deletes })
+    }
+
+    @Test
     fun `skip packages are not sent`() = runTest {
         val source = FakeSource()
         source.records["WeightRecord"] = mutableListOf(

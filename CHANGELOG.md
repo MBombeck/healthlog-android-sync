@@ -4,6 +4,7 @@ What changed for someone who uses the app. The notes for 0.5.1 and older are on 
 
 ## 0.6.1 (not released yet)
 
+- A night, a heart-rate series or another reading that its app revises no longer disappears from HealthLog. Such an app deletes the record in Health Connect and writes it again under the same id, and HealthLog up to 1.50 then deleted the new version too. With HealthLog 1.51.0 the server also asks for what was lost this way, and the app sends it again (MBombeck/HealthLog#2358).
 - When you pause the first import, the app says so at once, and what goes on meanwhile.
 - With HealthLog 1.51.0, a phone that knows only part of a day or a meal, a new one for instance, no longer replaces what a fuller phone has sent.
 - With HealthLog 1.51.0, a day you emptied in Health Connect loses its total in HealthLog too, for steps, distance and energy as already for water.

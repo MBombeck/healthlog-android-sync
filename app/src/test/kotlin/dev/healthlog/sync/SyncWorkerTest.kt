@@ -298,6 +298,27 @@ class SyncWorkerTest {
     }
 
     @Test
+    fun `what the server asks for again goes out under a new key, and a retry of it under the same one`() = runBlocking {
+        state.holdImport()
+        app.healthConnect = { healthConnect(listOf(UpsertionChange(weight))) }
+        // The same batch every time; HealthLog hands out its first answer to a key it has seen for a day.
+        val keys = listOf(
+            "",
+            ""","rereads":{"WeightRecord":{"key":"k1","from":null}}""",
+            ""","rereads":{"WeightRecord":{"key":"k1","from":"2026-11-01T00:00:00.000Z"}}""",
+            ""","rereads":{"WeightRecord":{"key":"k2","from":null}}""",
+        ).map { asks ->
+            server.enqueue(MockResponse().setBody("""{"data":{"wantedTypes":["WeightRecord"]$asks}}"""))
+            server.enqueue(MockResponse().setBody("""{"data":{"results":[{"kind":"record","index":0,"status":"inserted"}]},"error":null}"""))
+            val before = server.requestCount
+            worker(SyncWorker.TRIGGER_PERIODIC).doWork()
+            List(server.requestCount - before) { server.takeRequest(10, TimeUnit.SECONDS)!! }.mapNotNull { it.getHeader("Idempotency-Key") }.first()
+        }
+        assertEquals("the same request, moved or not", keys[1], keys[2])
+        assertEquals(3, keys.toSet().size)
+    }
+
+    @Test
     fun `a server that fails on the days of phone use gets everything else, and the run says that it failed`() = runBlocking {
         assumeTrue(UsageAccess.OFFERED)
         shadowOf(app.getSystemService(AppOpsManager::class.java))

@@ -251,7 +251,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                             // Data read for one pairing never goes out under another,
                             // and none of a group the user has switched off meanwhile.
                             if (!state.stillAllows(pairing.id, off)) throw Superseded()
-                            app.api.batch(server, pairing.token, request, gzip, again)
+                            app.api.batch(server, pairing.token, request, gzip, again, serverState.rereadKeys)
                         }
                     }
                     val response = answer().let { if (it.unwritten) answer(again = runAttemptCount) else it }

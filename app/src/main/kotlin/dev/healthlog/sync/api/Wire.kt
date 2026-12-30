@@ -116,6 +116,9 @@ data class StateResponse(
      */
     val rereads: Map<String, WireReread> = emptyMap(),
 ) {
+    /** Which requests to send something again are standing, without where each reads from: that moves with the clock. */
+    val rereadKeys: String get() = rereads.toSortedMap().entries.joinToString("") { "${it.key}=${it.value.key};" }
+
     /** Records may carry `device`. */
     val takesOrigin: Boolean get() = RECORD_ORIGIN in capabilities
 

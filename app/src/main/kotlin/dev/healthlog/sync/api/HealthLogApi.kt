@@ -96,7 +96,9 @@ class HealthLogApi(
      * capability; heart-rate JSON shrinks about tenfold. The idempotency key
      * is the hash of the JSON either way, so a retry hits the same answer.
      * [again] asks for a new one: the server would hand out the first answer
-     * to the same key without trying to store anything.
+     * to the same key without trying to store anything. [asked] does the same
+     * for as long as the server asks for something again, see
+     * [StateResponse.rereadKeys]: it wants what it had answered before.
      */
     suspend fun batch(
         server: HttpUrl,
@@ -104,12 +106,13 @@ class HealthLogApi(
         request: BatchRequest,
         gzip: Boolean = false,
         again: Int? = null,
+        asked: String = "",
     ): BatchResponse {
         val body = encodeBatch(request)
         val call = Request.Builder()
             .url(server.resolve(BATCH)!!)
             .header("Authorization", "Bearer $token")
-            .header("Idempotency-Key", idempotencyKey(body) + again?.let { ":$it" }.orEmpty())
+            .header("Idempotency-Key", idempotencyKey(asked + body) + again?.let { ":$it" }.orEmpty())
             .apply {
                 if (gzip) header("Content-Encoding", "gzip").post(gzipped(body).toRequestBody(JSON)) else post(body.toRequestBody(JSON))
             }

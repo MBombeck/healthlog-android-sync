@@ -669,7 +669,11 @@ class SyncEngine(
             } else {
                 // Deletions first: a record that replaces another at the same
                 // time must not meet the old one when a page fills two batches.
-                page.deletions.forEach { ctx.batcher.delete(it) }
+                // A record can be deleted and written again under its own id
+                // (a revised night). HealthLog before 1.51 would delete the new
+                // version as well, so there only the new version goes out.
+                val again = if (ctx.server.takesDayTotalReplaces) emptySet() else page.upserts.mapTo(mutableSetOf()) { it.wire.id }
+                page.deletions.filter { it !in again }.forEach { ctx.batcher.delete(it) }
                 page.upserts.filter { it.wire.dataOrigin !in ctx.skip }.forEach { add(it, ctx) }
             }
             // Counted with the days of the log, which alone can empty one. Asked before the log moves on.

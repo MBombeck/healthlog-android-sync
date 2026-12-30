@@ -648,10 +648,12 @@ internal fun ImportCard(rows: List<TypeProgress>, title: Int = R.string.import_t
                     pluralStringResource(R.plurals.import_sent, row.sent.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), count)
                 }
                 val skipped = if (stored != null) skippedLine(row.skipped, numbers) else null
+                val partial = partialLine(row.partial, numbers)
                 val spoken = listOfNotNull(
                     label,
                     amount.takeIf { stored != null || !row.done },
                     done.takeIf { row.done },
+                    partial,
                     skipped,
                 ).joinToString(", ")
                 Column(
@@ -672,12 +674,17 @@ internal fun ImportCard(rows: List<TypeProgress>, title: Int = R.string.import_t
                         }
                         if (row.done) Tick(HL.colors.textSecondary)
                     }
-                    skipped?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = HL.colors.textSecondary) }
+                    listOfNotNull(partial, skipped).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = HL.colors.textSecondary) }
                 }
             }
         }
     }
 }
+
+/** "3 partly stored", or null when nothing was. */
+@Composable
+internal fun partialLine(partial: Long, numbers: NumberFormat): String? =
+    if (partial > 0) stringResource(R.string.import_partial, numbers.format(partial)) else null
 
 /** "Skipped: 719 already there, 3 not usable", or null when nothing was skipped. */
 @Composable

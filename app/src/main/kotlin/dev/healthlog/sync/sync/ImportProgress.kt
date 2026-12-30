@@ -4,7 +4,8 @@ package dev.healthlog.sync.sync
  * One line of the first-import list: a data type, whether its history is in,
  * how much went over, and what the server made of it. [stored] is null for an
  * import begun before the app counted the server's answers, whose count would
- * be short; [skipped] is by the server's reason. [read] is how much of the
+ * be short; [skipped] is by the server's reason. [partial] are records
+ * it holds only a part of. [read] is how much of the
  * type's time is behind it, from 0 to 1.
  */
 data class TypeProgress(
@@ -14,6 +15,7 @@ data class TypeProgress(
     val stored: Long? = null,
     val skipped: Map<String, Long> = emptyMap(),
     val read: Float = if (done) 1f else 0f,
+    val partial: Long = 0,
 )
 
 object ImportProgress {
@@ -33,7 +35,7 @@ object ImportProgress {
         val rows = types.map { type ->
             val st = states[type] ?: TypeState()
             if (st.counted) {
-                TypeProgress(type, st.backfillDone, st.backfillSent, st.stored, st.skipped, read = read(st, now))
+                TypeProgress(type, st.backfillDone, st.backfillSent, st.stored, st.skipped, read = read(st, now), partial = st.partial)
             } else {
                 TypeProgress(type, st.backfillDone, st.backfillSent, read = read(st, now))
             }

@@ -108,6 +108,14 @@ class StatusCardTest {
     }
 
     @Test
+    fun `a server and a Health Connect that both failed are both named, and a run may try again`() {
+        show(hoursAgo.copy(lastError = SyncError.SERVER_AND_HEALTH_CONNECT_BUSY))
+        compose.onNodeWithText("Server and Health Connect busy").assertExists()
+        compose.onNodeWithText("Last sync", substring = true).assertExists()
+        compose.onNodeWithText("Sync now").assertIsEnabled()
+    }
+
+    @Test
     fun `a run that waits for Wi-Fi says so, and the pause needs no other reason`() {
         show(hoursAgo.copy(wifiOnly = true), work = Work(queued = true, startsNow = true), net = Net(metered = true), paused = 30)
         compose.onNodeWithText("Waiting for Wi-Fi").assertExists()

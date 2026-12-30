@@ -99,6 +99,7 @@ private fun RunsCard(runs: List<RunEntry>) {
                     "$whenText, $kind",
                     listOfNotNull(
                         stringResource(R.string.history_run_counts, numbers.format(run.sent), numbers.format(run.stored)),
+                        partialLine(run.partial, numbers),
                         skippedLine(run.skipped, numbers),
                     ).joinToString("\n"),
                 )

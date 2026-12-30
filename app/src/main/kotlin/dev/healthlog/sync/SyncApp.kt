@@ -142,7 +142,8 @@ class SyncApp : Application() {
         return try {
             if (VersionInfo.SYNC_FEATURE !in api.version(server).features) return PairResult.NotSupported
             fun request(installId: String) = PairRequest(
-                code = code.trim(),
+                // HealthLog shows it in groups, and a server before 1.51 takes only the bare code.
+                code = code.filterNot(Char::isWhitespace).lowercase(),
                 installId = installId,
                 deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".take(128),
                 appVersion = BuildConfig.VERSION_NAME.take(32),
@@ -177,8 +178,13 @@ class SyncApp : Application() {
         } catch (e: ApiException.Unauthorized) {
             PairResult.CodeInvalid
         } catch (e: ApiException.Failed) {
-            // 2xx: something answers there, but not HealthLog.
-            if (e.code == 403 || e.code == 404 || e.code in 200..299) PairResult.NotSupported else PairResult.ServerError(e.code)
+            when (e.code) {
+                // 2xx: something answers there, but not HealthLog.
+                403, 404, in 200..299 -> PairResult.NotSupported
+                // Everything else in the request is the app's own, so it is the code that has another form.
+                422 -> PairResult.CodeInvalid
+                else -> PairResult.ServerError(e.code)
+            }
         } catch (e: ApiException.RetryLater) {
             PairResult.ServerError(e.code)
         } catch (e: ApiException.Offline) {

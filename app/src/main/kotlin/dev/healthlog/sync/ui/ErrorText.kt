@@ -39,6 +39,7 @@ fun errorTitle(code: String): Int = when (code) {
     SyncError.APP_TOO_OLD -> R.string.error_app_too_old_title
     SyncError.RATE_LIMITED -> R.string.error_rate_limited_title
     SyncError.HEALTH_CONNECT_BUSY -> R.string.error_health_connect_busy_title
+    SyncError.SERVER_AND_HEALTH_CONNECT_BUSY -> R.string.error_server_and_health_connect_busy_title
     SyncError.RESTORED -> R.string.error_restored_title
     SyncError.SOME_NOT_ALLOWED -> R.string.error_some_not_allowed_title
     SyncError.SERVER_UNREACHABLE -> R.string.error_server_unreachable_title
@@ -50,7 +51,7 @@ fun errorTitle(code: String): Int = when (code) {
 /** Problems that stay until somebody fixes them are errors; the app waits out the rest on its own. */
 fun errorTone(code: String): Tone = when (code) {
     in SyncError.needsUser, SyncError.CERTIFICATE -> Tone.Error
-    SyncError.SERVER, SyncError.SERVER_UNREACHABLE, SyncError.SERVER_REFUSED -> Tone.Warning
+    SyncError.SERVER, SyncError.SERVER_AND_HEALTH_CONNECT_BUSY, SyncError.SERVER_UNREACHABLE, SyncError.SERVER_REFUSED -> Tone.Warning
     else -> Tone.Neutral
 }
 

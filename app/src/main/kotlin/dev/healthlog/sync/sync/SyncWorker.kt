@@ -251,7 +251,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                             // Data read for one pairing never goes out under another,
                             // and none of a group the user has switched off meanwhile.
                             if (!state.stillAllows(pairing.id, off)) throw Superseded()
-                            app.api.batch(server, pairing.token, request, gzip, again)
+                            app.api.batch(server, pairing.token, request, gzip, again, serverState.rereadKeys)
                         }
                     }
                     val response = answer().let { if (it.unwritten) answer(again = runAttemptCount) else it }
@@ -293,8 +293,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             )
             Notifier.clearProblem(applicationContext)
             // Everything else went out, but the screen must not call that all.
-            if (result.unreadable.isNotEmpty()) fail(state, pairing.id, SyncError.HEALTH_CONNECT_BUSY, Result.success())
-            if (result.screenTimeOpen) fail(state, pairing.id, SyncError.SERVER, Result.success())
+            leftOpen(result)?.let { fail(state, pairing.id, it, Result.success()) }
             // Said once per type, for instance when the server starts taking
             // hydration and the user had not allowed it; never again after that.
             if (state.claimMissingNotice(selection.missing, heard = Notifier.heard(applicationContext))) {
@@ -422,6 +421,14 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         private const val STORE_RETRIES = 2
 
         private val turn = Turn()
+
+        /** What a run that got through could not bring over, null when nothing. */
+        internal fun leftOpen(result: RunResult): String? = when {
+            result.unreadable.isNotEmpty() && result.screenTimeOpen -> SyncError.SERVER_AND_HEALTH_CONNECT_BUSY
+            result.unreadable.isNotEmpty() -> SyncError.HEALTH_CONNECT_BUSY
+            result.screenTimeOpen -> SyncError.SERVER
+            else -> null
+        }
 
         /** "Only Wi-Fi" means any unmetered network, as WorkManager defines it. */
         fun networkType(wifiOnly: Boolean): NetworkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED

@@ -16,6 +16,8 @@ data class RunEntry(
     val sent: Int,
     val stored: Long,
     val skipped: Map<String, Long> = emptyMap(),
+    /** See [Tally.partial]. */
+    val partial: Long = 0,
 )
 
 /**

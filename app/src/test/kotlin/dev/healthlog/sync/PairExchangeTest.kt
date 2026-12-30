@@ -49,6 +49,18 @@ class PairExchangeTest {
     }
 
     @Test
+    fun `a code typed the way HealthLog shows it goes out as it is, and a mistyped one is called not valid`() = runBlocking {
+        assumeTrue(BuildConfig.DEBUG)
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"data":{"features":["health-connect.sync"]}}"""))
+            server.enqueue(MockResponse().setResponseCode(422).setBody("""{"data":null,"error":"Invalid"}"""))
+            assertEquals(SyncApp.PairResult.CodeInvalid, app.exchange(server.url("/").toString(), " Hcp_ 01AB\u00a023cd "))
+            server.takeRequest()
+            assertTrue(""""code":"hcp_01ab23cd"""" in server.takeRequest().body.readUtf8())
+        }
+    }
+
+    @Test
     fun `disconnecting drops an attempt that is still at work`() {
         assumeTrue(BuildConfig.DEBUG)
         val main = shadowOf(Looper.getMainLooper())

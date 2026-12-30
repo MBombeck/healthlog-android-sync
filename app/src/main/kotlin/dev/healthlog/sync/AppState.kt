@@ -115,6 +115,9 @@ object SyncError {
     /** Health Connect did not answer: it is starting, migrating or busy. */
     const val HEALTH_CONNECT_BUSY = "health_connect_busy"
 
+    /** Both in one run: a type could not be read, and the server failed on the days of phone use. */
+    const val SERVER_AND_HEALTH_CONNECT_BUSY = "server_and_health_connect_busy"
+
     /** The phone was restored from a backup: the pairing came along, its key did not. */
     const val RESTORED = "restored"
 
@@ -145,7 +148,7 @@ object SyncError {
     private const val UNREACHABLE_AFTER_MS = 24 * 3_600_000L
 
     /** The server answered the call, with an error. */
-    private val answers = setOf(UNAUTHORIZED, APP_TOO_OLD, SERVER, SERVER_REFUSED)
+    private val answers = setOf(UNAUTHORIZED, APP_TOO_OLD, SERVER, SERVER_REFUSED, SERVER_AND_HEALTH_CONNECT_BUSY)
 
     /**
      * Whether [code] deserves a notification, given the codes that were
@@ -194,7 +197,10 @@ object SyncError {
         sealedToken != null && opens == false
 
     /** Problems the app keeps trying to get past; a later run may, without anything changing on this phone. */
-    val transient = setOf(OFFLINE, SERVER, RATE_LIMITED, HEALTH_CONNECT_BUSY, SERVER_UNREACHABLE, SERVER_REFUSED, CERTIFICATE)
+    val transient = setOf(
+        OFFLINE, SERVER, RATE_LIMITED, HEALTH_CONNECT_BUSY, SERVER_AND_HEALTH_CONNECT_BUSY,
+        SERVER_UNREACHABLE, SERVER_REFUSED, CERTIFICATE,
+    )
 
     /**
      * The code for a read Health Connect refused in the middle of a run. With
@@ -418,7 +424,7 @@ class AppState(private val context: Context) {
         context.appDataStore.edit {
             if (sent > 0) {
                 it[Keys.lastDataAt] = at
-                val entry = RunEntry(at, firstImport, sent, answered.stored, answered.skipped)
+                val entry = RunEntry(at, firstImport, sent, answered.stored, answered.skipped, answered.partial)
                 it[Keys.runs] = json.encodeToString(runsSerializer, RunLog.append(runs(it), entry))
             }
             if (sources.isNotEmpty()) {

@@ -39,7 +39,7 @@ TOKEN = "stub-token"
 
 TYPES = ["WeightRecord", "BloodPressureRecord", "SleepSessionRecord", "HeartRateRecord", "ExerciseSessionRecord"]
 # The servers the APKs walk against in turn: what is out, and what comes next.
-SERVERS = [("1.50.2", ["record-origin"]), ("1.51.0", ["record-origin", "record-detail", "workout-detail", "gzip"])]
+SERVERS = [("1.50.2", ["record-origin"]), ("1.51.0", ["record-origin", "record-detail", "workout-detail", "gzip", "day-total-replaces", "meal-replaces"])]
 # What a record may carry only for a server with the capability; any other refuses it.
 LATER = {
     "record-detail": {"recordingMethod", "title", "notes"},
@@ -144,6 +144,10 @@ class Stub:
             # A heart rate record has always had its samples, only a workout got them later.
             early = later & set(record) - ({"samples"} if record["type"] == "HeartRateRecord" else set())
             expect(not early, f"{record['type']} has {sorted(early)}, unknown to {self.version}")
+        for total in body["aggregates"]:
+            # From 1.51 a day total says what it replaces, if only that it is the first.
+            named = "replaces" in total
+            expect(named == ("day-total-replaces" in self.capabilities), f"{total['metric']} {'names' if named else 'does not name'} what it replaces, against {self.version}")
         self.records += body["records"]
         self.aggregates += body["aggregates"]
         kinds = {"record": "records", "aggregate": "aggregates", "delete": "deletes"}

@@ -266,6 +266,10 @@ def main():
             RESULTS.append([name + ", later", day, want, False])
             log(f"FAIL {name}, later: {held(day)}")
     case("untouched day", keep, FIRST)
+    if a.order == "app":
+        log(f"revised with the new app on the old server, after the update: {held(early)}")
+        rows(early)
+        case("new app, old server: right once the server is new", early, SECOND)
     now = sql("select id, token, api_token_id, created_at from devices")
     RESULTS.append(["the connection is the same", "", "", now == paired])
     for name, day, _, good in RESULTS:

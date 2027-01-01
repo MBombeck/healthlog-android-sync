@@ -2,7 +2,9 @@
 
 What changed for someone who uses the app. The notes for 0.5.1 and older are on the [releases page](https://github.com/MBombeck/healthlog-android-sync/releases).
 
-## 0.6.1 (not released yet)
+## 0.6.1 (2 January 2027)
+
+Comes out with HealthLog 1.51.0 and works with 1.50.2 and newer. If you come from 0.5.1, everything under 0.6.0 is new for you too. Install it over the version you have; the connection stays, and there is nothing to set up again.
 
 - A night, a heart-rate series or another reading that its app revises no longer disappears from HealthLog. Such an app deletes the record in Health Connect and writes it again under the same id, and HealthLog up to 1.50 then deleted the new version too. With HealthLog 1.51.0 the server also asks for what was lost this way, and the app sends it again (MBombeck/HealthLog#2358).
 - When you pause the first import, the app says so at once, and what goes on meanwhile.
@@ -15,7 +17,7 @@ What changed for someone who uses the app. The notes for 0.5.1 and older are on 
 - You can type the one-time code with the gaps HealthLog shows it in, and in capitals. A mistyped code is called not valid; the app used to show "error 422".
 - When your server fails on the days of phone use, the first import and everything else go on. Those days are sent again with the next sync. If Health Connect could not read a type in the same sync, the start screen names both.
 
-## 0.6.0 (not released yet)
+## 0.6.0 (25 December 2026, test on Google Play only)
 
 This version is about trust in the quiet part of the job: that everything Health Connect holds arrives, that it arrives without you opening the app, and that you are told the real reason when it doesn't. The app now also asks before it reads anything.
 
@@ -60,4 +62,4 @@ It works with HealthLog 1.50.2. What needs a newer server is listed at the end. 
 - Heart rate and energy often reach Health Connect after the workout itself. The app now looks at each workout again for two days.
 - The GPS track of a workout goes out only when you allow it and your server says that it keeps tracks. A card shows how many workouts are waiting for theirs. A server that doesn't say so, and 1.50.2 doesn't, gets none: the tracks stay on the phone.
 
-The file for a release is still a signed APK at the same address. A build for Google Play is prepared but not in the store yet.
+The file for a release is still a signed APK at the same address.

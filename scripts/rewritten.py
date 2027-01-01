@@ -82,7 +82,8 @@ class Server:
         return answer.get("data") or {}
 
 
-def instrument(op, day, **extra):
+def instrument(op, day, grams=79900, **extra):
+    extra["grams"] = grams
     args = ["am", "instrument", "-w", "-e", "day", day, "-e", "op", op]
     for k, v in extra.items():
         args += ["-e", k, str(v)]

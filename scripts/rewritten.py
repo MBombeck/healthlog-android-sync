@@ -112,6 +112,19 @@ SECOND = {"weight": [79.9], "sleep": ["CORE 60", "DEEP 180", "REM 90"], "heart":
 GONE = {"weight": [], "sleep": [], "heart": []}
 
 
+ASK = """
+insert into health_connect_rereads as r (user_id, kind, asked_at, from_at)
+select user_id, 'SleepSessionRecord', date_trunc('milliseconds', now() at time zone 'UTC'), min(first) - interval '1 day'
+  from (select user_id, min(measured_at) as first
+          from measurements
+         where source = 'HEALTH_CONNECT' and type = 'SLEEP_DURATION' and deleted_at is null and external_id like 'hc:%'
+         group by user_id, split_part(external_id, ':', 2)
+        having max(created_at) - min(created_at) > interval '10 seconds') nights
+ group by user_id
+on conflict (user_id, kind) do update set asked_at = excluded.asked_at, from_at = least(r.from_at, excluded.from_at)
+"""
+
+
 def case(name, day, want):
     """Waits for the state, then looks again after another sync, so a deletion that comes later counts as well."""
     try:
@@ -269,7 +282,19 @@ def main():
     if a.order == "app":
         log(f"revised with the new app on the old server, after the update: {held(early)}")
         rows(early)
-        case("new app, old server: right once the server is new", early, SECOND)
+        healed = held(early) == SECOND
+        RESULTS.append(["new app, old server: right by itself once the server is new", early, SECOND, healed])
+        if not healed:
+            log("--- the server asks once more for nights whose stages were not all written at once")
+            sql(ASK)
+            for line in sql("select kind, asked_at, from_at from health_connect_rereads order by kind"):
+                log("   asked " + " ".join(line))
+            sync()
+            sync()
+            case("new app, old server: right after the server has asked", early, SECOND)
+            rows(early)
+            for name, day, want in (("b", both, SECOND), ("c", beside, GONE), ("c", dropped, GONE), ("a", later, SECOND), ("c", really, GONE), ("c", along, GONE), ("untouched", keep, FIRST)):
+                case(f"{name}: as before the question", day, want)
     now = sql("select id, token, api_token_id, created_at from devices")
     RESULTS.append(["the connection is the same", "", "", now == paired])
     for name, day, _, good in RESULTS:

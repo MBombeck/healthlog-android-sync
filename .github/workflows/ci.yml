@@ -72,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        order: [app]
+        order: [app, app-nohistory]
     env:
       IMAGE: system-images;android-36;google_apis;x86_64
     runs-on: ubuntu-latest

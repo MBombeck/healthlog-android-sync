@@ -52,12 +52,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: MBombeck/HealthLog
-          ref: 1a9433ed095a2f5b5e70cba56d07a9697632db1f
+          ref: 9bc75edebd51e66afa15f6ae20d68f7ced242d42
           path: server
 
       - run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup
-          docker build -t server:proof --build-arg NEXT_PUBLIC_APP_BUILD_SHA=1a9433ed server
+          docker build -t server:proof --build-arg NEXT_PUBLIC_APP_BUILD_SHA=9bc75edebd51e66afa15f6ae20d68f7ced242d42 server
           docker save server:proof | zstd -3 -T0 -o server.tar.zst
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

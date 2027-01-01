@@ -6,7 +6,10 @@ What changed for someone who uses the app. The notes for 0.5.1 and older are on 
 
 Comes out with HealthLog 1.51.0 and works with 1.50.2 and newer. If you come from 0.5.1, everything under 0.6.0 is new for you too. Install it over the version you have; the connection stays, and there is nothing to set up again.
 
-- A night, a heart-rate series or another reading that its app revises no longer disappears from HealthLog. Such an app deletes the record in Health Connect and writes it again under the same id, and HealthLog up to 1.50 then deleted the new version too. With HealthLog 1.51.0 the server also asks for what was lost this way, and the app sends it again (MBombeck/HealthLog#2358).
+- A night, a heart-rate series, a weight or another reading that its app revises no longer disappears from HealthLog. Such an app deletes the record in Health Connect and writes it again under the same id, and HealthLog up to 1.50 then deleted the new version too. From this version on the new one stays, with a 1.50 server as well.
+- What was lost this way earlier comes back once your server runs 1.51.0. The server asks for it, and the app sends what Health Connect still holds. Without access to your history, that is the last 30 days (MBombeck/HealthLog#2358).
+- Update the server first. As long as this version talks to a 1.50 server, a revised night can keep old sleep stages beside the new ones and read too long; in our test 510 minutes instead of 330. With 1.51.0 the app sends such a night once more and it is right again. Without access to your history, a night older than 30 days stays as it is.
+- If your server ran a nightly build before 1.51.0, some nights or readings you deleted in HealthLog right after they arrived, or that their app revised after you deleted them, can show up again, a night sometimes only in part. Delete them once more.
 - When you pause the first import, the app says so at once, and what goes on meanwhile.
 - With HealthLog 1.51.0, a phone that knows only part of a day or a meal, a new one for instance, no longer replaces what a fuller phone has sent.
 - With HealthLog 1.51.0, a day you emptied in Health Connect loses its total in HealthLog too, for steps, distance and energy as already for water.

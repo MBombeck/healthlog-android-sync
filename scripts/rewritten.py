@@ -112,17 +112,10 @@ SECOND = {"weight": [79.9], "sleep": ["CORE 60", "DEEP 180", "REM 90"], "heart":
 GONE = {"weight": [], "sleep": [], "heart": []}
 
 
-ASK = """
-insert into health_connect_rereads as r (user_id, kind, asked_at, from_at)
-select user_id, 'SleepSessionRecord', date_trunc('milliseconds', now() at time zone 'UTC'), min(first) - interval '1 day'
-  from (select user_id, min(measured_at) as first
-          from measurements
-         where source = 'HEALTH_CONNECT' and type = 'SLEEP_DURATION' and deleted_at is null and external_id like 'hc:%'
-         group by user_id, split_part(external_id, ':', 2)
-        having max(created_at) - min(created_at) > interval '10 seconds') nights
- group by user_id
-on conflict (user_id, kind) do update set asked_at = excluded.asked_at, from_at = least(r.from_at, excluded.from_at)
-"""
+def ask():
+    """Migration 0745 as it ships."""
+    with open(pathlib.Path(__file__).with_name("0745.sql")) as f:
+        run("docker", "exec", "-i", "db", "psql", "-U", "healthlog", "-1", "-v", "ON_ERROR_STOP=1", "-f", "-", stdin=f)
 
 
 def case(name, day, want):
@@ -182,7 +175,7 @@ def main():
     log(shell("dumpsys", "package", APP).split("versionName=")[1].split()[0])
     ids = {}
     days = [ago(n) for n in range(2, 14)]
-    for day in days + [ago(1), ago(14), ago(40), ago(41)]:
+    for day in days + [ago(1), ago(14), ago(15), ago(40), ago(41)]:
         smoke.seed(day, 81400)
         ids[day] = instrument("write", day, grams=81400)
     shell("am", "start", "-W", "-n", f"{APP}/.ui.MainActivity")
@@ -193,7 +186,7 @@ def main():
     smoke.see("Synced", 300)
     for day in days:
         until(f"{day} at the old server", 240, lambda: held(day) == FIRST)
-    for n in (1, 14, 40, 41):
+    for n in (1, 14, 15, 40, 41):
         until(f"the night {n} days ago at the old server", 240, lambda: held(ago(n))["sleep"] == FIRST["sleep"])
     paired = sql("select id, token, api_token_id, created_at from devices")
 
@@ -209,7 +202,8 @@ def main():
     by_hand = ago(1)
     one_stage = ago(14)
     far, farkeep = ago(40), ago(41)
-    more = [by_hand, one_stage, far, farkeep]
+    kept_old = ago(15)
+    more = [by_hand, one_stage, far, farkeep, kept_old]
 
     def remove(day, which=""):
         """What a person deletes in HealthLog, one row after the other."""
@@ -221,6 +215,12 @@ def main():
         got = held(day)["sleep"]
         RESULTS.append([name, day, want, got == want])
         log(f"{'PASS' if got == want else 'FAIL'} {name} {day}: {got}" + ("" if got == want else f", wanted {want}"))
+
+    def keep_old():
+        """The person removes the new version of a doubled night and keeps the old stage."""
+        old = sql(f"select id from measurements where source='HEALTH_CONNECT' and deleted_at is null and sleep_stage='DEEP' and measured_at >= '{kept_old}' and measured_at < date '{kept_old}' + 1 order by created_at limit 1")[0][0]
+        remove(kept_old, f"and id <> '{old}'")
+        sleeps("before: the old stage of a doubled night kept by hand", kept_old, ["DEEP 180"])
 
     first, second = FIRST["sleep"], SECOND["sleep"]
     if a.order.startswith("app"):
@@ -255,7 +255,9 @@ def main():
         sync()
         rewrite(early)
         rewrite(far, "sleep")
+        rewrite(kept_old, "sleep")
         sync()
+        keep_old()
         log(f"old app gone, old server: {early} {held(early)['sleep']}, {far} {held(far)['sleep']}")
         before = [held(far)["sleep"], held(farkeep)["sleep"]]
         shell("am", "force-stop", APP)
@@ -263,7 +265,7 @@ def main():
         log("history: " + " ".join(line.strip() for line in shell("dumpsys", "package", APP).splitlines() if "DATA_HISTORY: " in line))
         server.start(a.new_server)
         sync()
-        sql(ASK)
+        ask()
         sync()
         sync()
         for line in sql("select kind, asked_at, from_at from health_connect_rereads order by kind"):
@@ -274,6 +276,8 @@ def main():
         sleeps("no history: the newer night is right", early, second)
         sleeps("no history: a night deleted in HealthLog stays deleted", by_hand, [])
         sleeps("no history: a stage deleted in HealthLog stays deleted", one_stage, ["DEEP 180"])
+        rows(kept_old)
+        sleeps("no history: the old stage kept by hand is still there", kept_old, ["DEEP 180"])
         for name, day, _, good in RESULTS:
             print(f"RESULT {'pass' if good else 'FAIL'}  {name} {day}", flush=True)
         return 0 if all(r[3] for r in RESULTS) else 1
@@ -294,7 +298,9 @@ def main():
         app()
         sync()
         rewrite(early)
+        rewrite(kept_old, "sleep")
         sync()
+        keep_old()
         # Known: 1.50 never takes back a stage that is gone, so the old one stands beside the new.
         log(f"new app, old server: {held(early)}")
         sleeps("new app, old server: the night is there, one stage twice", early, sorted(second + ["DEEP 180"]))
@@ -339,7 +345,7 @@ def main():
         RESULTS.append(["new app, old server: right by itself once the server is new", early, SECOND, healed])
         if not healed:
             log("--- the server asks once more for nights whose stages were not all written at once")
-            sql(ASK)
+            ask()
             for line in sql("select kind, asked_at, from_at from health_connect_rereads order by kind"):
                 log("   asked " + " ".join(line))
             sync()
@@ -349,6 +355,8 @@ def main():
             rows(one_stage)
             sleeps("a night deleted in HealthLog stays deleted", by_hand, [])
             sleeps("a stage deleted in HealthLog stays deleted", one_stage, ["DEEP 180"])
+            rows(kept_old)
+            sleeps("the old stage kept by hand is still there", kept_old, ["DEEP 180"])
             for name, day, want in (("b", both, SECOND), ("c", beside, GONE), ("c", dropped, GONE), ("a", later, SECOND), ("c", really, GONE), ("c", along, GONE), ("untouched", keep, FIRST)):
                 case(f"{name}: as before the question", day, want)
     now = sql("select id, token, api_token_id, created_at from devices")

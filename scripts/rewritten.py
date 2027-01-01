@@ -213,7 +213,15 @@ def main():
         adb("install", "-r", str(a.new), seconds=300)
         log(shell("dumpsys", "package", APP).split("versionName=")[1].split()[0])
 
-    if a.order == "server":
+    if a.order == "nightly":
+        # Somebody who ran a nightly: its first answer to the loss was narrower.
+        server.start("ghcr.io/mbombeck/healthlog:nightly-20270101-98e7e541d838")
+        sync()
+        app()
+        sync()
+        log(f"after the nightly: weight alone {held(weight)}")
+        server.start(a.new_server)
+    elif a.order == "server":
         server.start(a.new_server)
         sync()
         log(f"the old app on the new server leaves: {held(both)}")

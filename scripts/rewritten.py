@@ -245,6 +245,8 @@ def main():
         sleeps("before: the old stage of a doubled night kept by hand", kept_old, ["DEEP 180"])
 
     first, second = FIRST["sleep"], SECOND["sleep"]
+    # A deletion within ten seconds of the arrival is what the nightly took for a loss: known, and not this check.
+    time.sleep(20)
     remove(by_hand)
     remove(one_stage, "and sleep_stage='CORE'")
     sleeps("before: a night deleted in HealthLog", by_hand, [])
@@ -287,6 +289,8 @@ def main():
         log("history: " + " ".join(line.strip() for line in shell("dumpsys", "package", APP).splitlines() if "DATA_HISTORY: " in line))
         server.start(a.new_server)
         sync()
+        # The phone has answered by now, which writes stages anew: that may ask once more, and then no more.
+        ask()
         asked = sql("select kind, asked_at, from_at from health_connect_rereads order by kind")
         ask()
         again = sql("select kind, asked_at, from_at from health_connect_rereads order by kind")

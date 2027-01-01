@@ -52,12 +52,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: MBombeck/HealthLog
-          ref: 9bc75edebd51e66afa15f6ae20d68f7ced242d42
+          ref: 7494c046b72ad4dca756e7ce7d85e41219eab3a8
           path: server
 
       - run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup
-          docker build -t server:proof --build-arg NEXT_PUBLIC_APP_BUILD_SHA=9bc75edebd51e66afa15f6ae20d68f7ced242d42 server
+          docker build -t server:proof --build-arg NEXT_PUBLIC_APP_BUILD_SHA=7494c046b72ad4dca756e7ce7d85e41219eab3a8 server
           docker save server:proof | zstd -3 -T0 -o server.tar.zst
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -72,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        order: [app, app-nohistory]
+        order: [server, app, nightly, app-nohistory]
     env:
       IMAGE: system-images;android-36;google_apis;x86_64
     runs-on: ubuntu-latest

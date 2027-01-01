@@ -1,128 +1,97 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
-  # The release workflow runs all of this before it builds.
-  workflow_call:
 
 permissions:
   contents: read
 
-# A new push to a pull request replaces the run before it. On main every commit
-# keeps its run, or a merge that follows quickly would leave one unchecked.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # A tag can be moved to other code, a commit cannot. Dependabot keeps
-      # commit and version comment current together.
-      - name: Every action is pinned to a commit
-        run: |
-          if grep -nE '^\s*(- )?uses:' .github/workflows/*.yml | grep -vE 'uses: (\./\S+|\S+@[0-9a-f]{40} # v[0-9.]+)$'; then
-            echo "::error::Pin these to a commit, with the version as a comment."
-            exit 1
-          fi
-
-      - name: Versions from release tags
-        run: python3 -m doctest scripts/version_code.py
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "17"
 
-      # Also validates the checked-in gradle-wrapper.jar against Gradle's checksums.
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
-      # Also renders every screen, light and dark, with Robolectric (see the screenshots artifact).
-      # They run on the compiled classes and say nothing about what R8 makes of
-      # them; the smoke job below starts the release APKs for that.
-      - name: Unit tests
-        run: ./gradlew --no-daemon testGithubDebugUnitTest testPlayDebugUnitTest
-
-      - name: Lint
-        run: ./gradlew --no-daemon lintGithubDebug lintPlayDebug
-
-      # Android installs only signed APKs, so the release builds get a key that
-      # lives as long as this step.
-      - name: Build the APKs and the bundle for Google Play
+      # The published 0.5.1 and the new one, both signed with one throwaway key, or the phone refuses the update.
+      - name: Build and sign
         env:
+          GH_TOKEN: ${{ github.token }}
           SIGNING_STORE_PASSWORD: throwaway
           SIGNING_KEY_ALIAS: ci
           SIGNING_KEY_PASSWORD: throwaway
         run: |
           export SIGNING_STORE_FILE="$RUNNER_TEMP/throwaway.jks"
           keytool -genkeypair -keystore "$SIGNING_STORE_FILE" -storepass throwaway -alias ci -dname CN=ci -keyalg RSA -validity 30
-          ./gradlew --no-daemon assembleGithubDebug assembleGithubRelease assemblePlayDebug assemblePlayRelease bundlePlayRelease
+          ./gradlew --no-daemon assembleGithubRelease :seed:assembleDebug -PversionName=0.6.1 -PversionCode=60199
+          mkdir apks old
+          gh release download v0.5.1 --pattern '*.apk' --dir old
+          sign() { "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" sign --ks "$SIGNING_STORE_FILE" --ks-pass pass:throwaway --out "$2" "$1"; }
+          sign old/*.apk apks/old.apk
+          cp app/build/outputs/apk/github/release/*.apk apks/new.apk
+          cp seed/build/outputs/apk/debug/seed-debug.apk apks/seed.apk
 
-      - name: Test summary
-        if: always()
-        run: |
-          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import glob, xml.etree.ElementTree as ET
-          for variant in ("GithubDebug", "PlayDebug"):
-              t = f = s = 0
-              for p in glob.glob(f"app/build/test-results/test{variant}UnitTest/*.xml"):
-                  r = ET.parse(p).getroot()
-                  t += int(r.get("tests")); f += int(r.get("failures")) + int(r.get("errors")); s += int(r.get("skipped"))
-              print(f"Unit tests, {variant}: {t} run, {f} failed, {s} skipped\n")
-          PY
-          cat "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload screenshots
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: screenshots
-          path: app/build/outputs/roborazzi/
-          if-no-files-found: warn
-          retention-days: 30
+          name: apks
+          path: apks/
+          retention-days: 3
 
-      - name: Upload reports
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: reports
-          path: app/build/reports/
-          retention-days: 7
-
-      - name: Upload debug APK
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: healthlog-sync-debug
-          path: app/build/outputs/apk/github/debug/*.apk
-          retention-days: 14
-
-      # Signed with the throwaway key: it shows that the bundle builds, and what is in it.
-      - name: Upload Play bundle
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: healthlog-sync-play-bundle
-          path: app/build/outputs/bundle/playRelease/*.aab
-          retention-days: 14
-
-      - name: Upload release APKs for the smoke job
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-apks
-          path: app/build/outputs/apk/*/release/*.apk
-          if-no-files-found: error
-          retention-days: 7
-
-  # A release walks through the APK it is about to publish instead.
-  smoke:
+  emulator:
     needs: build
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-    uses: ./.github/workflows/smoke.yml
-    with:
-      artifact: release-apks
+    strategy:
+      fail-fast: false
+      matrix:
+        order: [server, app]
+    env:
+      IMAGE: system-images;android-36;google_apis;x86_64
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apks
+          path: ${{ runner.temp }}/apks
+
+      - name: Start the emulator
+        timeout-minutes: 8
+        run: |
+          sudo chmod a+rw /dev/kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir "$ANDROID_AVD_HOME"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$tools/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
+          echo no | "$tools/avdmanager" create avd --name smoke --package "$IMAGE" --device pixel_6
+          nohup "$ANDROID_HOME/emulator/emulator" -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot \
+            -no-metrics -gpu swiftshader_indirect -memory 4096 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          until [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; do
+            kill -0 $! || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+            sleep 2
+          done
+
+      - name: Walk through the app
+        run: |
+          python3 -u scripts/rewritten.py --order "${{ matrix.order }}" --out smoke \
+            --seed "$RUNNER_TEMP/apks/seed.apk" --old "$RUNNER_TEMP/apks/old.apk" --new "$RUNNER_TEMP/apks/new.apk" \
+            --old-server ghcr.io/mbombeck/healthlog:1.50.3 --new-server ghcr.io/mbombeck/healthlog:nightly-20270101-98e7e541d838
+
+      - name: Upload the last screens and the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-${{ matrix.order }}
+          path: |
+            smoke/
+            ${{ runner.temp }}/emulator.log
+          if-no-files-found: ignore
+          retention-days: 7

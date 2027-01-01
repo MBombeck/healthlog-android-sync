@@ -35,26 +35,68 @@ import java.time.ZoneOffset
 class Seed : Instrumentation() {
     private lateinit var day: LocalDate
     private var grams = 0.0
+    private var written = emptyList<String>()
+    private var op = "write"
+    private var types = setOf("weight", "sleep", "heart")
 
     override fun onCreate(arguments: Bundle) {
         super.onCreate(arguments)
         day = LocalDate.parse(arguments.getString("day"))
         grams = arguments.getString("grams")!!.toDouble()
+        op = arguments.getString("op") ?: "write"
+        arguments.getString("types")?.let { types = it.split(",").toSet() }
         start()
     }
 
     override fun onStart() {
+        if (op != "write") return change()
         val counted = runBlocking {
             val client = HealthConnectClient.getOrCreate(targetContext)
-            client.insertRecords(day(day, grams))
+            written = client.insertRecords(day(day, grams)).recordIdsList
             client.aggregate(
                 AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(day.atStartOfDay(), day.plusDays(1).atStartOfDay())),
             )[StepsRecord.COUNT_TOTAL]
         }
         finish(
             if (counted == STEPS) Activity.RESULT_OK else Activity.RESULT_CANCELED,
-            Bundle().apply { putString("counted", counted.toString()) },
+            Bundle().apply { putString("counted", counted.toString()); putString("ids", written.joinToString(",")) },
         )
+    }
+
+    /** Deletes what the day has of [types], and for "rewrite" writes it again with other values under the same names. */
+    private fun change() {
+        val ids = runBlocking {
+            val client = HealthConnectClient.getOrCreate(targetContext)
+            for (what in types) {
+                val kind = when (what) { "weight" -> WeightRecord::class; "sleep" -> SleepSessionRecord::class; else -> HeartRateRecord::class }
+                client.deleteRecords(kind, emptyList(), listOf("$what-$day"))
+            }
+            if (op == "rewrite") client.insertRecords(day(day, grams).mapNotNull(::revised)).recordIdsList else emptyList()
+        }
+        finish(Activity.RESULT_OK, Bundle().apply { putString("ids", ids.joinToString(",")) })
+    }
+
+    private fun revised(r: Record): Record? {
+        val utc = ZoneOffset.UTC
+        fun at(hour: Int, minute: Int = 0) = day.atTime(hour, minute).toInstant(utc)
+        return when {
+            r is WeightRecord && "weight" in types -> r
+            r is SleepSessionRecord && "sleep" in types -> SleepSessionRecord(
+                startTime = at(1), startZoneOffset = utc, endTime = at(6, 30), endZoneOffset = utc,
+                stages = listOf(
+                    SleepSessionRecord.Stage(at(1), at(2), SleepSessionRecord.STAGE_TYPE_LIGHT),
+                    SleepSessionRecord.Stage(at(2), at(5), SleepSessionRecord.STAGE_TYPE_DEEP),
+                    SleepSessionRecord.Stage(at(5), at(6, 30), SleepSessionRecord.STAGE_TYPE_REM),
+                ),
+                metadata = r.metadata,
+            )
+            r is HeartRateRecord && "heart" in types -> HeartRateRecord(
+                startTime = at(8), startZoneOffset = utc, endTime = at(8, 3), endZoneOffset = utc,
+                samples = listOf(HeartRateRecord.Sample(at(8), 71), HeartRateRecord.Sample(at(8, 1), 74), HeartRateRecord.Sample(at(8, 2), 77)),
+                metadata = r.metadata,
+            )
+            else -> null
+        }
     }
 
     private fun day(day: LocalDate, grams: Double): List<Record> {

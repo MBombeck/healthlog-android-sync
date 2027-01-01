@@ -65,7 +65,7 @@ class Server:
         run("docker", "rm", "-f", "app", check=False)
         args = [a for k, v in self.env.items() for a in ("-e", f"{k}={v}")]
         run("docker", "run", "-d", "--name", "app", "--network", "proof", *args, image)
-        said = until(f"{image} answers", 300, lambda: self.call("GET", "/api/version", check=False).get("version"))
+        said = until(f"{image} answers", 300, lambda: self.call("GET", "/api/version", check=False))
         log(f"server is {said}")
 
     def call(self, method, path, body=None, check=True):

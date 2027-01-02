@@ -16,6 +16,7 @@
 <p align="center">
   <a href="https://github.com/MBombeck/healthlog-android-sync/releases/latest/download/healthlog-sync.apk"><strong>Download the latest APK</strong></a>&ensp;|&ensp;
   <a href="https://healthlog.dev/">healthlog.dev</a>&ensp;|&ensp;
+  <a href="https://github.com/MBombeck/healthlog-android">Full Android app</a>&ensp;|&ensp;
   <a href="https://github.com/MBombeck/HealthLog">Server project</a>&ensp;|&ensp;
   <a href="https://github.com/MBombeck/healthlog-iOS">iOS app</a>&ensp;|&ensp;
   <a href="https://github.com/MBombeck/healthlog-android-sync/issues">Issues</a>
@@ -23,9 +24,14 @@
 
 ---
 
-HealthLog Sync is a small Android app that does one thing: it reads what you allow in Health Connect and sends it to the HealthLog server you run yourself, in a homelab, on a NAS or on a small VPS. There are no charts, no medications and no coach in it. To look at your data you use HealthLog on the web, which works well on a phone too. Think of it as a feeder, not a second HealthLog.
+> [!TIP]
+> **There is a full app too: [HealthLog for Android](https://github.com/MBombeck/healthlog-android).** It does much more: medications with reminders, charts and scores, documents, doctor reports, the optional coach and a widget with the next dose. The same Health Connect sync is built in, so one of the two is enough.
+>
+> It is an early version. So far it has only been tested on emulators, and your server cannot send it push messages yet, so please do not rely on it as your only medication reminder. The source and the APK are free; on Google Play it will cost €1.99 later.
+>
+> Stay with HealthLog Sync if you look at your data in the browser and only want the background sync, if your server is still on 1.50 (the sync in the full app needs 1.51.0), or if you want to send screen time, which the full app does not do.
 
-If you want the whole app, with medications and charts, there is [HealthLog for Android](https://github.com/MBombeck/healthlog-android), an early version. It has the same sync built in, so you need only one of the two.
+HealthLog Sync is a small Android app that does one thing: it reads what you allow in Health Connect and sends it to the HealthLog server you run yourself, in a homelab, on a NAS or on a small VPS. There are no charts, no medications and no coach in it. To look at your data you use HealthLog on the web, which works well on a phone too. Think of it as a feeder, not a second HealthLog.
 
 HealthLog Sync is not a medical device and does not diagnose, treat, cure, or prevent any medical condition. Please ask a healthcare professional for medical advice, diagnosis or treatment.
 

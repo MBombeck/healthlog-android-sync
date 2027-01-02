@@ -16,18 +16,26 @@
 <p align="center">
   <a href="https://github.com/MBombeck/healthlog-android-sync/releases/latest/download/healthlog-sync.apk"><strong>Download the latest APK</strong></a>&ensp;|&ensp;
   <a href="https://healthlog.dev/">healthlog.dev</a>&ensp;|&ensp;
+  <a href="https://github.com/MBombeck/healthlog-android">Full Android app</a>&ensp;|&ensp;
   <a href="https://github.com/MBombeck/HealthLog">Server project</a>&ensp;|&ensp;
-  <a href="https://github.com/MBombeck/healthlog-ios">iOS app</a>&ensp;|&ensp;
+  <a href="https://github.com/MBombeck/healthlog-iOS">iOS app</a>&ensp;|&ensp;
   <a href="https://github.com/MBombeck/healthlog-android-sync/issues">Issues</a>
 </p>
 
 ---
 
+> [!TIP]
+> **There is a full app too: [HealthLog for Android](https://github.com/MBombeck/healthlog-android).** It does much more: medications with reminders, charts and scores, documents, doctor reports, the optional coach and a widget with the next dose. The same Health Connect sync is built in, so one of the two is enough.
+>
+> It is an early version. So far it has only been tested on emulators, and your server cannot send it push messages yet, so please do not rely on it as your only medication reminder. The source and the APK are free; on Google Play it will cost €1.99 later.
+>
+> Stay with HealthLog Sync if you look at your data in the browser and only want the background sync, if your server is still on 1.50 (the sync in the full app needs 1.51.0), or if you want to send screen time, which the full app does not do.
+
 HealthLog Sync is a small Android app that does one thing: it reads what you allow in Health Connect and sends it to the HealthLog server you run yourself, in a homelab, on a NAS or on a small VPS. There are no charts, no medications and no coach in it. To look at your data you use HealthLog on the web, which works well on a phone too. Think of it as a feeder, not a second HealthLog.
 
 HealthLog Sync is not a medical device and does not diagnose, treat, cure, or prevent any medical condition. Please ask a healthcare professional for medical advice, diagnosis or treatment.
 
-On Android, Health Connect is where Samsung Health, Withings, Oura, Garmin, Fitbit, blood pressure and glucose apps put their data. Reading Health Connect gets you roughly what HealthKit gives the [iOS app](https://github.com/MBombeck/healthlog-ios).
+On Android, Health Connect is where Samsung Health, Withings, Oura, Garmin, Fitbit, blood pressure and glucose apps put their data. Reading Health Connect gets you roughly what HealthKit gives the [iOS app](https://github.com/MBombeck/healthlog-iOS).
 
 ## Screens
 
@@ -69,7 +77,7 @@ Google wants at least 12 testers for 14 days before an app can go public. If you
 | 9 to 13 | A separate app from the Play Store | The current Health Connect app from the Play Store |
 | 8 and older | Not available | Not supported |
 
-The app is the same on every version. At every start and before every sync it asks Health Connect two things: is it installed and current, and can it read in the background and further back than 30 days. If Health Connect is missing or too old, the app opens its page in the Play Store and shows a screen that says what is missing. If it is installed but lacks one of the two reads, the app asks you to update it and stops there. It does not fall back to syncing only while open, or only the last 30 days; a phone that can't do both is told so instead of getting part of your data.
+The app is the same on every version. At every start and before every sync it asks Health Connect two things: is it installed and current, and can it read in the background and further back than 30 days. If Health Connect is missing or too old, the app opens its page in the Play Store (on Android 14 and newer, the system settings) and shows a screen that says what is missing. If it is installed but lacks one of the two reads, the app asks you to update it and stops there. It does not fall back to syncing only while open, or only the last 30 days; a phone that can't do both is told so instead of getting part of your data.
 
 On Android 9 to 13, Health Connect's permission screen and its settings belong to the Health Connect app (Settings, Apps, Health Connect). On 14 and newer they are in the system settings under Security and privacy. The app opens the right one for you.
 
@@ -90,7 +98,7 @@ Also from HealthLog 1.51.0 on, each workout brings its energy, distance, steps, 
 - The first run reads your full history in small steps that survive restarts. It takes turns: the latest week of every data type first, then the week before for every type, and so on, so recent days are complete long before the oldest data has arrived. The status shows that a sync is running and how many data types are done. It runs as a foreground service with a notification, so it keeps going, in one piece, when you close the app; from Android 15 on the system ends such a service after six hours in a day, and the import goes on in short steps, one after the other. "Pause" in the notification ends the service at once. After that only the hourly syncs carry the import on, for at most seven minutes each, until you open the app or tap "Sync now". With the battery exemption the app also takes the service up again by itself, for instance after a restart.
 - If you allow the history only later, the next run reads what is older than the last 30 days, without starting over.
 - After that, the app only picks up what changed, using Health Connect's change log, including deletions. When the app was not run for so long that Health Connect dropped its place in that log (30 days), it goes through the history once more and sends what was written since, also readings entered late for an earlier day.
-- Steps, active energy, distance, floors, resting energy and wheelchair pushes go out as daily totals computed by Health Connect, so a phone and a watch are never counted twice. Heart rate older than 90 days goes out as hourly means. A deletion in Health Connect does not say which day it was on, so the app then counts the last 30 days again; a day left without any data keeps its last total on the server. A heart-rate recording too long for one request (a workout with a reading every second) goes out in parts.
+- Steps, active energy, distance, floors, resting energy and wheelchair pushes go out as daily totals computed by Health Connect, so a phone and a watch are never counted twice. Heart rate older than 90 days goes out as hourly means. A deletion in Health Connect does not say which day it was on, so the app then counts the last 30 days again; from HealthLog 1.51.0 on, a day left without any data loses its total on the server too, an older server keeps the last one. A heart-rate recording too long for one request (a workout with a reading every second) goes out in parts.
 - Every record says where it came from: the app that wrote it, the kind of device and, when Health Connect knows them, the device's maker and model. Maker and model only go to a server that announces it takes them. Day totals have no single origin, because Health Connect merges the apps.
 - Hydration goes out the same way, one total per local day. When a change or a deletion leaves a day without any water, the app sends 0 for it, so the day is cleared on the server too. The server stores it only while its Nutrients module is on, and cycle days only while cycle tracking is on.
 - A server only gets what it lists in its sync state, so an older one is never sent a type it can't take. After a server update the next run picks the new types up, history included. A type the server stops listing, for instance while its module is off, is forgotten; when the server lists it again, its history is read from the start.
@@ -120,7 +128,7 @@ When something only you can fix happens (the server revoked the token, a permiss
 
 Your data goes from Health Connect to the server you paired with, over HTTPS, and nowhere else. The app has no analytics, no ads, no crash reporting, no Google Play services and no Firebase, and it sends nothing to the developer. [docs/privacy.md](docs/privacy.md) is the full privacy policy and names everything the app sends; a test compares it with the code.
 
-The access token is narrow: it can send Health Connect data and read the sync settings, nothing more. It is stored encrypted with a key that lives in the Android Keystore and never leaves the phone. Revoke it in HealthLog under Settings at any time. Disconnecting in the app deletes the token, its key and the local sync progress; data already on your server stays there.
+The access token is narrow: it can send Health Connect data and read the sync settings, nothing more. It is stored encrypted with a key that lives in the Android Keystore and never leaves the phone. Revoke it in HealthLog under Settings at any time. Disconnecting in the app deletes the token, its key and the local sync progress on the phone. The server does not hear about it, so remove the phone in HealthLog under Settings as well; that ends the token there. Data already on your server stays.
 
 App data is excluded from Android backups and device transfer. If a phone is set up from a backup anyway and the pairing comes along without its key, the app notices, drops the pairing and asks you to connect again, instead of looking connected and sending nothing.
 

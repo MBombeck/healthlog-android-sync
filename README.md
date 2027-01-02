@@ -17,7 +17,7 @@
   <a href="https://github.com/MBombeck/healthlog-android-sync/releases/latest/download/healthlog-sync.apk"><strong>Download the latest APK</strong></a>&ensp;|&ensp;
   <a href="https://healthlog.dev/">healthlog.dev</a>&ensp;|&ensp;
   <a href="https://github.com/MBombeck/HealthLog">Server project</a>&ensp;|&ensp;
-  <a href="https://github.com/MBombeck/healthlog-ios">iOS app</a>&ensp;|&ensp;
+  <a href="https://github.com/MBombeck/healthlog-iOS">iOS app</a>&ensp;|&ensp;
   <a href="https://github.com/MBombeck/healthlog-android-sync/issues">Issues</a>
 </p>
 
@@ -25,9 +25,11 @@
 
 HealthLog Sync is a small Android app that does one thing: it reads what you allow in Health Connect and sends it to the HealthLog server you run yourself, in a homelab, on a NAS or on a small VPS. There are no charts, no medications and no coach in it. To look at your data you use HealthLog on the web, which works well on a phone too. Think of it as a feeder, not a second HealthLog.
 
+If you want the whole app, with medications and charts, there is [HealthLog for Android](https://github.com/MBombeck/healthlog-android), an early version. It has the same sync built in, so you need only one of the two.
+
 HealthLog Sync is not a medical device and does not diagnose, treat, cure, or prevent any medical condition. Please ask a healthcare professional for medical advice, diagnosis or treatment.
 
-On Android, Health Connect is where Samsung Health, Withings, Oura, Garmin, Fitbit, blood pressure and glucose apps put their data. Reading Health Connect gets you roughly what HealthKit gives the [iOS app](https://github.com/MBombeck/healthlog-ios).
+On Android, Health Connect is where Samsung Health, Withings, Oura, Garmin, Fitbit, blood pressure and glucose apps put their data. Reading Health Connect gets you roughly what HealthKit gives the [iOS app](https://github.com/MBombeck/healthlog-iOS).
 
 ## Screens
 
@@ -120,7 +122,7 @@ When something only you can fix happens (the server revoked the token, a permiss
 
 Your data goes from Health Connect to the server you paired with, over HTTPS, and nowhere else. The app has no analytics, no ads, no crash reporting, no Google Play services and no Firebase, and it sends nothing to the developer. [docs/privacy.md](docs/privacy.md) is the full privacy policy and names everything the app sends; a test compares it with the code.
 
-The access token is narrow: it can send Health Connect data and read the sync settings, nothing more. It is stored encrypted with a key that lives in the Android Keystore and never leaves the phone. Revoke it in HealthLog under Settings at any time. Disconnecting in the app deletes the token, its key and the local sync progress; data already on your server stays there.
+The access token is narrow: it can send Health Connect data and read the sync settings, nothing more. It is stored encrypted with a key that lives in the Android Keystore and never leaves the phone. Revoke it in HealthLog under Settings at any time. Disconnecting in the app deletes the token, its key and the local sync progress on the phone. The server does not hear about it, so remove the phone in HealthLog under Settings as well; that ends the token there. Data already on your server stays.
 
 App data is excluded from Android backups and device transfer. If a phone is set up from a backup anyway and the pairing comes along without its key, the app notices, drops the pairing and asks you to connect again, instead of looking connected and sending nothing.
 
